@@ -191,18 +191,21 @@ void SLAMNode::loadParameters(Parameters& params)
   if (!this->get_parameter(param, params.heading_offset_))
   {
     RCLCPP_WARN(this->get_logger(), "%s not found.", param.c_str());
+    params_.heading_offset_ = 0.0;
   }
   param = "imu_roll_offset";
   this->declare_parameter(param);
   if (!this->get_parameter(param, params.imu_roll_offset_))
   {
     RCLCPP_WARN(this->get_logger(), "%s not found.", param.c_str());
+    params_.imu_roll_offset_ = 0.0;
   }
   param = "imu_pitch_offset";
   this->declare_parameter(param);
   if (!this->get_parameter(param, params.imu_pitch_offset_))
   {
     RCLCPP_WARN(this->get_logger(), "%s not found.", param.c_str());
+    params_.imu_pitch_offset_ = 0.0;
   }
   param = "publish_level";
   this->declare_parameter(param);
@@ -782,41 +785,21 @@ void SLAMNode::broadcastTfsWithTopic()
   tf2::Quaternion q;
 
   // Get base to map transformation
-  geometry_msgs::msg::TransformStamped base2map_msg;
-  base2map_msg.header.stamp = header_.stamp;
-  base2map_msg.header.frame_id = params_.world_frame_id_;
-  base2map_msg.child_frame_id = params_.base_frame_id_;
+  tf2::Transform base2map;
   q.setRPY(robot_pose_.R_, robot_pose_.P_, robot_pose_.Y_);
   q.normalize();
-  Convertions::pose2TransformStamped(q, tf2::Vector3(robot_pose_.x_, robot_pose_.y_, robot_pose_.z_), base2map_msg);
+  base2map.setRotation(q);
+  base2map.setOrigin(tf2::Vector3(robot_pose_.x_, robot_pose_.y_, robot_pose_.z_));
+  base2map = base2map.inverse();
 
-  // Get odom to base transformation
-  geometry_msgs::msg::TransformStamped odom2base_msg;
+  geometry_msgs::msg::TransformStamped base2map_msg;
   base2map_msg.header.stamp = header_.stamp;
-  base2map_msg.header.frame_id = params_.odom_frame_id_;
-  base2map_msg.child_frame_id = params_.base_frame_id_;
-  q = tf2::Quaternion(latest_odom_msg_.pose.pose.orientation.x, latest_odom_msg_.pose.pose.orientation.y, latest_odom_msg_.pose.pose.orientation.z, latest_odom_msg_.pose.pose.orientation.w);
-  q.normalize();
-  Convertions::pose2TransformStamped(q, tf2::Vector3(latest_odom_msg_.pose.pose.position.x, latest_odom_msg_.pose.pose.position.y, latest_odom_msg_.pose.pose.position.z), odom2base_msg);
-
-  // Compute odom to map transformation
-  tf2::Stamped<tf2::Transform> odom2base_tf, base2map_tf, odom2map_tf;
-  tf2::fromMsg(odom2base_msg, odom2base_tf);
-  tf2::fromMsg(base2map_msg, base2map_tf);
-
-  geometry_msgs::msg::TransformStamped odom2map_msg;
-
-  tf2::Transform t = odom2base_tf * base2map_tf.inverse();
-  odom2map_tf.setRotation(t.getRotation());
-  odom2map_tf.setOrigin(t.getOrigin());
-  Convertions::pose2TransformStamped(odom2map_tf.getRotation(), odom2map_tf.getOrigin(), odom2map_msg);
-
-  odom2map_msg.header.stamp = header_.stamp;
-  odom2map_msg.header.frame_id = params_.odom_frame_id_;
-  odom2map_msg.child_frame_id = params_.world_frame_id_;
+  base2map_msg.header.frame_id = params_.base_frame_id_;
+  base2map_msg.child_frame_id = params_.world_frame_id_;
+  base2map_msg.transform = tf2::toMsg(base2map);
 
   // Broadcast transformation
-  tf_broadcaster_->sendTransform(odom2map_msg);
+  tf_broadcaster_->sendTransform(base2map_msg);
 }
 
 void SLAMNode::broadcastTfs()
