@@ -1,0 +1,373 @@
+#include <vineslam_ros/vineslam_mapping.h>
+
+#include <sensor_msgs/point_cloud2_iterator.hpp>
+#include <tf2/exceptions.h>
+
+namespace vineslam_ros
+{
+
+VineSLAMMapping::VineSLAMMapping(const rclcpp::NodeOptions& node_options) : rclcpp::Node("vineslam_mapping", node_options)
+{
+  RCLCPP_INFO(this->get_logger(), "Initializing VineSLAM Mapping Component...");
+
+  // Load parameters first
+  loadParameters();
+
+  // Initialize components in order
+  initializeTransforms();
+  initializeCore();
+  initializeRosInterface();
+
+  RCLCPP_INFO(this->get_logger(), "VineSLAM Mapping Component initialized successfully");
+  RCLCPP_INFO(this->get_logger(), "LiDAR Type: %s", config_.lidar_type_.c_str());
+}
+
+void VineSLAMMapping::loadParameters()
+{
+  // Frame configuration
+  this->declare_parameter("world_frame_id", config_.world_frame_id_);
+  this->get_parameter("world_frame_id", config_.world_frame_id_);
+
+  this->declare_parameter("base_frame_id", config_.base_frame_id_);
+  this->get_parameter("base_frame_id", config_.base_frame_id_);
+
+  this->declare_parameter("lidar_frame_id", config_.lidar_frame_id_);
+  this->get_parameter("lidar_frame_id", config_.lidar_frame_id_);
+
+  // LiDAR configuration
+  this->declare_parameter("lidar_type", config_.lidar_type_);
+  this->get_parameter("lidar_type", config_.lidar_type_);
+
+  // Core parameters (basic ones for now)
+  this->declare_parameter("robot_dimensions.x", 1.0);
+  this->get_parameter("robot_dimensions.x", core_params_.robot_dim_x_);
+
+  this->declare_parameter("robot_dimensions.y", 1.0);
+  this->get_parameter("robot_dimensions.y", core_params_.robot_dim_y_);
+
+  this->declare_parameter("robot_dimensions.z", 1.0);
+  this->get_parameter("robot_dimensions.z", core_params_.robot_dim_z_);
+
+  // Set frame IDs in core parameters
+  core_params_.world_frame_id_ = config_.world_frame_id_;
+  core_params_.base_frame_id_ = config_.base_frame_id_;
+  core_params_.lidar_sensor_frame_ = config_.lidar_frame_id_;
+
+  // Enable LiDAR features by default for mapping
+  core_params_.use_lidar_features_ = true;
+  core_params_.use_ground_plane_ = true;
+  core_params_.use_vertical_planes_ = false;  // Disable for now to keep it simple
+
+  RCLCPP_INFO(this->get_logger(), "Parameters loaded successfully");
+}
+
+void VineSLAMMapping::initializeTransforms()
+{
+  // Initialize TF2 buffer and listener
+  tf_buffer_ = std::make_unique<tf2_ros::Buffer>(this->get_clock());
+  tf_listener_ = std::make_unique<tf2_ros::TransformListener>(*tf_buffer_);
+
+  RCLCPP_INFO(this->get_logger(), "Transform system initialized");
+}
+
+void VineSLAMMapping::initializeRosInterface()
+{
+  // Create subscriber
+  lidar_subscriber_ = this->create_subscription<sensor_msgs::msg::PointCloud2>("lidar_points", config_.queue_size_, std::bind(&VineSLAMMapping::pointCloudCallback, this, std::placeholders::_1));
+
+  // Create publishers
+  corners_publisher_ = this->create_publisher<sensor_msgs::msg::PointCloud2>("vineslam/features/corners", config_.queue_size_);
+  planars_publisher_ = this->create_publisher<sensor_msgs::msg::PointCloud2>("vineslam/features/planars", config_.queue_size_);
+  ground_plane_publisher_ = this->create_publisher<sensor_msgs::msg::PointCloud2>("vineslam/features/ground_plane", config_.queue_size_);
+
+  RCLCPP_INFO(this->get_logger(), "ROS interface initialized");
+}
+
+void VineSLAMMapping::initializeCore()
+{
+  try
+  {
+    // Create LiDAR processor using factory function
+    lidar_processor_ = vineslam_core::createLidarProcessor(core_params_, config_.lidar_type_);
+
+    if (!lidar_processor_)
+    {
+      throw std::runtime_error("Failed to create LiDAR processor for type: " + config_.lidar_type_);
+    }
+
+    RCLCPP_INFO(this->get_logger(), "Core processing components initialized");
+  }
+  catch (const std::exception& e)
+  {
+    RCLCPP_ERROR(this->get_logger(), "Failed to initialize core components: %s", e.what());
+    throw;
+  }
+}
+
+void VineSLAMMapping::pointCloudCallback(const sensor_msgs::msg::PointCloud2::SharedPtr msg)
+{
+  auto start_time = std::chrono::high_resolution_clock::now();
+
+  // Convert ROS2 PointCloud2 to internal format
+  std::vector<vineslam_core::Point> points;
+  if (!convertPointCloud(msg, points))
+  {
+    RCLCPP_WARN(this->get_logger(), "Failed to convert point cloud");
+    return;
+  }
+
+  if (points.empty())
+  {
+    RCLCPP_WARN(this->get_logger(), "Received empty point cloud");
+    return;
+  }
+
+  // Process point cloud through VineSLAM core
+  std::vector<vineslam_core::Corner> corners;
+  std::vector<vineslam_core::Planar> planars;
+  vineslam_core::SemiPlane ground_plane;
+
+  bool success = lidar_processor_->extractFeatures(points, corners, planars, ground_plane);
+
+  if (!success)
+  {
+    RCLCPP_WARN(this->get_logger(), "Feature extraction failed");
+    return;
+  }
+
+  // Convert and publish results
+  sensor_msgs::msg::PointCloud2 corners_msg, planars_msg, ground_msg;
+
+  // Publish corner features
+  cornersToPointCloud(corners, corners_msg, config_.base_frame_id_, msg->header.stamp);
+  corners_publisher_->publish(corners_msg);
+
+  // Publish planar features
+  planarsToPointCloud(planars, planars_msg, config_.base_frame_id_, msg->header.stamp);
+  planars_publisher_->publish(planars_msg);
+
+  // Publish ground plane points
+  groundPlaneToPointCloud(ground_plane, ground_msg, config_.base_frame_id_, msg->header.stamp);
+  ground_plane_publisher_->publish(ground_msg);
+
+  // Calculate processing time and update statistics
+  auto end_time = std::chrono::high_resolution_clock::now();
+  auto duration = std::chrono::duration_cast<std::chrono::microseconds>(end_time - start_time);
+  double processing_time = duration.count() / 1000.0;  // Convert to milliseconds
+
+  size_t total_features = corners.size() + planars.size();
+  logProcessingStats(processing_time, total_features);
+
+  // Log periodically (every 50 messages)
+  if (processed_clouds_count_ % 50 == 0)
+  {
+    RCLCPP_INFO(this->get_logger(), "Processed %zu clouds | Avg: %.2f ms, %.1f features | Latest: %zu corners, %zu planars", processed_clouds_count_, avg_processing_time_, avg_feature_count_, corners.size(), planars.size());
+  }
+}
+
+bool VineSLAMMapping::convertPointCloud(const sensor_msgs::msg::PointCloud2::SharedPtr msg, std::vector<vineslam_core::Point>& points)
+{
+  try
+  {
+    // Create iterators for x, y, z fields
+    sensor_msgs::PointCloud2Iterator<float> iter_x(*msg, "x");
+    sensor_msgs::PointCloud2Iterator<float> iter_y(*msg, "y");
+    sensor_msgs::PointCloud2Iterator<float> iter_z(*msg, "z");
+
+    points.clear();
+    points.reserve(msg->width * msg->height);
+
+    // Convert each point
+    for (; iter_x != iter_x.end(); ++iter_x, ++iter_y, ++iter_z)
+    {
+      // Check for finite values
+      if (std::isfinite(*iter_x) && std::isfinite(*iter_y) && std::isfinite(*iter_z))
+      {
+        points.emplace_back(*iter_x, *iter_y, *iter_z);
+      }
+    }
+
+    return !points.empty();
+  }
+  catch (const std::exception& e)
+  {
+    RCLCPP_ERROR(this->get_logger(), "Error converting point cloud: %s", e.what());
+    return false;
+  }
+}
+
+bool VineSLAMMapping::getTransform(const std::string& source_frame, const std::string& target_frame, const rclcpp::Time& timestamp, geometry_msgs::msg::TransformStamped& transform)
+{
+  try
+  {
+    // Look up transform with timeout
+    transform = tf_buffer_->lookupTransform(target_frame, source_frame, timestamp, rclcpp::Duration::from_seconds(config_.transform_timeout_));
+
+    // Check transform age
+    rclcpp::Time transform_time = transform.header.stamp;
+    rclcpp::Duration age = timestamp - transform_time;
+
+    if (age.seconds() > config_.max_transform_age_)
+    {
+      RCLCPP_WARN(this->get_logger(), "Transform from %s to %s is %.3f seconds old", source_frame.c_str(), target_frame.c_str(), age.seconds());
+    }
+
+    return true;
+  }
+  catch (const tf2::TransformException& e)
+  {
+    RCLCPP_WARN(this->get_logger(), "Could not get transform from %s to %s: %s", source_frame.c_str(), target_frame.c_str(), e.what());
+    return false;
+  }
+}
+
+void VineSLAMMapping::cornersToPointCloud(const std::vector<vineslam_core::Corner>& corners, sensor_msgs::msg::PointCloud2& msg, const std::string& frame_id, const rclcpp::Time& timestamp)
+{
+  // Create point cloud message
+  msg.header.frame_id = frame_id;
+  msg.header.stamp = timestamp;
+  msg.height = 1;
+  msg.width = corners.size();
+  msg.is_dense = true;
+  msg.is_bigendian = false;
+
+  // Define fields
+  sensor_msgs::PointCloud2Modifier modifier(msg);
+  modifier.setPointCloud2Fields(3, "x", 1, sensor_msgs::msg::PointField::FLOAT32, "y", 1, sensor_msgs::msg::PointField::FLOAT32, "z", 1, sensor_msgs::msg::PointField::FLOAT32);
+
+  if (corners.empty())
+  {
+    modifier.resize(0);
+    return;
+  }
+
+  modifier.resize(corners.size());
+
+  // Fill point data
+  sensor_msgs::PointCloud2Iterator<float> iter_x(msg, "x");
+  sensor_msgs::PointCloud2Iterator<float> iter_y(msg, "y");
+  sensor_msgs::PointCloud2Iterator<float> iter_z(msg, "z");
+
+  for (const auto& corner : corners)
+  {
+    *iter_x = corner.pos_.x_;
+    *iter_y = corner.pos_.y_;
+    *iter_z = corner.pos_.z_;
+    ++iter_x;
+    ++iter_y;
+    ++iter_z;
+  }
+}
+
+void VineSLAMMapping::planarsToPointCloud(const std::vector<vineslam_core::Planar>& planars, sensor_msgs::msg::PointCloud2& msg, const std::string& frame_id, const rclcpp::Time& timestamp)
+{
+  // Create point cloud message
+  msg.header.frame_id = frame_id;
+  msg.header.stamp = timestamp;
+  msg.height = 1;
+  msg.width = planars.size();
+  msg.is_dense = true;
+  msg.is_bigendian = false;
+
+  // Define fields
+  sensor_msgs::PointCloud2Modifier modifier(msg);
+  modifier.setPointCloud2Fields(3, "x", 1, sensor_msgs::msg::PointField::FLOAT32, "y", 1, sensor_msgs::msg::PointField::FLOAT32, "z", 1, sensor_msgs::msg::PointField::FLOAT32);
+
+  if (planars.empty())
+  {
+    modifier.resize(0);
+    return;
+  }
+
+  modifier.resize(planars.size());
+
+  // Fill point data
+  sensor_msgs::PointCloud2Iterator<float> iter_x(msg, "x");
+  sensor_msgs::PointCloud2Iterator<float> iter_y(msg, "y");
+  sensor_msgs::PointCloud2Iterator<float> iter_z(msg, "z");
+
+  for (const auto& planar : planars)
+  {
+    *iter_x = planar.pos_.x_;
+    *iter_y = planar.pos_.y_;
+    *iter_z = planar.pos_.z_;
+    ++iter_x;
+    ++iter_y;
+    ++iter_z;
+  }
+}
+
+void VineSLAMMapping::groundPlaneToPointCloud(const vineslam_core::SemiPlane& ground_plane, sensor_msgs::msg::PointCloud2& msg, const std::string& frame_id, const rclcpp::Time& timestamp)
+{
+  // Create point cloud message
+  msg.header.frame_id = frame_id;
+  msg.header.stamp = timestamp;
+  msg.height = 1;
+  msg.width = ground_plane.points_.size();
+  msg.is_dense = true;
+  msg.is_bigendian = false;
+
+  // Define fields
+  sensor_msgs::PointCloud2Modifier modifier(msg);
+  modifier.setPointCloud2Fields(3, "x", 1, sensor_msgs::msg::PointField::FLOAT32, "y", 1, sensor_msgs::msg::PointField::FLOAT32, "z", 1, sensor_msgs::msg::PointField::FLOAT32);
+
+  if (ground_plane.points_.empty())
+  {
+    modifier.resize(0);
+    return;
+  }
+
+  modifier.resize(ground_plane.points_.size());
+
+  // Fill point data
+  sensor_msgs::PointCloud2Iterator<float> iter_x(msg, "x");
+  sensor_msgs::PointCloud2Iterator<float> iter_y(msg, "y");
+  sensor_msgs::PointCloud2Iterator<float> iter_z(msg, "z");
+
+  for (const auto& point : ground_plane.points_)
+  {
+    *iter_x = point.x_;
+    *iter_y = point.y_;
+    *iter_z = point.z_;
+    ++iter_x;
+    ++iter_y;
+    ++iter_z;
+  }
+}
+
+void VineSLAMMapping::logProcessingStats(double processing_time, size_t feature_count)
+{
+  processed_clouds_count_++;
+
+  // Update moving averages
+  double alpha = 1.0 / processed_clouds_count_;  // Simple average
+  if (processed_clouds_count_ > 100)
+  {
+    alpha = 0.01;  // Exponential moving average for large counts
+  }
+
+  avg_processing_time_ = (1.0 - alpha) * avg_processing_time_ + alpha * processing_time;
+  avg_feature_count_ = (1.0 - alpha) * avg_feature_count_ + alpha * feature_count;
+}
+
+}  // namespace vineslam_ros
+
+// Main function for standalone node
+int main(int argc, char** argv)
+{
+  rclcpp::init(argc, argv);
+
+  try
+  {
+    auto node = std::make_shared<vineslam_ros::VineSLAMMapping>();
+    rclcpp::spin(node);
+  }
+  catch (const std::exception& e)
+  {
+    RCLCPP_ERROR(rclcpp::get_logger("vineslam_mapping"), "Exception: %s", e.what());
+    return 1;
+  }
+
+  rclcpp::shutdown();
+  return 0;
+}

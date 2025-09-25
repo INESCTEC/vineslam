@@ -1,0 +1,61 @@
+<?xml version="1.0"?>
+<?xml-model href="http://download.ros.org/schema/package_format3.xsd" schematypens="http://www.w3.org/2001/XMLSchema"?>
+<package format="3">
+  <name>vineslam_ros</name>
+  <version>1.0.0</version>
+  <description>
+    ROS2 components and nodes for VineSLAM - a robust SLAM system combining 
+    particle filter localization with LiDAR-based mapping. This package provides
+    ROS2 interfaces, component architecture, and communication layers for the
+    VineSLAM core algorithms.
+  </description>
+  
+  <!-- Maintainer and author information -->
+  <maintainer email="andre.s.aguiar@inesctec.pt">André Aguiar</maintainer>
+  <license>GNU GPL v3.0</license>
+  
+  <!-- Build tool dependencies -->
+  <buildtool_depend>ament_cmake</buildtool_depend>
+  
+  <!-- Core VineSLAM dependency -->
+  <depend>vineslam_core</depend>
+  
+  <!-- ROS2 core dependencies -->
+  <depend>rclcpp</depend>
+  <depend>rclcpp_components</depend>
+  
+  <!-- Message dependencies -->
+  <depend>sensor_msgs</depend>
+  <depend>geometry_msgs</depend>
+  <depend>nav_msgs</depend>
+  <depend>std_msgs</depend>
+  <depend>visualization_msgs</depend>
+  
+  <!-- Transform dependencies -->
+  <depend>tf2</depend>
+  <depend>tf2_ros</depend>
+  <depend>tf2_geometry_msgs</depend>
+  
+  <!-- Optional specialized message packages -->
+  <depend>vision_msgs</depend>
+  <depend>ublox_msgs</depend>
+  
+  <!-- Test dependencies -->
+  <test_depend>ament_lint_auto</test_depend>
+  <test_depend>ament_lint_common</test_depend>
+  <test_depend>ament_cmake_gtest</test_depend>
+  
+  <!-- Export information -->
+  <export>
+    <build_type>ament_cmake</build_type>
+    
+    <!-- Component plugins for composition -->
+    <rclcpp_components plugin="vineslam_ros::VineSLAMMapping"/>
+    
+    <!-- Indicate this package provides ROS2 components -->
+    <architecture_independent>false</architecture_independent>
+    
+    <!-- Group membership -->
+    <member_of_group>vineslam</member_of_group>
+  </export>
+</package>
