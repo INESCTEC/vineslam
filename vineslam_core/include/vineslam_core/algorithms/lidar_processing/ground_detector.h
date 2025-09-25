@@ -1,0 +1,196 @@
+/**
+ * @file ground_detector.h
+ * @brief Ground plane detection and removal from LiDAR point clouds
+ */
+
+#pragma once
+
+#include <vineslam_core/algorithms/lidar_processing/range_projector.h>
+#include <vineslam_core/data_structures/geometry/point.h>
+#include <vineslam_core/data_structures/features/feature.h>
+#include <vineslam_core/algorithms/filters/ransac.h>
+#include <vineslam_core/algorithms/filters/convex_hull.h>
+
+#include <vector>
+#include <Eigen/Dense>
+
+namespace vineslam_core
+{
+
+/**
+ * @brief Configuration parameters for ground detection
+ */
+struct GroundDetectorConfig
+{
+  /// @brief Ground plane angle threshold (radians)
+  float ground_angle_threshold_ = 0.052f;  // ~3 degrees
+
+  /// @brief Index of scan line used for ground detection
+  int ground_scan_idx_ = 7;
+
+  /// @brief RANSAC iterations for ground plane fitting
+  int ransac_iterations_ = 100;
+
+  /// @brief RANSAC distance threshold for ground plane
+  float ransac_distance_threshold_ = 0.01f;
+
+  /// @brief Minimum area for valid ground plane
+  float min_ground_area_ = 4.0f;
+
+  /// @brief Height threshold for ground point filtering
+  float ground_height_threshold_ = 0.0f;
+
+  /// @brief Use flat ground detection (stricter criteria)
+  bool use_flat_ground_detection_ = true;
+};
+
+/**
+ * @brief Ground detection results
+ */
+struct GroundDetectionResult
+{
+  /// @brief Detected ground plane as semi-plane
+  SemiPlane ground_plane_;
+
+  /// @brief Raw ground points before filtering
+  std::vector<Point> raw_ground_points_;
+
+  /// @brief Filtered ground points (RANSAC inliers)
+  std::vector<Point> filtered_ground_points_;
+
+  /// @brief Ground mask matrix (same size as range image)
+  Eigen::Matrix<int, Eigen::Dynamic, Eigen::Dynamic> ground_mask_;
+
+  /// @brief Number of detected ground points
+  size_t ground_point_count_ = 0;
+
+  /// @brief Whether ground plane detection was successful
+  bool is_valid_ = false;
+
+  /**
+   * @brief Reset detection results
+   * @param rows Number of vertical scan lines
+   * @param cols Number of horizontal scan points
+   */
+  void reset(int rows, int cols);
+};
+
+/**
+ * @brief Detects and removes ground plane from omnidirectional LiDAR data
+ *
+ * Implements ground plane detection using range image analysis and
+ * vertical angle thresholds. Provides both flat and general ground
+ * detection modes with RANSAC-based plane fitting and validation.
+ */
+class GroundDetector
+{
+public:
+  /**
+   * @brief Constructor
+   * @param config Ground detection configuration
+   */
+  explicit GroundDetector(const GroundDetectorConfig& config);
+
+  /**
+   * @brief Destructor
+   */
+  ~GroundDetector() = default;
+
+  /**
+   * @brief Detect ground plane from range image
+   * @param range_image Input range image structure
+   * @param result Output ground detection results
+   * @return True if ground plane successfully detected
+   */
+  bool detectGroundPlane(const RangeImage& range_image, GroundDetectionResult& result);
+
+  /**
+   * @brief Apply coordinate transformation to detection results
+   * @param result Ground detection results to transform
+   * @param transform Transformation matrix
+   */
+  void transformGroundPlane(GroundDetectionResult& result, const Tf& transform);
+
+  /**
+   * @brief Get current configuration
+   * @return Current ground detector configuration
+   */
+  const GroundDetectorConfig& getConfig() const
+  {
+    return config_;
+  }
+
+  /**
+   * @brief Update configuration parameters
+   * @param config New configuration parameters
+   */
+  void updateConfig(const GroundDetectorConfig& config);
+
+private:
+  /// @brief Ground detection configuration
+  GroundDetectorConfig config_;
+
+  /**
+   * @brief Extract ground points using flat ground criteria
+   * @param range_image Input range image
+   * @param ground_points Output vector of ground points
+   * @param ground_indices Output vector of ground point indices
+   */
+  void extractFlatGroundPoints(const RangeImage& range_image, std::vector<Point>& ground_points, std::vector<Point>& ground_indices);
+
+  /**
+   * @brief Extract ground points using general ground criteria
+   * @param range_image Input range image
+   * @param ground_points Output vector of ground points
+   * @param ground_indices Output vector of ground point indices
+   */
+  void extractGroundPoints(const RangeImage& range_image, std::vector<Point>& ground_points, std::vector<Point>& ground_indices);
+
+  /**
+   * @brief Filter ground points using RANSAC plane fitting
+   * @param raw_points Input raw ground points
+   * @param filtered_points Output RANSAC-filtered points
+   * @return True if filtering successful
+   */
+  bool filterGroundPointsWithRansac(const std::vector<Point>& raw_points, std::vector<Point>& filtered_points);
+
+  /**
+   * @brief Create ground plane semi-plane from filtered points
+   * @param filtered_points Input filtered ground points
+   * @param ground_plane Output ground semi-plane
+   * @return True if semi-plane creation successful
+   */
+  bool createGroundSemiPlane(const std::vector<Point>& filtered_points, SemiPlane& ground_plane);
+
+  /**
+   * @brief Mark ground points in ground mask matrix
+   * @param ground_indices Vector of ground point indices
+   * @param ground_mask Output ground mask matrix
+   */
+  void markGroundPoints(const std::vector<Point>& ground_indices, Eigen::Matrix<int, Eigen::Dynamic, Eigen::Dynamic>& ground_mask);
+
+  /**
+   * @brief Validate detected ground plane consistency
+   * @param ground_plane Ground plane to validate
+   * @return True if ground plane is consistent
+   */
+  bool validateGroundPlane(const SemiPlane& ground_plane) const;
+
+  /**
+   * @brief Calculate vertical angle between two points
+   * @param lower_pt Lower point in scan line
+   * @param upper_pt Upper point in scan line
+   * @return Vertical angle in radians
+   */
+  float calculateVerticalAngle(const Point& lower_pt, const Point& upper_pt) const;
+
+  /**
+   * @brief Check if point passes height threshold test
+   * @param point Point to check
+   * @param sensor_height Height of sensor above ground
+   * @return True if point is valid ground point
+   */
+  bool passesHeightThreshold(const Point& point, float sensor_height) const;
+};
+
+}  // namespace vineslam_core
