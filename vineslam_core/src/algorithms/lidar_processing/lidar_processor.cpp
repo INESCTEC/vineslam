@@ -338,4 +338,17 @@ std::unique_ptr<LidarProcessor> createLidarProcessor(const std::string& lidar_ty
   }
 }
 
+std::unique_ptr<LidarProcessor> createLidarProcessor(const Parameters& params, const std::string& lidar_type)
+{
+  try
+  {
+    LidarProcessorConfig config = LidarProcessorConfig::createFromParams(params, lidar_type);
+    return std::make_unique<LidarProcessor>(config);
+  }
+  catch (const std::exception& e)
+  {
+    return nullptr;
+  }
+}
+
 }  // namespace vineslam_core
