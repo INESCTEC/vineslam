@@ -7,6 +7,7 @@
 
 #include <vineslam_core/algorithms/lidar_processing/plane_segmentor.h>
 #include <vineslam_core/data_structures/features/feature.h>
+#include <vineslam_core/utils/constants.h>
 
 #include <vector>
 #include <algorithm>
@@ -82,7 +83,7 @@ struct PointSmoothness
 };
 
 /**
- * @brief Structure to organize scan line information for feature extraction
+ * @brief Structure to organize scan line information for feature extraction (deprecated)
  */
 struct ScanLineInfo
 {
@@ -109,15 +110,18 @@ struct ScanLineInfo
 };
 
 /**
- * @brief Feature extraction results
+ * @brief Feature extraction results with three types of features
  */
 struct FeatureExtractionResult
 {
-  /// @brief Extracted corner features
+  /// @brief Extracted corner features (high curvature)
   std::vector<Corner> corner_features_;
 
-  /// @brief Extracted planar features
+  /// @brief Extracted planar features (explicitly marked as planar)
   std::vector<Planar> planar_features_;
+
+  /// @brief Extracted "less flat" features (neither corner nor explicitly planar)
+  std::vector<Planar> planar_less_flat_;
 
   /// @brief Number of corner features extracted
   size_t corner_count_ = 0;
@@ -125,10 +129,22 @@ struct FeatureExtractionResult
   /// @brief Number of planar features extracted
   size_t planar_count_ = 0;
 
+  /// @brief Number of less flat features extracted
+  size_t planar_less_flat_count_ = 0;
+
   /**
    * @brief Reset extraction results
    */
   void reset();
+
+  /**
+   * @brief Get total number of features
+   * @return Total feature count
+   */
+  size_t getTotalFeatureCount() const
+  {
+    return corner_count_ + planar_count_ + planar_less_flat_count_;
+  }
 };
 
 /**
@@ -138,6 +154,11 @@ struct FeatureExtractionResult
  * corner (high curvature) and planar (low curvature) features while handling
  * occlusions and ground points. Features are extracted from organized scan
  * lines with sub-region processing for uniform distribution.
+ *
+ * Three types of features are extracted:
+ * 1. Corner features: Points with high curvature (edges)
+ * 2. Planar features: Points explicitly marked as planar (not used in final output)
+ * 3. Less flat features: Remaining points that are neither corners nor explicitly planar
  */
 class FeatureExtractor
 {
@@ -154,22 +175,13 @@ public:
   ~FeatureExtractor() = default;
 
   /**
-   * @brief Extract features from segmented point cloud
+   * @brief Extract features from organized segmented point cloud (main method)
    * @param segmented_points Input segmented point cloud
-   * @param scan_info Scan line organization information
+   * @param cloud_info Organized cloud information structure
    * @param result Output feature extraction results
    * @return True if feature extraction successful
    */
-  bool extractFeatures(const std::vector<SegmentedPoint>& segmented_points, const ScanLineInfo& scan_info, FeatureExtractionResult& result);
-
-  /**
-   * @brief Create scan line information from segmentation result
-   * @param segmentation_result Input segmentation result
-   * @param range_image Original range image
-   * @param scan_info Output scan line information
-   * @return True if scan info creation successful
-   */
-  bool createScanLineInfo(const SegmentationResult& segmentation_result, const RangeImage& range_image, ScanLineInfo& scan_info);
+  bool extractFeatures(const std::vector<SegmentedPoint>& segmented_points, const SegmentedCloudInfo& cloud_info, FeatureExtractionResult& result);
 
   /**
    * @brief Apply coordinate transformation to extracted features
@@ -199,81 +211,81 @@ private:
 
   /**
    * @brief Compute smoothness values for all points
-   * @param segmented_points Input segmented point cloud
-   * @param scan_info Scan line information
-   * @param smoothness_values Output smoothness values
+   * @param cloud_info Organized cloud information
+   * @param cloud_smoothness Output smoothness values
    */
-  void computePointSmoothness(const std::vector<SegmentedPoint>& segmented_points, const ScanLineInfo& scan_info, std::vector<PointSmoothness>& smoothness_values);
+  void computeSmoothness(const SegmentedCloudInfo& cloud_info, std::vector<PointSmoothness>& cloud_smoothness);
 
   /**
    * @brief Mark occluded points that should not be features
-   * @param scan_info Scan line information
+   * @param cloud_info Organized cloud information
    * @param neighbor_picked Output array marking points to skip
    */
-  void markOccludedPoints(const ScanLineInfo& scan_info, std::vector<bool>& neighbor_picked);
+  void markOccludedPoints(const SegmentedCloudInfo& cloud_info, std::vector<int>& neighbor_picked);
 
   /**
-   * @brief Extract corner features from scan line sub-region
+   * @brief Extract features from all scan lines and regions
    * @param segmented_points Input segmented point cloud
-   * @param smoothness_values Computed smoothness values
-   * @param scan_info Scan line information
+   * @param cloud_info Organized cloud information
+   * @param cloud_smoothness Computed smoothness values
    * @param neighbor_picked Points to skip
-   * @param start_idx Sub-region start index
-   * @param end_idx Sub-region end index
+   * @param cloudPlanarLabel Planar point labels
+   * @param cloudCornerLabel Corner point labels
+   * @param result Output feature extraction results
+   */
+  void extractFeaturesFromScanLines(const std::vector<SegmentedPoint>& segmented_points, const SegmentedCloudInfo& cloud_info, std::vector<PointSmoothness>& cloud_smoothness, std::vector<int>& neighbor_picked, std::vector<int>& cloudPlanarLabel,
+                                    std::vector<int>& cloudCornerLabel, FeatureExtractionResult& result);
+
+  /**
+   * @brief Extract edge features from sub-region
+   * @param segmented_points Input segmented point cloud
+   * @param cloud_info Organized cloud information
+   * @param cloud_smoothness Computed smoothness values
+   * @param neighbor_picked Points to skip
+   * @param cloudCornerLabel Corner point labels
+   * @param sp Start index of sub-region
+   * @param ep End index of sub-region
    * @param corner_features Output corner features
    * @param corner_id Running corner ID counter
    */
-  void extractCornerFeaturesFromRegion(const std::vector<SegmentedPoint>& segmented_points, const std::vector<PointSmoothness>& smoothness_values, const ScanLineInfo& scan_info, std::vector<bool>& neighbor_picked, int start_idx, int end_idx,
-                                       std::vector<Corner>& corner_features, int& corner_id);
+  void extractEdgeFeatures(const std::vector<SegmentedPoint>& segmented_points, const SegmentedCloudInfo& cloud_info, const std::vector<PointSmoothness>& cloud_smoothness, std::vector<int>& neighbor_picked, std::vector<int>& cloudCornerLabel, int sp,
+                           int ep, std::vector<Corner>& corner_features, int& corner_id);
 
   /**
-   * @brief Extract planar features from scan line sub-region
+   * @brief Mark planar features and add them to result
    * @param segmented_points Input segmented point cloud
-   * @param smoothness_values Computed smoothness values
-   * @param scan_info Scan line information
+   * @param cloud_info Organized cloud information
+   * @param cloud_smoothness Computed smoothness values
    * @param neighbor_picked Points to skip
-   * @param start_idx Sub-region start index
-   * @param end_idx Sub-region end index
+   * @param cloudPlanarLabel Planar point labels
+   * @param sp Start index of sub-region
+   * @param ep End index of sub-region
    * @param planar_features Output planar features
    * @param planar_id Running planar ID counter
    */
-  void extractPlanarFeaturesFromRegion(const std::vector<SegmentedPoint>& segmented_points, const std::vector<PointSmoothness>& smoothness_values, const ScanLineInfo& scan_info, std::vector<bool>& neighbor_picked, int start_idx, int end_idx,
-                                       std::vector<Planar>& planar_features, int& planar_id);
+  void markPlanarFeatures(const std::vector<SegmentedPoint>& segmented_points, const SegmentedCloudInfo& cloud_info, const std::vector<PointSmoothness>& cloud_smoothness, std::vector<int>& neighbor_picked, std::vector<int>& cloudPlanarLabel, int sp,
+                          int ep, std::vector<Planar>& planar_features, int& planar_id);
+
+  /**
+   * @brief Extract "less flat" features from scan line
+   * @param segmented_points Input segmented point cloud
+   * @param cloud_info Organized cloud information
+   * @param cloudPlanarLabel Planar point labels
+   * @param cloudCornerLabel Corner point labels
+   * @param planar_points_less_flat Output less flat features
+   * @param planar_id Running planar ID counter
+   * @param scan_line Current scan line index
+   */
+  void extractLessFlatFeatures(const std::vector<SegmentedPoint>& segmented_points, const SegmentedCloudInfo& cloud_info, const std::vector<int>& cloudPlanarLabel, const std::vector<int>& cloudCornerLabel,
+                               std::vector<Planar>& planar_points_less_flat, int& planar_id, int scan_line);
 
   /**
    * @brief Mark neighboring points to prevent clustering
    * @param point_idx Center point index
-   * @param scan_info Scan line information
+   * @param cloud_info Organized cloud information
    * @param neighbor_picked Output marking array
    */
-  void markNeighborhood(size_t point_idx, const ScanLineInfo& scan_info, std::vector<bool>& neighbor_picked);
-
-  /**
-   * @brief Check for depth discontinuity between adjacent points
-   * @param range1 Range of first point
-   * @param range2 Range of second point
-   * @param col_diff Column difference between points
-   * @return True if significant depth discontinuity detected
-   */
-  bool hasDepthDiscontinuity(float range1, float range2, int col_diff) const;
-
-  /**
-   * @brief Check if point should be excluded from feature extraction
-   * @param point Segmented point to check
-   * @param smoothness Computed smoothness value
-   * @param is_edge_extraction True if extracting edge features
-   * @return True if point should be excluded
-   */
-  bool shouldExcludePoint(const SegmentedPoint& point, float smoothness, bool is_edge_extraction) const;
-
-  /**
-   * @brief Calculate smoothness using neighborhood range differences
-   * @param center_idx Center point index
-   * @param ranges Range values array
-   * @param neighborhood_size Size of neighborhood to consider
-   * @return Computed smoothness value
-   */
-  float calculateSmoothness(size_t center_idx, const std::vector<float>& ranges, int neighborhood_size) const;
+  void markNeighborhood(size_t point_idx, const SegmentedCloudInfo& cloud_info, std::vector<int>& neighbor_picked);
 };
 
 }  // namespace vineslam_core

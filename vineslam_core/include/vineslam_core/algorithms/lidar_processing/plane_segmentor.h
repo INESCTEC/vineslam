@@ -7,9 +7,11 @@
 
 #include <vineslam_core/algorithms/lidar_processing/range_projector.h>
 #include <vineslam_core/algorithms/lidar_processing/ground_detector.h>
+#include <vineslam_core/data_structures/features/feature.h>
+#include <vineslam_core/data_structures/geometry/vec.h>
 #include <vineslam_core/algorithms/filters/ransac.h>
 #include <vineslam_core/algorithms/filters/convex_hull.h>
-#include <vineslam_core/data_structures/features/feature.h>
+#include <vineslam_core/utils/constants.h>
 
 #include <vector>
 #include <deque>
@@ -90,6 +92,41 @@ struct SegmentedPoint
 };
 
 /**
+ * @brief Organized cloud information for feature extraction (equivalent to SegPCL)
+ */
+struct SegmentedCloudInfo
+{
+  /// @brief Start column index for each scan line
+  std::vector<int> start_col_idx_;
+
+  /// @brief End column index for each scan line
+  std::vector<int> end_col_idx_;
+
+  /// @brief Column index in original range image for each point
+  std::vector<int> col_idx_;
+
+  /// @brief Range value for each point
+  std::vector<float> range_;
+
+  /// @brief Ground flag for each point
+  std::vector<bool> is_ground_;
+
+  /**
+   * @brief Reset structure
+   * @param vertical_scans Number of vertical scan lines
+   * @param cloud_size Expected cloud size
+   */
+  void reset(int vertical_scans, size_t cloud_size)
+  {
+    start_col_idx_.assign(vertical_scans, 0);
+    end_col_idx_.assign(vertical_scans, 0);
+    col_idx_.assign(cloud_size, 0);
+    range_.assign(cloud_size, 0.0f);
+    is_ground_.assign(cloud_size, false);
+  }
+};
+
+/**
  * @brief Segmentation results structure
  */
 struct SegmentationResult
@@ -102,6 +139,9 @@ struct SegmentationResult
 
   /// @brief Extracted vertical planes
   std::vector<SemiPlane> vertical_planes_;
+
+  /// @brief Organized cloud information for feature extraction
+  SegmentedCloudInfo cloud_info_;
 
   /// @brief Number of detected segments
   int segment_count_ = 0;
@@ -212,14 +252,14 @@ private:
   bool labelConnectedComponent(const RangeImage& range_image, const Eigen::Matrix<int, Eigen::Dynamic, Eigen::Dynamic>& ground_mask, Eigen::Matrix<int, Eigen::Dynamic, Eigen::Dynamic>& label_matrix, int start_row, int start_col, int label);
 
   /**
-   * @brief Create segmented point cloud from labeled range image
-   * @param range_image Input range image
-   * @param label_matrix Plane label matrix
-   * @param ground_mask Ground point mask
-   * @param segmented_points Output segmented point cloud
+   * @param range_image Input range image containing projected LiDAR data
+   * @param label_matrix Plane label matrix from region growing segmentation
+   * @param ground_mask Ground point mask from ground detection
+   * @param segmented_points Output vector of segmented points with plane labels
+   * @param cloud_info Output organized cloud information for feature extraction
    */
   void createSegmentedPointCloud(const RangeImage& range_image, const Eigen::Matrix<int, Eigen::Dynamic, Eigen::Dynamic>& label_matrix, const Eigen::Matrix<int, Eigen::Dynamic, Eigen::Dynamic>& ground_mask,
-                                 std::vector<SegmentedPoint>& segmented_points);
+                                 std::vector<SegmentedPoint>& segmented_points, SegmentedCloudInfo& cloud_info);
 
   /**
    * @brief Cluster non-ground points for vertical plane extraction

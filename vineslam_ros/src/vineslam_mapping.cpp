@@ -78,6 +78,7 @@ void VineSLAMMapping::initializeRosInterface()
   // Create publishers
   corners_publisher_ = this->create_publisher<sensor_msgs::msg::PointCloud2>("vineslam/features/corners", config_.queue_size_);
   planars_publisher_ = this->create_publisher<sensor_msgs::msg::PointCloud2>("vineslam/features/planars", config_.queue_size_);
+  planars_less_flat_publisher_ = this->create_publisher<sensor_msgs::msg::PointCloud2>("vineslam/features/planars_less_flat", config_.queue_size_);
   ground_plane_publisher_ = this->create_publisher<sensor_msgs::msg::PointCloud2>("vineslam/features/ground_plane", config_.queue_size_);
 
   RCLCPP_INFO(this->get_logger(), "ROS interface initialized");
@@ -125,9 +126,10 @@ void VineSLAMMapping::pointCloudCallback(const sensor_msgs::msg::PointCloud2::Sh
   // Process point cloud through VineSLAM core
   std::vector<vineslam_core::Corner> corners;
   std::vector<vineslam_core::Planar> planars;
+  std::vector<vineslam_core::Planar> planars_less_flat;
   vineslam_core::SemiPlane ground_plane;
 
-  bool success = lidar_processor_->extractFeatures(points, corners, planars, ground_plane);
+  bool success = lidar_processor_->extractFeatures(points, corners, planars, planars_less_flat, ground_plane);
 
   if (!success)
   {
@@ -136,7 +138,7 @@ void VineSLAMMapping::pointCloudCallback(const sensor_msgs::msg::PointCloud2::Sh
   }
 
   // Convert and publish results
-  sensor_msgs::msg::PointCloud2 corners_msg, planars_msg, ground_msg;
+  sensor_msgs::msg::PointCloud2 corners_msg, planars_msg, planars_less_flat_msg, ground_msg;
 
   // Publish corner features
   cornersToPointCloud(corners, corners_msg, config_.base_frame_id_, msg->header.stamp);
@@ -145,6 +147,10 @@ void VineSLAMMapping::pointCloudCallback(const sensor_msgs::msg::PointCloud2::Sh
   // Publish planar features
   planarsToPointCloud(planars, planars_msg, config_.base_frame_id_, msg->header.stamp);
   planars_publisher_->publish(planars_msg);
+
+  // Publish planar features
+  planarsToPointCloud(planars_less_flat, planars_less_flat_msg, config_.base_frame_id_, msg->header.stamp);
+  planars_less_flat_publisher_->publish(planars_less_flat_msg);
 
   // Publish ground plane points
   groundPlaneToPointCloud(ground_plane, ground_msg, config_.base_frame_id_, msg->header.stamp);

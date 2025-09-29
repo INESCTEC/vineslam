@@ -1,6 +1,4 @@
 #include <vineslam_core/algorithms/lidar_processing/plane_segmentor.h>
-#include <vineslam_core/utils/constants.h>
-#include <vineslam_core/data_structures/geometry/vec.h>
 
 #include <deque>
 #include <array>
@@ -56,7 +54,7 @@ bool PlaneSegmentor::segmentPlanes(const RangeImage& range_image, const GroundDe
   }
 
   // Create segmented point cloud
-  createSegmentedPointCloud(range_image, result.label_matrix_, ground_result.ground_mask_, result.segmented_points_);
+  createSegmentedPointCloud(range_image, result.label_matrix_, ground_result.ground_mask_, result.segmented_points_, result.cloud_info_);
 
   result.segment_count_ = segment_count;
 
@@ -248,14 +246,24 @@ bool PlaneSegmentor::labelConnectedComponent(const RangeImage& range_image, cons
 }
 
 void PlaneSegmentor::createSegmentedPointCloud(const RangeImage& range_image, const Eigen::Matrix<int, Eigen::Dynamic, Eigen::Dynamic>& label_matrix, const Eigen::Matrix<int, Eigen::Dynamic, Eigen::Dynamic>& ground_mask,
-                                               std::vector<SegmentedPoint>& segmented_points)
+                                               std::vector<SegmentedPoint>& segmented_points, SegmentedCloudInfo& cloud_info)
 {
-  int rows = range_image.range_mat_.rows();
-  int cols = range_image.range_mat_.cols();
+  int vertical_scans = range_image.range_mat_.rows();
+  int horizontal_scans = range_image.range_mat_.cols();
 
-  for (int i = 0; i < rows; i++)
+  // Reset outputs
+  segmented_points.clear();
+  size_t estimated_size = vertical_scans * horizontal_scans;
+  cloud_info.reset(vertical_scans, estimated_size);
+
+  int seg_cloud_size = 0;
+
+  // Process each vertical scan line
+  for (int i = 0; i < vertical_scans; i++)
   {
-    for (int j = 0; j < cols; j++)
+    cloud_info.start_col_idx_[i] = seg_cloud_size - 1 + 5;
+
+    for (int j = 0; j < horizontal_scans; j++)
     {
       // Skip invalid segments
       if (label_matrix(i, j) == 999999)
@@ -264,25 +272,42 @@ void PlaneSegmentor::createSegmentedPointCloud(const RangeImage& range_image, co
       // Include labeled segments and ground points
       if (label_matrix(i, j) > 0 || ground_mask(i, j) == 1)
       {
-        // Skip some ground points for efficiency
+        // Skip some ground points for efficiency - SINGLE POINT OF CONTROL
         if (ground_mask(i, j) == 1)
         {
-          if (j % 5 != 0 && j > 5 && j < cols - 5)
+          if (j % 5 != 0 && j > 5 && j < horizontal_scans - 5)
           {
             continue;
           }
         }
 
+        // Get point data
         Point point = range_image.getPoint(i, j);
-        SegmentedPoint seg_point(point, label_matrix(i, j));
-        seg_point.is_ground_ = (ground_mask(i, j) == 1);
-        seg_point.col_index_ = j;
-        seg_point.range_ = range_image.range_mat_(i, j);
+        bool is_ground = (ground_mask(i, j) == 1);
+        float range_value = range_image.range_mat_(i, j);
 
+        // Create segmented point
+        SegmentedPoint seg_point(point, label_matrix(i, j));
+        seg_point.is_ground_ = is_ground;
+        seg_point.col_index_ = j;
+        seg_point.range_ = range_value;
         segmented_points.push_back(seg_point);
+
+        // Fill organized cloud info
+        cloud_info.is_ground_[seg_cloud_size] = is_ground;
+        cloud_info.col_idx_[seg_cloud_size] = j;
+        cloud_info.range_[seg_cloud_size] = range_value;
+        seg_cloud_size++;
       }
     }
+
+    cloud_info.end_col_idx_[i] = seg_cloud_size - 1 - 5;
   }
+
+  // Resize organized cloud info to actual size
+  cloud_info.col_idx_.resize(seg_cloud_size);
+  cloud_info.range_.resize(seg_cloud_size);
+  cloud_info.is_ground_.resize(seg_cloud_size);
 }
 
 void PlaneSegmentor::clusterPointsForPlaneExtraction(const std::vector<Point>& points, const SemiPlane& ground_plane, std::vector<Plane>& clustered_planes)

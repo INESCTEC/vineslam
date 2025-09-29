@@ -91,14 +91,17 @@ bool RangeProjector::projectToRangeImage(const std::vector<Point>& input_cloud, 
     }
 
     // Store range and point if this location is empty or closer
-    if (range_image.range_mat_(row, col) < 0.0f || range < range_image.range_mat_(row, col))
+    float current_range = range_image.range_mat_(row, col);
+    bool is_empty_cell = (current_range < 0.0f);
+    bool is_closer = (range < current_range);
+
+    if (is_empty_cell || is_closer)
     {
       range_image.range_mat_(row, col) = range;
-
       size_t idx = static_cast<size_t>(col + row * config_.horizontal_scans_);
       range_image.points_[idx] = transformed_point;
 
-      if (range_image.range_mat_(row, col) < 0.0f)
+      if (is_empty_cell)
       {
         range_image.valid_points_count_++;
       }

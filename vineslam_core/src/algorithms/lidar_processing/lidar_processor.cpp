@@ -67,7 +67,6 @@ LidarProcessorConfig LidarProcessorConfig::createFromParams(const Parameters& pa
 
   config.segmentation_config_.extract_vertical_planes_ = params.use_vertical_planes_;
 
-  // TODO (André Aguiar): missing function to set the sensor to base transform
   // Set sensor transform from parameters (if available)
   // These would typically come from robot configuration
   config.sensor_to_base_x_ = 0.0f;      // params.laser2base_x_
@@ -138,7 +137,6 @@ bool LidarProcessor::processPointCloud(const std::vector<Point>& input_cloud, Li
     {
       return false;
     }
-
     // Step 2: Ground detection
     if (!ground_detector_->detectGroundPlane(result.range_image_, result.ground_result_))
     {
@@ -151,14 +149,8 @@ bool LidarProcessor::processPointCloud(const std::vector<Point>& input_cloud, Li
       return false;
     }
 
-    // Step 4: Feature extraction
-    ScanLineInfo scan_info;
-    if (!feature_extractor_->createScanLineInfo(result.segmentation_result_, result.range_image_, scan_info))
-    {
-      return false;
-    }
-
-    if (!feature_extractor_->extractFeatures(result.segmentation_result_.segmented_points_, scan_info, result.feature_result_))
+    // Step 4: Feature extraction using organized structure
+    if (!feature_extractor_->extractFeatures(result.segmentation_result_.segmented_points_, result.segmentation_result_.cloud_info_, result.feature_result_))
     {
       return false;
     }
@@ -185,7 +177,7 @@ bool LidarProcessor::processPointCloud(const std::vector<Point>& input_cloud, Li
   return result.success_;
 }
 
-bool LidarProcessor::extractFeatures(const std::vector<Point>& input_cloud, std::vector<Corner>& corner_features, std::vector<Planar>& planar_features, SemiPlane& ground_plane)
+bool LidarProcessor::extractFeatures(const std::vector<Point>& input_cloud, std::vector<Corner>& corner_features, std::vector<Planar>& planar_features, std::vector<Planar>& planar_features_less_flat, SemiPlane& ground_plane)
 {
   LidarProcessingResult result;
 
@@ -197,6 +189,7 @@ bool LidarProcessor::extractFeatures(const std::vector<Point>& input_cloud, std:
   // Extract results
   corner_features = result.feature_result_.corner_features_;
   planar_features = result.feature_result_.planar_features_;
+  planar_features_less_flat = result.feature_result_.planar_less_flat_;
   ground_plane = result.ground_result_.ground_plane_;
 
   return true;

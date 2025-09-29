@@ -153,10 +153,11 @@ public:
    * @param input_cloud Raw input point cloud
    * @param corner_features Output corner features
    * @param planar_features Output planar features
+   * @param planar_features_less_flat Output planar features less flat - neither corner nor explicitly planar
    * @param ground_plane Output ground plane
    * @return True if processing successful
    */
-  bool extractFeatures(const std::vector<Point>& input_cloud, std::vector<Corner>& corner_features, std::vector<Planar>& planar_features, SemiPlane& ground_plane);
+  bool extractFeatures(const std::vector<Point>& input_cloud, std::vector<Corner>& corner_features, std::vector<Planar>& planar_features, std::vector<Planar>& planar_features_less_flat, SemiPlane& ground_plane);
 
   /**
    * @brief Simplified interface with vertical planes

@@ -1,5 +1,4 @@
 #include <vineslam_core/algorithms/lidar_processing/feature_extractor.h>
-#include <vineslam_core/utils/constants.h>
 
 #include <algorithm>
 #include <cmath>
@@ -22,8 +21,10 @@ void FeatureExtractionResult::reset()
 {
   corner_features_.clear();
   planar_features_.clear();
+  planar_less_flat_.clear();
   corner_count_ = 0;
   planar_count_ = 0;
+  planar_less_flat_count_ = 0;
 }
 
 // FeatureExtractor Implementation
@@ -31,93 +32,253 @@ FeatureExtractor::FeatureExtractor(const FeatureExtractorConfig& config) : confi
 {
 }
 
-bool FeatureExtractor::extractFeatures(const std::vector<SegmentedPoint>& segmented_points, const ScanLineInfo& scan_info, FeatureExtractionResult& result)
+bool FeatureExtractor::extractFeatures(const std::vector<SegmentedPoint>& segmented_points, const SegmentedCloudInfo& cloud_info, FeatureExtractionResult& result)
 {
   // Reset results
   result.reset();
 
-  if (segmented_points.empty())
+  if (segmented_points.empty() || cloud_info.range_.empty())
   {
     return false;
   }
 
   size_t cloud_size = segmented_points.size();
+  int vertical_scans = static_cast<int>(cloud_info.start_col_idx_.size());
 
-  // Compute smoothness values for all points
-  std::vector<PointSmoothness> smoothness_values;
-  computePointSmoothness(segmented_points, scan_info, smoothness_values);
+  // Initialize data structures (exactly like original)
+  std::vector<int> cloudPlanarLabel(vertical_scans * 1800, 0);
+  std::vector<int> cloudCornerLabel(vertical_scans * 1800, 0);
+  std::vector<PointSmoothness> cloud_smoothness(vertical_scans * 1800);
+  std::vector<int> neighbor_picked(vertical_scans * 1800, 0);
 
-  if (smoothness_values.empty())
-  {
-    return false;
-  }
+  // Step 1: Compute smoothness for all points
+  computeSmoothness(cloud_info, cloud_smoothness);
 
-  // Mark occluded points
-  std::vector<bool> neighbor_picked(cloud_size, false);
-  markOccludedPoints(scan_info, neighbor_picked);
+  // Step 2: Mark occluded points
+  markOccludedPoints(cloud_info, neighbor_picked);
 
-  // Extract features by scan lines and sub-regions
-  int corner_id = 0;
-  int planar_id = 0;
+  // Step 3: Extract features by scan lines and regions
+  extractFeaturesFromScanLines(segmented_points, cloud_info, cloud_smoothness, neighbor_picked, cloudPlanarLabel, cloudCornerLabel, result);
 
-  // Process each scan line (simplified approach - assumes organized data)
-  int points_per_scan = static_cast<int>(cloud_size) / config_.sub_regions_per_scan_;
-
-  for (int scan_idx = 0; scan_idx < config_.sub_regions_per_scan_; scan_idx++)
-  {
-    int scan_start = scan_idx * points_per_scan;
-    int scan_end = std::min((scan_idx + 1) * points_per_scan, static_cast<int>(cloud_size));
-
-    if (scan_end <= scan_start)
-      continue;
-
-    // Divide scan line into sub-regions
-    for (int region = 0; region < config_.sub_regions_per_scan_; region++)
-    {
-      int region_start = scan_start + region * (scan_end - scan_start) / config_.sub_regions_per_scan_;
-      int region_end = scan_start + (region + 1) * (scan_end - scan_start) / config_.sub_regions_per_scan_;
-
-      if (region_end <= region_start)
-        continue;
-
-      // Extract corner features from this region
-      extractCornerFeaturesFromRegion(segmented_points, smoothness_values, scan_info, neighbor_picked, region_start, region_end, result.corner_features_, corner_id);
-
-      // Extract planar features from this region
-      extractPlanarFeaturesFromRegion(segmented_points, smoothness_values, scan_info, neighbor_picked, region_start, region_end, result.planar_features_, planar_id);
-    }
-  }
-
+  // Update final counts
   result.corner_count_ = result.corner_features_.size();
   result.planar_count_ = result.planar_features_.size();
+  result.planar_less_flat_count_ = result.planar_less_flat_.size();
 
-  return result.corner_count_ > 0 || result.planar_count_ > 0;
+  return result.getTotalFeatureCount() > 0;
 }
 
-bool FeatureExtractor::createScanLineInfo(const SegmentationResult& segmentation_result, const RangeImage& range_image, ScanLineInfo& scan_info)
+void FeatureExtractor::computeSmoothness(const SegmentedCloudInfo& cloud_info, std::vector<PointSmoothness>& cloud_smoothness)
 {
-  if (segmentation_result.segmented_points_.empty())
+  size_t cloud_size = cloud_info.range_.size();
+
+  for (size_t i = 5; i < cloud_size - 5; i++)
   {
-    return false;
+    // Compute smoothness exactly like original
+    float diff_range = cloud_info.range_[i - 5] + cloud_info.range_[i - 4] + cloud_info.range_[i - 3] + cloud_info.range_[i - 2] + cloud_info.range_[i - 1] + cloud_info.range_[i + 1] + cloud_info.range_[i + 2] + cloud_info.range_[i + 3] +
+                       cloud_info.range_[i + 4] + cloud_info.range_[i + 5] - 10 * cloud_info.range_[i];
+
+    cloud_smoothness[i].smoothness_value_ = diff_range * diff_range;
+    cloud_smoothness[i].point_index_ = i;
+  }
+}
+
+void FeatureExtractor::markOccludedPoints(const SegmentedCloudInfo& cloud_info, std::vector<int>& neighbor_picked)
+{
+  size_t cloud_size = cloud_info.range_.size();
+
+  for (size_t i = 5; i < cloud_size - 6; ++i)
+  {
+    float depth1 = cloud_info.range_[i];
+    float depth2 = cloud_info.range_[i + 1];
+    int col_diff = std::abs(cloud_info.col_idx_[i + 1] - cloud_info.col_idx_[i]);
+
+    if (col_diff < 10)
+    {
+      if (depth1 - depth2 > 0.3f)
+      {
+        neighbor_picked[i - 5] = 1;
+        neighbor_picked[i - 4] = 1;
+        neighbor_picked[i - 3] = 1;
+        neighbor_picked[i - 2] = 1;
+        neighbor_picked[i - 1] = 1;
+        neighbor_picked[i] = 1;
+      }
+      else if (depth2 - depth1 > 0.3f)
+      {
+        neighbor_picked[i + 1] = 1;
+        neighbor_picked[i + 2] = 1;
+        neighbor_picked[i + 3] = 1;
+        neighbor_picked[i + 4] = 1;
+        neighbor_picked[i + 5] = 1;
+        neighbor_picked[i + 6] = 1;
+      }
+    }
+
+    float diff1 = std::abs(cloud_info.range_[i - 1] - cloud_info.range_[i]);
+    float diff2 = std::abs(cloud_info.range_[i + 1] - cloud_info.range_[i]);
+
+    if (diff1 > 0.02f * cloud_info.range_[i] && diff2 > 0.02f * cloud_info.range_[i])
+    {
+      neighbor_picked[i] = 1;
+    }
+  }
+}
+
+void FeatureExtractor::extractFeaturesFromScanLines(const std::vector<SegmentedPoint>& segmented_points, const SegmentedCloudInfo& cloud_info, std::vector<PointSmoothness>& cloud_smoothness, std::vector<int>& neighbor_picked,
+                                                    std::vector<int>& cloudPlanarLabel, std::vector<int>& cloudCornerLabel, FeatureExtractionResult& result)
+{
+  int vertical_scans = static_cast<int>(cloud_info.start_col_idx_.size());
+  int corner_id = 0;
+  int planar_id = 0;
+  int less_flat_id = 0;
+
+  for (int i = 0; i < vertical_scans; i++)
+  {
+    std::vector<Planar> planar_points_less_flat;
+
+    // Process 6 sub-regions per scan line
+    for (int k = 0; k < 6; k++)
+    {
+      // Compute start and end indexes of the sub-region (exactly like original)
+      int sp = (cloud_info.start_col_idx_[i] * (6 - k) + (cloud_info.end_col_idx_[i] * k)) / 6;
+      int ep = (cloud_info.start_col_idx_[i] * (5 - k) + (cloud_info.end_col_idx_[i] * (k + 1))) / 6 - 1;
+
+      if (sp >= ep)
+        continue;
+
+      // Sort smoothness values for the current sub-region
+      std::sort(cloud_smoothness.begin() + sp, cloud_smoothness.begin() + ep + 1, [](const PointSmoothness& a, const PointSmoothness& b) { return a.smoothness_value_ < b.smoothness_value_; });
+
+      // Extract edge features (highest smoothness)
+      extractEdgeFeatures(segmented_points, cloud_info, cloud_smoothness, neighbor_picked, cloudCornerLabel, sp, ep, result.corner_features_, corner_id);
+
+      // Extract and mark planar features (add to explicit planar features)
+      markPlanarFeatures(segmented_points, cloud_info, cloud_smoothness, neighbor_picked, cloudPlanarLabel, sp, ep, result.planar_features_, planar_id);
+
+      // Extract "less flat" features from this sub-region
+      for (int l = sp; l <= ep; l++)
+      {
+        if (cloudPlanarLabel[l] <= 0 && cloudCornerLabel[l] >= 0)
+        {
+          Planar planar(segmented_points[l].position_, segmented_points[l].plane_label_, less_flat_id);
+          planar_points_less_flat.push_back(planar);
+          less_flat_id++;
+        }
+      }
+    }
+
+    // Add less flat features from this scan line to final result
+    result.planar_less_flat_.insert(result.planar_less_flat_.end(), planar_points_less_flat.begin(), planar_points_less_flat.end());
+  }
+}
+
+void FeatureExtractor::extractEdgeFeatures(const std::vector<SegmentedPoint>& segmented_points, const SegmentedCloudInfo& cloud_info, const std::vector<PointSmoothness>& cloud_smoothness, std::vector<int>& neighbor_picked,
+                                           std::vector<int>& cloudCornerLabel, int sp, int ep, std::vector<Corner>& corner_features, int& corner_id)
+{
+  int picked_counter = 0;
+
+  // Extract from highest smoothness (end of sorted array)
+  for (int l = ep; l >= sp; l--)
+  {
+    size_t idx = cloud_smoothness[l].point_index_;
+
+    // Check if valid edge feature
+    if (neighbor_picked[idx] == 0 && cloud_smoothness[l].smoothness_value_ > config_.edge_threshold_ && !cloud_info.is_ground_[idx])
+    {
+      picked_counter++;
+      if (picked_counter <= config_.edge_features_per_region_)
+      {
+        Corner corner(segmented_points[idx].position_, segmented_points[idx].plane_label_, corner_id);
+        corner_features.push_back(corner);
+        corner_id++;
+      }
+      else
+      {
+        break;
+      }
+
+      cloudCornerLabel[idx] = -1;
+      markNeighborhood(idx, cloud_info, neighbor_picked);
+    }
+  }
+}
+
+void FeatureExtractor::markPlanarFeatures(const std::vector<SegmentedPoint>& segmented_points, const SegmentedCloudInfo& cloud_info, const std::vector<PointSmoothness>& cloud_smoothness, std::vector<int>& neighbor_picked,
+                                          std::vector<int>& cloudPlanarLabel, int sp, int ep, std::vector<Planar>& planar_features, int& planar_id)
+{
+  int picked_counter = 0;
+
+  // Extract from lowest smoothness (start of sorted array)
+  for (int l = sp; l <= ep; l++)
+  {
+    size_t idx = cloud_smoothness[l].point_index_;
+
+    // Check if valid planar feature
+    if (neighbor_picked[idx] == 0 && cloud_smoothness[l].smoothness_value_ < config_.planar_threshold_)
+    {
+      cloudPlanarLabel[idx] = -1;
+
+      // Add to explicit planar features list
+      Planar planar(segmented_points[idx].position_, segmented_points[idx].plane_label_, planar_id);
+      planar_features.push_back(planar);
+      planar_id++;
+
+      picked_counter++;
+
+      if (picked_counter >= config_.planar_features_per_region_)
+        break;
+
+      markNeighborhood(idx, cloud_info, neighbor_picked);
+    }
+  }
+}
+
+void FeatureExtractor::extractLessFlatFeatures(const std::vector<SegmentedPoint>& segmented_points, const SegmentedCloudInfo& cloud_info, const std::vector<int>& cloudPlanarLabel, const std::vector<int>& cloudCornerLabel,
+                                               std::vector<Planar>& planar_points_less_flat, int& planar_id, int scan_line)
+{
+  int start_idx = cloud_info.start_col_idx_[scan_line];
+  int end_idx = cloud_info.end_col_idx_[scan_line];
+
+  for (int l = start_idx; l <= end_idx; l++)
+  {
+    // Include points that are neither corner nor planar
+    if (cloudPlanarLabel[l] <= 0 && cloudCornerLabel[l] >= 0)
+    {
+      Planar planar(segmented_points[l].position_, segmented_points[l].plane_label_, planar_id);
+      planar_points_less_flat.push_back(planar);
+      planar_id++;
+    }
+  }
+}
+
+void FeatureExtractor::markNeighborhood(size_t point_idx, const SegmentedCloudInfo& cloud_info, std::vector<int>& neighbor_picked)
+{
+  neighbor_picked[point_idx] = 1;
+
+  // Mark forward neighbors
+  for (int m = 1; m <= 5; m++)
+  {
+    if (static_cast<int>(point_idx) + m >= static_cast<int>(cloud_info.col_idx_.size()))
+      break;
+    int col_diff = std::abs(cloud_info.col_idx_[point_idx + m] - cloud_info.col_idx_[point_idx + m - 1]);
+    if (col_diff > 10)
+      break;
+    else
+      neighbor_picked[point_idx + m] = 1;
   }
 
-  size_t cloud_size = segmentation_result.segmented_points_.size();
-  scan_info.reset(cloud_size);
-
-  // Fill scan line information from segmented points
-  for (size_t i = 0; i < cloud_size; ++i)
+  // Mark backward neighbors
+  for (int m = -1; m >= -5; m--)
   {
-    const auto& seg_pt = segmentation_result.segmented_points_[i];
-
-    scan_info.is_ground_[i] = seg_pt.is_ground_;
-    scan_info.column_indices_[i] = seg_pt.col_index_;
-    scan_info.ranges_[i] = seg_pt.range_;
+    if (static_cast<int>(point_idx) + m < 0)
+      break;
+    int col_diff = std::abs(cloud_info.col_idx_[point_idx + m] - cloud_info.col_idx_[point_idx + m + 1]);
+    if (col_diff > 10)
+      break;
+    else
+      neighbor_picked[point_idx + m] = 1;
   }
-
-  scan_info.start_index_ = 5;                               // Skip first few points
-  scan_info.end_index_ = static_cast<int>(cloud_size) - 5;  // Skip last few points
-
-  return true;
 }
 
 void FeatureExtractor::transformFeatures(FeatureExtractionResult& result, const Tf& transform)
@@ -133,250 +294,17 @@ void FeatureExtractor::transformFeatures(FeatureExtractionResult& result, const 
   {
     planar.pos_ = planar.pos_ * transform;
   }
+
+  // Transform less flat features
+  for (auto& planar : result.planar_less_flat_)
+  {
+    planar.pos_ = planar.pos_ * transform;
+  }
 }
 
 void FeatureExtractor::updateConfig(const FeatureExtractorConfig& config)
 {
   config_ = config;
-}
-
-void FeatureExtractor::computePointSmoothness(const std::vector<SegmentedPoint>& segmented_points, const ScanLineInfo& scan_info, std::vector<PointSmoothness>& smoothness_values)
-{
-  size_t cloud_size = segmented_points.size();
-  smoothness_values.resize(cloud_size);
-
-  // Skip boundary points
-  int neighborhood = config_.occlusion_neighborhood_;
-
-  for (size_t i = neighborhood; i < cloud_size - neighborhood; ++i)
-  {
-    // Calculate smoothness using range differences
-    float smoothness = calculateSmoothness(i, scan_info.ranges_, neighborhood);
-
-    smoothness_values[i] = PointSmoothness(smoothness * smoothness, i);
-  }
-
-  // Initialize boundary points with zero smoothness
-  for (int i = 0; i < neighborhood; ++i)
-  {
-    smoothness_values[i] = PointSmoothness(0.0f, i);
-    if (cloud_size - 1 - i < cloud_size)
-    {
-      smoothness_values[cloud_size - 1 - i] = PointSmoothness(0.0f, cloud_size - 1 - i);
-    }
-  }
-}
-
-void FeatureExtractor::markOccludedPoints(const ScanLineInfo& scan_info, std::vector<bool>& neighbor_picked)
-{
-  size_t cloud_size = scan_info.ranges_.size();
-
-  for (size_t i = config_.occlusion_neighborhood_; i < cloud_size - config_.occlusion_neighborhood_ - 1; ++i)
-  {
-    float depth1 = scan_info.ranges_[i];
-    float depth2 = scan_info.ranges_[i + 1];
-    int col_diff = std::abs(scan_info.column_indices_[i + 1] - scan_info.column_indices_[i]);
-
-    if (col_diff < config_.max_column_diff_)
-    {
-      // Check for depth discontinuity
-      if (depth1 - depth2 > config_.depth_diff_threshold_)
-      {
-        // Mark points behind the discontinuity
-        for (int j = 0; j < config_.occlusion_neighborhood_; ++j)
-        {
-          if (i - j < neighbor_picked.size())
-          {
-            neighbor_picked[i - j] = true;
-          }
-        }
-        neighbor_picked[i] = true;
-      }
-      else if (depth2 - depth1 > config_.depth_diff_threshold_)
-      {
-        // Mark points behind the discontinuity
-        for (int j = 1; j <= config_.occlusion_neighborhood_; ++j)
-        {
-          if (i + j < neighbor_picked.size())
-          {
-            neighbor_picked[i + j] = true;
-          }
-        }
-      }
-    }
-
-    // Check for relative depth changes
-    float diff1 = std::abs(scan_info.ranges_[i - 1] - scan_info.ranges_[i]);
-    float diff2 = std::abs(scan_info.ranges_[i + 1] - scan_info.ranges_[i]);
-
-    if (diff1 > config_.relative_depth_threshold_ * scan_info.ranges_[i] && diff2 > config_.relative_depth_threshold_ * scan_info.ranges_[i])
-    {
-      neighbor_picked[i] = true;
-    }
-  }
-}
-
-void FeatureExtractor::extractCornerFeaturesFromRegion(const std::vector<SegmentedPoint>& segmented_points, const std::vector<PointSmoothness>& smoothness_values, const ScanLineInfo& scan_info, std::vector<bool>& neighbor_picked, int start_idx,
-                                                       int end_idx, std::vector<Corner>& corner_features, int& corner_id)
-{
-  if (start_idx >= end_idx || start_idx < 0 || end_idx > static_cast<int>(smoothness_values.size()))
-  {
-    return;
-  }
-
-  // Create local copy of smoothness values for this region
-  std::vector<PointSmoothness> region_smoothness(smoothness_values.begin() + start_idx, smoothness_values.begin() + end_idx);
-
-  // Sort by smoothness (descending for edge features)
-  std::sort(region_smoothness.begin(), region_smoothness.end(), [](const PointSmoothness& a, const PointSmoothness& b) { return a.smoothness_value_ > b.smoothness_value_; });
-
-  int features_picked = 0;
-
-  // Extract edge features (highest curvature)
-  for (const auto& smoothness : region_smoothness)
-  {
-    if (features_picked >= config_.edge_features_per_region_)
-    {
-      break;
-    }
-
-    size_t idx = smoothness.point_index_;
-
-    // Check if point should be excluded
-    if (neighbor_picked[idx] || scan_info.is_ground_[idx] || shouldExcludePoint(segmented_points[idx], smoothness.smoothness_value_, true))
-    {
-      continue;
-    }
-
-    // Create corner feature
-    Corner corner(segmented_points[idx].position_, segmented_points[idx].plane_label_, corner_id++);
-    corner_features.push_back(corner);
-    features_picked++;
-
-    // Mark neighborhood to prevent clustering
-    markNeighborhood(idx, scan_info, neighbor_picked);
-  }
-}
-
-void FeatureExtractor::extractPlanarFeaturesFromRegion(const std::vector<SegmentedPoint>& segmented_points, const std::vector<PointSmoothness>& smoothness_values, const ScanLineInfo& scan_info, std::vector<bool>& neighbor_picked, int start_idx,
-                                                       int end_idx, std::vector<Planar>& planar_features, int& planar_id)
-{
-  if (start_idx >= end_idx || start_idx < 0 || end_idx > static_cast<int>(smoothness_values.size()))
-  {
-    return;
-  }
-
-  // Create local copy of smoothness values for this region
-  std::vector<PointSmoothness> region_smoothness(smoothness_values.begin() + start_idx, smoothness_values.begin() + end_idx);
-
-  // Sort by smoothness (ascending for planar features)
-  std::sort(region_smoothness.begin(), region_smoothness.end());
-
-  int features_picked = 0;
-
-  // Extract planar features (lowest curvature)
-  for (const auto& smoothness : region_smoothness)
-  {
-    if (features_picked >= config_.planar_features_per_region_)
-    {
-      break;
-    }
-
-    size_t idx = smoothness.point_index_;
-
-    // Check if point should be excluded
-    if (neighbor_picked[idx] || shouldExcludePoint(segmented_points[idx], smoothness.smoothness_value_, false))
-    {
-      continue;
-    }
-
-    // Create planar feature
-    Planar planar(segmented_points[idx].position_, segmented_points[idx].plane_label_, planar_id++);
-    planar_features.push_back(planar);
-    features_picked++;
-
-    // Mark neighborhood to prevent clustering
-    markNeighborhood(idx, scan_info, neighbor_picked);
-  }
-}
-
-void FeatureExtractor::markNeighborhood(size_t point_idx, const ScanLineInfo& scan_info, std::vector<bool>& neighbor_picked)
-{
-  neighbor_picked[point_idx] = true;
-
-  size_t cloud_size = neighbor_picked.size();
-
-  // Mark forward neighbors
-  for (int m = 1; m <= config_.occlusion_neighborhood_; m++)
-  {
-    size_t forward_idx = point_idx + m;
-    if (forward_idx >= cloud_size)
-      break;
-
-    int col_diff = std::abs(scan_info.column_indices_[forward_idx] - scan_info.column_indices_[forward_idx - 1]);
-    if (col_diff > config_.max_column_diff_)
-      break;
-
-    neighbor_picked[forward_idx] = true;
-  }
-
-  // Mark backward neighbors
-  for (int m = -1; m >= -config_.occlusion_neighborhood_; m--)
-  {
-    int backward_idx = static_cast<int>(point_idx) + m;
-    if (backward_idx < 0)
-      break;
-
-    int col_diff = std::abs(scan_info.column_indices_[backward_idx] - scan_info.column_indices_[backward_idx + 1]);
-    if (col_diff > config_.max_column_diff_)
-      break;
-
-    neighbor_picked[backward_idx] = true;
-  }
-}
-
-bool FeatureExtractor::hasDepthDiscontinuity(float range1, float range2, int col_diff) const
-{
-  return (col_diff < config_.max_column_diff_) && (std::abs(range1 - range2) > config_.depth_diff_threshold_);
-}
-
-bool FeatureExtractor::shouldExcludePoint(const SegmentedPoint& point, float smoothness, bool is_edge_extraction) const
-{
-  if (is_edge_extraction)
-  {
-    // For edge features, require high curvature and not ground
-    return (smoothness < config_.edge_threshold_) || point.is_ground_;
-  }
-  else
-  {
-    // For planar features, require low curvature
-    return smoothness > config_.planar_threshold_;
-  }
-}
-
-float FeatureExtractor::calculateSmoothness(size_t center_idx, const std::vector<float>& ranges, int neighborhood_size) const
-{
-  if (center_idx < static_cast<size_t>(neighborhood_size) || center_idx >= ranges.size() - neighborhood_size)
-  {
-    return 0.0f;
-  }
-
-  float center_range = ranges[center_idx];
-  float neighbor_sum = 0.0f;
-
-  // Sum ranges in neighborhood (excluding center)
-  for (int i = -neighborhood_size; i <= neighborhood_size; ++i)
-  {
-    if (i != 0)
-    {
-      neighbor_sum += ranges[center_idx + i];
-    }
-  }
-
-  // Calculate smoothness as range difference
-  float smoothness = neighbor_sum - (2 * neighborhood_size) * center_range;
-
-  return smoothness;
 }
 
 }  // namespace vineslam_core

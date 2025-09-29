@@ -171,6 +171,9 @@ private:
   /// @brief Planar features publisher
   rclcpp::Publisher<sensor_msgs::msg::PointCloud2>::SharedPtr planars_publisher_;
 
+  /// @brief Planar features less flat publisher
+  rclcpp::Publisher<sensor_msgs::msg::PointCloud2>::SharedPtr planars_less_flat_publisher_;
+
   /// @brief Ground plane points publisher
   rclcpp::Publisher<sensor_msgs::msg::PointCloud2>::SharedPtr ground_plane_publisher_;
 
