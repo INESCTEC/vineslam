@@ -17,6 +17,8 @@ find_package(rclcpp REQUIRED)
 find_package(rclcpp_components REQUIRED)
 find_package(sensor_msgs REQUIRED)
 find_package(geometry_msgs REQUIRED)
+find_package(std_msgs REQUIRED)
+find_package(nav_msgs REQUIRED)
 find_package(tf2 REQUIRED)
 find_package(tf2_ros REQUIRED)
 find_package(tf2_geometry_msgs REQUIRED)
@@ -28,10 +30,7 @@ find_package(vineslam_core REQUIRED)
 # Include directories
 include_directories(include)
 
-# Define source files
-set(VINESLAM_ROS_SOURCES
-  src/vineslam_mapping.cpp
-)
+# ------------ vineslam_mapping ------------  #
 
 # Create standalone executable
 add_executable(vineslam_mapping_node
@@ -60,6 +59,39 @@ install(TARGETS vineslam_mapping_node
   DESTINATION lib/${PROJECT_NAME}
 )
 
+# ------------ vineslam_localization ------------  #
+
+# Create standalone executable
+add_executable(vineslam_localization_node
+  src/vineslam_localization.cpp
+)
+
+# Link dependencies for executable
+target_link_libraries(vineslam_localization_node
+  vineslam_core::vineslam_core
+)
+
+# Apply ament dependencies for executable
+ament_target_dependencies(vineslam_localization_node
+  rclcpp
+  sensor_msgs
+  nav_msgs
+  geometry_msgs
+  std_msgs
+  tf2
+  tf2_ros
+  tf2_geometry_msgs
+  Boost
+  OpenCV
+  Eigen3
+)
+
+install(TARGETS vineslam_localization_node
+  DESTINATION lib/${PROJECT_NAME}
+)
+
+# ------------------------------------------------------- #
+
 # Install headers
 install(DIRECTORY include/
   DESTINATION include/
@@ -77,12 +109,6 @@ install(DIRECTORY
 if(BUILD_TESTING)
   find_package(ament_lint_auto REQUIRED)
   ament_lint_auto_find_test_dependencies()
-  
-  # Add component-specific tests if needed
-  # find_package(ament_cmake_gtest REQUIRED)
-  # ament_add_gtest(${PROJECT_NAME}_test
-  #   test/test_vineslam_mapping.cpp
-  # )
 endif()
 
 # Generate package

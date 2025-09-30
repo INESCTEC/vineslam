@@ -1,4 +1,4 @@
-#include <vineslam_core/algorithms/localization/localization_mapping_interface.h>
+#include <vineslam_core/algorithms/localization/map_interface.h>
 
 namespace vineslam_core
 {

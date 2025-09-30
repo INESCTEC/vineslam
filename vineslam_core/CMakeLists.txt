@@ -52,8 +52,16 @@ set(VINESLAM_CORE_SOURCES
   src/algorithms/lidar_processing/lidar_processor.cpp
   
   # Algorithms - Localization
-  src/algorithms/localization/localization_mapping_interface.cpp
+  src/algorithms/localization/map_interface.cpp
+  src/algorithms/localization/particle.cpp
   src/algorithms/localization/particle_filter.cpp
+  src/algorithms/localization/motion_models/odometry_motion_model_2d.cpp
+  src/algorithms/localization/motion_models/odometry_motion_model_3d.cpp
+  src/algorithms/localization/measurement_models/measurement_model_base.cpp
+  src/algorithms/localization/measurement_models/gnss_measurement_model.cpp
+  src/algorithms/localization/measurement_models/imu_measurement_model.cpp
+  src/algorithms/localization/resampling/low_variance_resampling.cpp
+  src/algorithms/localization/resampling/systematic_resampling.cpp
   
   # Data Structures - Features
   src/data_structures/features/feature.cpp

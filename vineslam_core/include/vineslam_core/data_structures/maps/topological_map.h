@@ -14,7 +14,7 @@
 #include <vineslam_core/data_structures/geometry/point.h>
 #include <vineslam_core/data_structures/maps/occupancy_map.h>
 #include <vineslam_core/utils/geodetic.h>
-#include <vineslam_core/algorithms/localization/localization_mapping_interface.h>
+#include <vineslam_core/algorithms/localization/map_interface.h>
 #include <vineslam_core/params.h>
 
 #include <boost/graph/adjacency_list.hpp>
