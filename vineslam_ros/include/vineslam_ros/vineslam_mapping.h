@@ -111,6 +111,25 @@ private:
   bool convertPointCloud(const sensor_msgs::msg::PointCloud2::SharedPtr msg, std::vector<vineslam_core::Point>& points);
 
   /**
+   * @brief Transforms extracted features from LiDAR frame to base_link frame
+   *
+   * @param corners Corner features to transform (modified in-place)
+   * @param planars Planar features to transform (modified in-place)
+   * @param ground_plane Ground plane to transform (modified in-place)
+   */
+  void transformFeaturesToBaseLink(std::vector<vineslam_core::Corner>& corners, std::vector<vineslam_core::Planar>& planars, vineslam_core::SemiPlane& ground_plane);
+
+  /**
+   * @brief Attempts to retrieve the LiDAR to base_link transform with retry logic
+   */
+  void initializeLidarToBaseTransform();
+
+  /**
+   * @brief Extracts and converts TF transform message to internal Tf representation
+   */
+  void extractLidarToBaseTransform(const geometry_msgs::msg::TransformStamped& transform_msg);
+
+  /**
    * @brief Get transform from source to target frame
    * @param source_frame Source coordinate frame
    * @param target_frame Target coordinate frame
@@ -183,6 +202,12 @@ private:
 
   /// @brief TF2 transform listener
   std::unique_ptr<tf2_ros::TransformListener> tf_listener_;
+
+  /// @brief LiDAR->Base tf in vineslam_core format
+  vineslam_core::Tf lidar_to_base_tf_;
+
+  /// @brief Boolean to mark if the LiDAR->Base TF was successfully received
+  bool has_lidar_to_base_tf_ = false;
 
   // Core Processing
   /// @brief LiDAR processing pipeline

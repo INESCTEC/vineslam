@@ -30,6 +30,40 @@ find_package(vineslam_core REQUIRED)
 # Include directories
 include_directories(include)
 
+# Declare dependencies
+set(dependencies
+  rclcpp
+  std_msgs
+  sensor_msgs
+  geometry_msgs
+  nav_msgs
+  tf2
+  tf2_ros
+  tf2_geometry_msgs
+  Boost
+  OpenCV
+  Eigen3
+)
+
+# ------------ vineslam_lidar_odometry ------------  #
+
+# Create standalone executable
+add_executable(vineslam_lidar_odometry_node
+  src/vineslam_lidar_odometry.cpp
+)
+
+# Link dependencies for executable
+target_link_libraries(vineslam_lidar_odometry_node
+  vineslam_core::vineslam_core
+)
+
+# Apply ament dependencies for executable
+ament_target_dependencies(vineslam_lidar_odometry_node ${dependencies})
+
+install(TARGETS vineslam_lidar_odometry_node
+  DESTINATION lib/${PROJECT_NAME}
+)
+
 # ------------ vineslam_mapping ------------  #
 
 # Create standalone executable
@@ -43,17 +77,7 @@ target_link_libraries(vineslam_mapping_node
 )
 
 # Apply ament dependencies for executable
-ament_target_dependencies(vineslam_mapping_node
-  rclcpp
-  sensor_msgs
-  geometry_msgs
-  tf2
-  tf2_ros
-  tf2_geometry_msgs
-  Boost
-  OpenCV
-  Eigen3
-)
+ament_target_dependencies(vineslam_mapping_node ${dependencies})
 
 install(TARGETS vineslam_mapping_node
   DESTINATION lib/${PROJECT_NAME}
@@ -72,19 +96,7 @@ target_link_libraries(vineslam_localization_node
 )
 
 # Apply ament dependencies for executable
-ament_target_dependencies(vineslam_localization_node
-  rclcpp
-  sensor_msgs
-  nav_msgs
-  geometry_msgs
-  std_msgs
-  tf2
-  tf2_ros
-  tf2_geometry_msgs
-  Boost
-  OpenCV
-  Eigen3
-)
+ament_target_dependencies(vineslam_localization_node ${dependencies})
 
 install(TARGETS vineslam_localization_node
   DESTINATION lib/${PROJECT_NAME}

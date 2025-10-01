@@ -99,7 +99,9 @@ bool RangeProjector::projectToRangeImage(const std::vector<Point>& input_cloud, 
     {
       range_image.range_mat_(row, col) = range;
       size_t idx = static_cast<size_t>(col + row * config_.horizontal_scans_);
-      range_image.points_[idx] = transformed_point;
+      Point point_with_scanline = transformed_point;
+      point_with_scanline.intensity_ = static_cast<float>(row);
+      range_image.points_[idx] = point_with_scanline;
 
       if (is_empty_cell)
       {

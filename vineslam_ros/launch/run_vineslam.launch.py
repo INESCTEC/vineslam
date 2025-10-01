@@ -1,34 +1,26 @@
-#!/usr/bin/env python3
-
 from launch import LaunchDescription
-from launch_ros.actions import Node
-from launch.actions import DeclareLaunchArgument
-from launch.substitutions import LaunchConfiguration
-
+from launch.launch_description_sources import PythonLaunchDescriptionSource
+from launch_ros.substitutions import FindPackageShare
+from launch.actions import IncludeLaunchDescription
+import os
 
 def generate_launch_description():
-    # VineSLAM Mapping Node (standalone)
-    mapping_node = Node(
-        package='vineslam_ros',
-        executable='vineslam_mapping_node',
-        name='vineslam_mapping',
-        output='screen',
-        parameters=[
-            {
-                'lidar_type': 'Robosense',
-                'world_frame_id': 'map_sn1',
-                'base_frame_id': 'base_footprint',
-                'lidar_frame_id': 'rslidar',
-                'robot_dimensions.x': 1.0,
-                'robot_dimensions.y': 1.0,
-                'robot_dimensions.z': 1.0,
-            }
-        ],
-        remappings=[
-            ('lidar_points', '/rslidar_points'),
-        ]
-    )
+    # Caminho base para o package vineslam_ros
+    pkg_vineslam = FindPackageShare("vineslam_ros").find("vineslam_ros")
+
+    # Define os paths dos 3 launch files
+    launch_file_1 = os.path.join(pkg_vineslam, "launch", "run_lidar_odometry.launch.py")
+    launch_file_2 = os.path.join(pkg_vineslam, "launch", "run_mapping.launch.py")
+    launch_file_3 = os.path.join(pkg_vineslam, "launch", "run_localization.launch.py")
 
     return LaunchDescription([
-        mapping_node
+        IncludeLaunchDescription(
+            PythonLaunchDescriptionSource(launch_file_1)
+        ),
+        IncludeLaunchDescription(
+            PythonLaunchDescriptionSource(launch_file_2)
+        ),
+        #IncludeLaunchDescription(
+            #PythonLaunchDescriptionSource(launch_file_3)
+        #),
     ])

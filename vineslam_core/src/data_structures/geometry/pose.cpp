@@ -201,7 +201,7 @@ void Pose::toRotMatrix(std::array<float, 9>& m_rot) const
   m_rot[8] = cj * ci;
 }
 
-Tf Pose::toTf()
+Tf Pose::toTf() const
 {
   std::array<float, 9> R;
   toRotMatrix(R);

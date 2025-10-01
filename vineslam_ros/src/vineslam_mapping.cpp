@@ -72,6 +72,9 @@ void VineSLAMMapping::initializeTransforms()
 
 void VineSLAMMapping::initializeRosInterface()
 {
+  // Try to get lidar->base_link transform with retries
+  initializeLidarToBaseTransform();
+
   // Create subscriber
   lidar_subscriber_ = this->create_subscription<sensor_msgs::msg::PointCloud2>("lidar_points", config_.queue_size_, std::bind(&VineSLAMMapping::pointCloudCallback, this, std::placeholders::_1));
 
@@ -137,6 +140,12 @@ void VineSLAMMapping::pointCloudCallback(const sensor_msgs::msg::PointCloud2::Sh
     return;
   }
 
+  // Transform features to base_link frame before publishing
+  if (has_lidar_to_base_tf_)
+  {
+    transformFeaturesToBaseLink(corners, planars, ground_plane);
+  }
+
   // Convert and publish results
   sensor_msgs::msg::PointCloud2 corners_msg, planars_msg, planars_less_flat_msg, ground_msg;
 
@@ -163,12 +172,6 @@ void VineSLAMMapping::pointCloudCallback(const sensor_msgs::msg::PointCloud2::Sh
 
   size_t total_features = corners.size() + planars.size();
   logProcessingStats(processing_time, total_features);
-
-  // Log periodically (every 50 messages)
-  if (processed_clouds_count_ % 50 == 0)
-  {
-    RCLCPP_INFO(this->get_logger(), "Processed %zu clouds | Avg: %.2f ms, %.1f features | Latest: %zu corners, %zu planars", processed_clouds_count_, avg_processing_time_, avg_feature_count_, corners.size(), planars.size());
-  }
 }
 
 bool VineSLAMMapping::convertPointCloud(const sensor_msgs::msg::PointCloud2::SharedPtr msg, std::vector<vineslam_core::Point>& points)
@@ -227,6 +230,102 @@ bool VineSLAMMapping::getTransform(const std::string& source_frame, const std::s
   }
 }
 
+void VineSLAMMapping::initializeLidarToBaseTransform()
+{
+  const int max_retries = 10;
+  const double retry_interval_seconds = 1.0;
+
+  RCLCPP_INFO(this->get_logger(), "Attempting to get transform from %s to %s...", config_.lidar_frame_id_.c_str(), config_.base_frame_id_.c_str());
+
+  for (int attempt = 1; attempt <= max_retries; ++attempt)
+  {
+    try
+    {
+      geometry_msgs::msg::TransformStamped transform_stamped = tf_buffer_->lookupTransform(config_.base_frame_id_, config_.lidar_frame_id_, rclcpp::Time(0), rclcpp::Duration::from_seconds(0.5));
+
+      extractLidarToBaseTransform(transform_stamped);
+
+      RCLCPP_INFO(this->get_logger(), "Successfully obtained transform %s -> %s", config_.lidar_frame_id_.c_str(), config_.base_frame_id_.c_str());
+      RCLCPP_INFO(this->get_logger(), "Translation: [%.3f, %.3f, %.3f]", lidar_to_base_tf_.t_array_[0], lidar_to_base_tf_.t_array_[1], lidar_to_base_tf_.t_array_[2]);
+
+      has_lidar_to_base_tf_ = true;
+      return;
+    }
+    catch (const tf2::TransformException& e)
+    {
+      if (attempt < max_retries)
+      {
+        RCLCPP_WARN(this->get_logger(), "Transform lookup failed (attempt %d/%d): %s. Retrying in %.1f seconds...", attempt, max_retries, e.what(), retry_interval_seconds);
+
+        rclcpp::sleep_for(std::chrono::milliseconds(static_cast<int>(retry_interval_seconds * 1000)));
+      }
+      else
+      {
+        RCLCPP_WARN(this->get_logger(), "Failed to get transform %s -> %s after %d attempts. Features will be in LiDAR frame.", config_.lidar_frame_id_.c_str(), config_.base_frame_id_.c_str(), max_retries);
+
+        lidar_to_base_tf_ = vineslam_core::Tf::unitary();
+        has_lidar_to_base_tf_ = false;
+      }
+    }
+  }
+}
+
+void VineSLAMMapping::extractLidarToBaseTransform(const geometry_msgs::msg::TransformStamped& transform_msg)
+{
+  // Extract translation
+  std::array<float, 3> translation;
+  translation[0] = static_cast<float>(transform_msg.transform.translation.x);
+  translation[1] = static_cast<float>(transform_msg.transform.translation.y);
+  translation[2] = static_cast<float>(transform_msg.transform.translation.z);
+
+  // Extract rotation - convert quaternion directly to rotation matrix
+  tf2::Quaternion quat;
+  tf2::fromMsg(transform_msg.transform.rotation, quat);
+
+  tf2::Matrix3x3 rot_matrix(quat);
+
+  std::array<float, 9> rotation;
+  rotation[0] = static_cast<float>(rot_matrix[0][0]);
+  rotation[1] = static_cast<float>(rot_matrix[0][1]);
+  rotation[2] = static_cast<float>(rot_matrix[0][2]);
+  rotation[3] = static_cast<float>(rot_matrix[1][0]);
+  rotation[4] = static_cast<float>(rot_matrix[1][1]);
+  rotation[5] = static_cast<float>(rot_matrix[1][2]);
+  rotation[6] = static_cast<float>(rot_matrix[2][0]);
+  rotation[7] = static_cast<float>(rot_matrix[2][1]);
+  rotation[8] = static_cast<float>(rot_matrix[2][2]);
+
+  lidar_to_base_tf_ = vineslam_core::Tf(rotation, translation);
+}
+
+void VineSLAMMapping::transformFeaturesToBaseLink(std::vector<vineslam_core::Corner>& corners, std::vector<vineslam_core::Planar>& planars, vineslam_core::SemiPlane& ground_plane)
+{
+  // Transform corners
+  for (auto& corner : corners)
+  {
+    corner.pos_ = corner.pos_ * lidar_to_base_tf_;
+  }
+
+  // Transform planars
+  for (auto& planar : planars)
+  {
+    planar.pos_ = planar.pos_ * lidar_to_base_tf_;
+  }
+
+  // Transform ground plane points
+  for (auto& pt : ground_plane.points_)
+  {
+    pt = pt * lidar_to_base_tf_;
+  }
+
+  for (auto& pt : ground_plane.extremas_)
+  {
+    pt = pt * lidar_to_base_tf_;
+  }
+
+  ground_plane.centroid_ = ground_plane.centroid_ * lidar_to_base_tf_;
+}
+
 void VineSLAMMapping::cornersToPointCloud(const std::vector<vineslam_core::Corner>& corners, sensor_msgs::msg::PointCloud2& msg, const std::string& frame_id, const rclcpp::Time& timestamp)
 {
   // Create point cloud message
@@ -239,7 +338,7 @@ void VineSLAMMapping::cornersToPointCloud(const std::vector<vineslam_core::Corne
 
   // Define fields
   sensor_msgs::PointCloud2Modifier modifier(msg);
-  modifier.setPointCloud2Fields(3, "x", 1, sensor_msgs::msg::PointField::FLOAT32, "y", 1, sensor_msgs::msg::PointField::FLOAT32, "z", 1, sensor_msgs::msg::PointField::FLOAT32);
+  modifier.setPointCloud2Fields(4, "x", 1, sensor_msgs::msg::PointField::FLOAT32, "y", 1, sensor_msgs::msg::PointField::FLOAT32, "z", 1, sensor_msgs::msg::PointField::FLOAT32, "intensity", 1, sensor_msgs::msg::PointField::FLOAT32);
 
   if (corners.empty())
   {
@@ -253,15 +352,18 @@ void VineSLAMMapping::cornersToPointCloud(const std::vector<vineslam_core::Corne
   sensor_msgs::PointCloud2Iterator<float> iter_x(msg, "x");
   sensor_msgs::PointCloud2Iterator<float> iter_y(msg, "y");
   sensor_msgs::PointCloud2Iterator<float> iter_z(msg, "z");
+  sensor_msgs::PointCloud2Iterator<float> iter_intensity(msg, "intensity");
 
   for (const auto& corner : corners)
   {
     *iter_x = corner.pos_.x_;
     *iter_y = corner.pos_.y_;
     *iter_z = corner.pos_.z_;
+    *iter_intensity = corner.pos_.intensity_;
     ++iter_x;
     ++iter_y;
     ++iter_z;
+    ++iter_intensity;
   }
 }
 
@@ -277,7 +379,7 @@ void VineSLAMMapping::planarsToPointCloud(const std::vector<vineslam_core::Plana
 
   // Define fields
   sensor_msgs::PointCloud2Modifier modifier(msg);
-  modifier.setPointCloud2Fields(3, "x", 1, sensor_msgs::msg::PointField::FLOAT32, "y", 1, sensor_msgs::msg::PointField::FLOAT32, "z", 1, sensor_msgs::msg::PointField::FLOAT32);
+  modifier.setPointCloud2Fields(4, "x", 1, sensor_msgs::msg::PointField::FLOAT32, "y", 1, sensor_msgs::msg::PointField::FLOAT32, "z", 1, sensor_msgs::msg::PointField::FLOAT32, "intensity", 1, sensor_msgs::msg::PointField::FLOAT32);
 
   if (planars.empty())
   {
@@ -291,15 +393,18 @@ void VineSLAMMapping::planarsToPointCloud(const std::vector<vineslam_core::Plana
   sensor_msgs::PointCloud2Iterator<float> iter_x(msg, "x");
   sensor_msgs::PointCloud2Iterator<float> iter_y(msg, "y");
   sensor_msgs::PointCloud2Iterator<float> iter_z(msg, "z");
+  sensor_msgs::PointCloud2Iterator<float> iter_intensity(msg, "intensity");
 
   for (const auto& planar : planars)
   {
     *iter_x = planar.pos_.x_;
     *iter_y = planar.pos_.y_;
     *iter_z = planar.pos_.z_;
+    *iter_intensity = planar.pos_.intensity_;
     ++iter_x;
     ++iter_y;
     ++iter_z;
+    ++iter_intensity;
   }
 }
 

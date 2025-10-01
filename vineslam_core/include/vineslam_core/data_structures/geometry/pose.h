@@ -82,7 +82,7 @@ struct Pose
   void toRotMatrix(std::array<float, 9>& m_rot) const;
 
   /// Convert pose to homogeneous transformation matrix
-  Tf toTf();
+  Tf toTf() const;
 
   /// Convert pose to Eigen 6D vector (x, y, z, R, P, Y)
   Eigen::VectorXf toEig3D() const;

@@ -1,0 +1,34 @@
+#!/usr/bin/env python3
+
+from launch import LaunchDescription
+from launch_ros.actions import Node
+from launch.actions import DeclareLaunchArgument
+from launch.substitutions import LaunchConfiguration
+
+
+def generate_launch_description():
+    # VineSLAM Mapping Node (standalone)
+    mapping_node = Node(
+        package='vineslam_ros',
+        executable='vineslam_mapping_node',
+        name='vineslam_mapping',
+        output='screen',
+        parameters=[
+            {
+                'lidar_type': 'Robosense',
+                'world_frame_id': 'map_sn1',
+                'base_frame_id': 'base_footprint',
+                'lidar_frame_id': 'rslidar',
+                'robot_dimensions.x': 1.0,
+                'robot_dimensions.y': 1.0,
+                'robot_dimensions.z': 1.0,
+            }
+        ],
+        remappings=[
+            ('lidar_points', '/rslidar_points'),
+        ]
+    )
+
+    return LaunchDescription([
+        mapping_node
+    ])
