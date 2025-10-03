@@ -1,228 +1,336 @@
-#pragma once
+/**
+ * @file lidar_odometry.h
+ * @brief LiDAR-based scan-to-scan odometry using LeGO-LOAM algorithm
+ *
+ * This file implements the feature association and odometry estimation
+ * component from LeGO-LOAM, providing frame-to-frame motion estimation
+ * using corner and planar features extracted from 3D LiDAR scans.
+ *
+ * @author VineSLAM Development Team
+ * @date 2025
+ */
+
+#ifndef VINESLAM_CORE_ALGORITHMS_ODOMETRY_LIDAR_ODOMETRY_H
+#define VINESLAM_CORE_ALGORITHMS_ODOMETRY_LIDAR_ODOMETRY_H
 
 #include <vineslam_core/algorithms/odometry/feature_matcher.h>
-#include <vineslam_core/algorithms/odometry/scan_optimizer.h>
 #include <vineslam_core/algorithms/odometry/transform_accumulator.h>
 #include <vineslam_core/data_structures/features/feature.h>
 #include <vineslam_core/data_structures/geometry/pose.h>
 
+#include <Eigen/Dense>
 #include <memory>
 #include <vector>
+#include <chrono>
 
 namespace vineslam_core
 {
 
 /**
- * @brief Configuration for LiDAR odometry
+ * @struct LidarOdometryConfig
+ * @brief Configuration parameters for LiDAR odometry estimation
  */
 struct LidarOdometryConfig
 {
-  // Feature matcher configuration
+  /** @brief Feature matcher configuration */
   FeatureMatcherConfig matcher_config_;
 
-  // Scan optimizer configuration
-  ScanOptimizerConfig optimizer_config_;
+  /** @brief Use constant velocity model for initial guess */
+  bool use_constant_velocity_model_ = true;
 
-  // Motion model
-  bool use_constant_velocity_model_ = false;  ///< Use previous motion as initial guess
+  /** @brief Minimum number of corner correspondences required */
+  size_t min_corner_correspondences_ = 10;
 
-  // Minimum correspondences required
-  int min_corner_correspondences_ = 10;  ///< Minimum corner matches
-  int min_planar_correspondences_ = 50;  ///< Minimum planar matches
+  /** @brief Minimum number of planar correspondences required */
+  size_t min_planar_correspondences_ = 100;
 
-  // Outlier rejection
-  float max_correspondence_ratio_ = 0.8f;  ///< Max ratio of correspondences vs features
+  /** @brief Maximum optimization iterations for surface features */
+  int max_surf_iterations_ = 25;
+
+  /** @brief Maximum optimization iterations for corner features */
+  int max_corner_iterations_ = 25;
+
+  /** @brief Rotation convergence threshold (degrees) */
+  float rotation_convergence_threshold_ = 0.1f;
+
+  /** @brief Translation convergence threshold (cm) */
+  float translation_convergence_threshold_ = 0.1f;
+
+  /** @brief Eigenvalue threshold for degeneracy detection */
+  float degeneracy_eigenvalue_threshold_ = 10.0f;
+
+  /** @brief Weight scaling factor for Huber-like loss */
+  float huber_scale_factor_ = 1.8f;
+
+  /** @brief Minimum weight threshold */
+  float min_weight_threshold_ = 0.1f;
+
+  /** @brief Residual scaling factor */
+  float residual_scale_ = 0.05f;
+
+  /**
+   * @brief Default constructor with sensible defaults
+   */
+  LidarOdometryConfig() = default;
 };
 
 /**
- * @brief Result of LiDAR odometry computation
+ * @struct LidarOdometryResult
+ * @brief Results from a single odometry estimation step
  */
 struct LidarOdometryResult
 {
-  Pose incremental_pose_;  ///< Transformation from previous to current frame
-  Pose accumulated_pose_;  ///< Cumulative transformation from first frame
+  /** @brief Frame-to-frame incremental transformation */
+  Pose incremental_pose_;
 
-  int corner_correspondences_;  ///< Number of corner matches used
-  int planar_correspondences_;  ///< Number of planar matches used
+  /** @brief Accumulated odometry since initialization */
+  Pose accumulated_pose_;
 
-  bool converged_;      ///< Whether optimization converged
-  bool is_degenerate_;  ///< Whether degeneracy was detected
-  bool success_;        ///< Overall success flag
+  /** @brief Number of corner feature correspondences used */
+  size_t corner_correspondences_ = 0;
 
-  float optimization_time_ms_;  ///< Time spent in optimization (milliseconds)
-  float total_time_ms_;         ///< Total processing time (milliseconds)
+  /** @brief Number of planar feature correspondences used */
+  size_t planar_correspondences_ = 0;
 
-  LidarOdometryResult()
-    : incremental_pose_(0, 0, 0, 0, 0, 0), accumulated_pose_(0, 0, 0, 0, 0, 0), corner_correspondences_(0), planar_correspondences_(0), converged_(false), is_degenerate_(false), success_(false), optimization_time_ms_(0.0f), total_time_ms_(0.0f)
-  {
-  }
+  /** @brief Optimization time in milliseconds */
+  double optimization_time_ms_ = 0.0;
+
+  /** @brief Whether degeneracy was detected */
+  bool is_degenerate_ = false;
+
+  /** @brief Whether odometry estimation succeeded */
+  bool success_ = false;
+
+  /**
+   * @brief Default constructor
+   */
+  LidarOdometryResult() = default;
 };
 
 /**
- * @brief LiDAR odometry using scan-to-scan matching
+ * @struct LidarOdometryStats
+ * @brief Statistics tracking for odometry performance
+ */
+struct LidarOdometryStats
+{
+  /** @brief Total frames processed */
+  size_t total_frames_processed_ = 0;
+
+  /** @brief Number of successful odometry estimates */
+  size_t successful_frames_ = 0;
+
+  /** @brief Number of failed odometry estimates */
+  size_t failed_frames_ = 0;
+
+  /** @brief Number of frames with detected degeneracy */
+  size_t degenerate_frames_ = 0;
+
+  /** @brief Average corner correspondences per frame */
+  double avg_corner_correspondences_ = 0.0;
+
+  /** @brief Average planar correspondences per frame */
+  double avg_planar_correspondences_ = 0.0;
+
+  /** @brief Average optimization time in milliseconds */
+  double avg_optimization_time_ms_ = 0.0;
+
+  /** @brief Average total processing time in milliseconds */
+  double avg_total_time_ms_ = 0.0;
+
+  /**
+   * @brief Default constructor
+   */
+  LidarOdometryStats() = default;
+};
+
+/**
+ * @class LidarOdometry
+ * @brief LiDAR scan-to-scan odometry using LeGO-LOAM algorithm
  *
- * Computes frame-to-frame motion estimate using geometric feature matching
- * between consecutive LiDAR scans. Tracks both incremental and accumulated
- * transformations.
+ * This class implements the feature association and odometry estimation
+ * component from LeGO-LOAM. It performs frame-to-frame motion estimation
+ * using corner and planar features through a two-phase iterative optimization:
  *
- * @example
- * ```cpp
- * LidarOdometryConfig config;
- * LidarOdometry odometry(config);
+ * 1. **Surface Phase**: Optimizes roll, yaw, and ty using planar features
+ * 2. **Corner Phase**: Optimizes pitch, tx, and tz using edge features
  *
- * // Process first frame
- * LidarOdometryResult result;
- * odometry.computeOdometry(corners1, planars1, result);
+ * The algorithm includes:
+ * - Point-to-plane matching for planar features
+ * - Point-to-line matching for corner features
+ * - Degeneracy detection using eigenvalue analysis
+ * - Huber-like robust weighting
+ * - Transform accumulation for global odometry
  *
- * // Process subsequent frames
- * odometry.computeOdometry(corners2, planars2, result);
- * std::cout << "Motion: " << result.incremental_pose_.x_ << ", "
- *           << result.incremental_pose_.y_ << std::endl;
- * ```
+ * @note This implementation preserves the exact mathematical formulations
+ *       from the original LeGO-LOAM paper for compatibility and performance.
+ *
+ * Reference: Shan, T., & Englot, B. (2018). LeGO-LOAM: Lightweight and
+ *            Ground-Optimized Lidar Odometry and Mapping on Variable Terrain.
+ *            IEEE/RSJ IROS.
  */
 class LidarOdometry
 {
 public:
   /**
    * @brief Constructor with configuration
-   * @param config LiDAR odometry configuration
+   * @param config Configuration parameters for odometry estimation
    */
   explicit LidarOdometry(const LidarOdometryConfig& config);
 
   /**
    * @brief Compute odometry from current frame features
    *
-   * Main processing function that:
-   * 1. On first frame: initializes with identity transform
-   * 2. On subsequent frames:
-   *    - Finds correspondences with previous frame
-   *    - Optimizes transformation
-   *    - Accumulates motion
+   * Estimates the frame-to-frame transformation by matching current features
+   * against the previous frame using the LeGO-LOAM two-phase optimization.
    *
-   * @param current_corners Current frame corner features
-   * @param current_planars Current frame planar features
+   * @param current_corners Corner features from current frame
+   * @param current_planars Planar features from current frame
    * @param result Output odometry result
-   * @return True if processing succeeded
+   * @return True if odometry estimation succeeded, false otherwise
+   *
+   * @note First frame initializes the system and returns identity transform
    */
   bool computeOdometry(const std::vector<Corner>& current_corners, const std::vector<Planar>& current_planars, LidarOdometryResult& result);
 
   /**
-   * @brief Reset odometry to initial state
-   *
-   * Clears all accumulated transforms and previous frame data
-   */
-  void reset();
-
-  /**
-   * @brief Update configuration
-   * @param config New configuration
+   * @brief Update configuration parameters
+   * @param config New configuration to apply
    */
   void updateConfig(const LidarOdometryConfig& config);
 
   /**
    * @brief Get current configuration
+   * @return Current configuration parameters
    */
-  LidarOdometryConfig getConfig() const
-  {
-    return config_;
-  }
+  LidarOdometryConfig getConfig() const;
 
   /**
-   * @brief Check if odometry is initialized (has processed at least one frame)
+   * @brief Get odometry statistics
+   * @return Current statistics
    */
-  bool isInitialized() const
-  {
-    return is_initialized_;
-  }
+  LidarOdometryStats getStats() const;
 
   /**
-   * @brief Get accumulated pose
+   * @brief Reset odometry to initial state
+   *
+   * Clears all accumulated transforms and resets to uninitialized state.
    */
-  Pose getAccumulatedPose() const;
-
-  /**
-   * @brief Get processing statistics
-   */
-  struct Stats
-  {
-    size_t total_frames_processed_;  ///< Total frames processed
-    size_t successful_frames_;       ///< Frames with successful odometry
-    size_t failed_frames_;           ///< Frames that failed
-
-    float avg_corner_correspondences_;  ///< Average corner matches per frame
-    float avg_planar_correspondences_;  ///< Average planar matches per frame
-    float avg_optimization_time_ms_;    ///< Average optimization time
-    float avg_total_time_ms_;           ///< Average total processing time
-
-    size_t degenerate_frames_;  ///< Frames with degeneracy detected
-
-    Stats() : total_frames_processed_(0), successful_frames_(0), failed_frames_(0), avg_corner_correspondences_(0.0f), avg_planar_correspondences_(0.0f), avg_optimization_time_ms_(0.0f), avg_total_time_ms_(0.0f), degenerate_frames_(0)
-    {
-    }
-  };
-
-  Stats getStats() const
-  {
-    return stats_;
-  }
-
-  /**
-   * @brief Reset statistics
-   */
-  void resetStats();
+  void reset();
 
 private:
-  LidarOdometryConfig config_;
-
-  // Previous frame features for matching
-  std::vector<Corner> previous_corners_;
-  std::vector<Planar> previous_planars_;
-
-  // Processing components
-  std::unique_ptr<FeatureMatcher> feature_matcher_;
-  std::unique_ptr<ScanOptimizer> scan_optimizer_;
-  std::unique_ptr<TransformAccumulator> transform_accumulator_;
-
-  // State tracking
-  bool is_initialized_;
-  Pose last_incremental_pose_;  // For velocity model
-
-  Stats stats_;
-
   /**
-   * @brief Get initial guess for optimization
+   * @brief Optimize transformation using surface features
    *
-   * Returns:
-   * - Identity transform if no velocity model
-   * - Last incremental pose if using constant velocity model
+   * Solves for roll, yaw, and ty parameters using point-to-plane residuals.
+   * This is the first phase of the LeGO-LOAM optimization.
    *
-   * @return Initial pose estimate
+   * @param correspondences Planar feature correspondences
+   * @param iter_count Current iteration number
+   * @return True if optimization should continue, false if converged
    */
-  Pose getInitialGuess() const;
+  bool calculateTransformationSurf(const std::vector<PlanarCorrespondence>& correspondences, int iter_count);
 
   /**
-   * @brief Update previous frame with current features
-   * @param corners Current frame corners
-   * @param planars Current frame planars
+   * @brief Optimize transformation using corner features
+   *
+   * Solves for pitch, tx, and tz parameters using point-to-line residuals.
+   * This is the second phase of the LeGO-LOAM optimization.
+   *
+   * @param correspondences Corner feature correspondences
+   * @param iter_count Current iteration number
+   * @return True if optimization should continue, false if converged
    */
-  void updatePreviousFrame(const std::vector<Corner>& corners, const std::vector<Planar>& planars);
+  bool calculateTransformationCorner(const std::vector<CornerCorrespondence>& correspondences, int iter_count);
 
   /**
-   * @brief Update processing statistics
+   * @brief Integrate incremental transformation into accumulated odometry
+   *
+   * Composes the current frame transformation with the accumulated transform
+   * using proper rotation and translation composition.
+   */
+  void integrateTransformation();
+
+  /**
+   * @brief Accumulate rotation using LeGO-LOAM composition
+   *
+   * Performs complex rotation composition accounting for gimbal lock and
+   * proper Euler angle composition.
+   *
+   * @param cx Current accumulated roll
+   * @param cy Current accumulated pitch
+   * @param cz Current accumulated yaw
+   * @param lx Incremental roll
+   * @param ly Incremental pitch
+   * @param lz Incremental yaw
+   * @param ox Output accumulated roll
+   * @param oy Output accumulated pitch
+   * @param oz Output accumulated yaw
+   */
+  void accumulateRotation(float cx, float cy, float cz, float lx, float ly, float lz, float& ox, float& oy, float& oz);
+
+  /**
+   * @brief Transform point to start-of-scan frame
+   *
+   * @param point Point in current frame
+   * @param transform Current transformation parameters [rx,ry,rz,tx,ty,tz]
+   * @return Point in start-of-scan frame
+   */
+  Point transformToStart(const Point& point, const float transform[6]) const;
+
+  /**
+   * @brief Convert transform array to Pose object
+   * @param transform Transform array [rx,ry,rz,tx,ty,tz]
+   * @return Pose object
+   */
+  Pose arrayToPose(const float transform[6]) const;
+
+  /**
+   * @brief Convert radians to degrees
+   * @param radians Angle in radians
+   * @return Angle in degrees
+   */
+  float rad2deg(float radians) const;
+
+  /**
+   * @brief Update internal statistics
    * @param result Latest odometry result
    */
   void updateStats(const LidarOdometryResult& result);
 
-  /**
-   * @brief Validate correspondences
-   *
-   * Checks if enough correspondences were found for reliable odometry
-   *
-   * @param corner_corresp Corner correspondences
-   * @param planar_corresp Planar correspondences
-   * @return True if correspondences are sufficient
-   */
-  bool validateCorrespondences(const std::vector<CornerCorrespondence>& corner_corresp, const std::vector<PlanarCorrespondence>& planar_corresp) const;
+  /** @brief Configuration parameters */
+  LidarOdometryConfig config_;
+
+  /** @brief Feature matcher for correspondence finding */
+  std::unique_ptr<FeatureMatcher> matcher_;
+
+  /** @brief Transform accumulator for velocity model */
+  TransformAccumulator transform_accumulator_;
+
+  /** @brief Previous frame corner features */
+  std::vector<Corner> prev_corners_;
+
+  /** @brief Previous frame planar features */
+  std::vector<Planar> prev_planars_;
+
+  /** @brief Current frame transformation [rx,ry,rz,tx,ty,tz] */
+  float transform_cur_[6];
+
+  /** @brief Accumulated transformation [rx,ry,rz,tx,ty,tz] */
+  float transform_sum_[6];
+
+  /** @brief Degeneracy correction matrix (6x6) */
+  Eigen::MatrixXf matP_;
+
+  /** @brief Whether system is initialized */
+  bool initialized_;
+
+  /** @brief Whether degeneracy was detected in last frame */
+  bool is_degenerate_;
+
+  /** @brief Performance statistics */
+  LidarOdometryStats stats_;
 };
 
 }  // namespace vineslam_core
+
+#endif  // VINESLAM_CORE_ALGORITHMS_ODOMETRY_LIDAR_ODOMETRY_H
