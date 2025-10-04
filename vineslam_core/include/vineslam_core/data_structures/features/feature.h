@@ -118,6 +118,7 @@ struct SemiPlane : public Plane
   int n_correspondences_{};
   std::vector<Point> extremas_;  ///< Extremal points of the semi-plane.
   float area_{};
+  Point normal_;
 };
 
 }  // namespace vineslam_core

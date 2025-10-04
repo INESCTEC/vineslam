@@ -81,6 +81,7 @@ set(VINESLAM_CORE_SOURCES
   # Data Structures - Maps
   src/data_structures/maps/occupancy_map.cpp
   src/data_structures/maps/topological_map.cpp
+  src/data_structures/maps/terrain_map.cpp
   
   # Serialization
   src/serialization/occupancy_map_parser.cpp
