@@ -143,7 +143,7 @@ void VineSLAMMapping::pointCloudCallback(const sensor_msgs::msg::PointCloud2::Sh
   // Transform features to base_link frame before publishing
   if (has_lidar_to_base_tf_)
   {
-    transformFeaturesToBaseLink(corners, planars, ground_plane);
+    transformFeaturesToBaseLink(corners, planars, planars_less_flat, ground_plane);
   }
 
   // Convert and publish results
@@ -298,7 +298,7 @@ void VineSLAMMapping::extractLidarToBaseTransform(const geometry_msgs::msg::Tran
   lidar_to_base_tf_ = vineslam_core::Tf(rotation, translation);
 }
 
-void VineSLAMMapping::transformFeaturesToBaseLink(std::vector<vineslam_core::Corner>& corners, std::vector<vineslam_core::Planar>& planars, vineslam_core::SemiPlane& ground_plane)
+void VineSLAMMapping::transformFeaturesToBaseLink(std::vector<vineslam_core::Corner>& corners, std::vector<vineslam_core::Planar>& planars, std::vector<vineslam_core::Planar>& planars_less_flat, vineslam_core::SemiPlane& ground_plane)
 {
   // Transform corners
   for (auto& corner : corners)
@@ -308,6 +308,12 @@ void VineSLAMMapping::transformFeaturesToBaseLink(std::vector<vineslam_core::Cor
 
   // Transform planars
   for (auto& planar : planars)
+  {
+    planar.pos_ = planar.pos_ * lidar_to_base_tf_;
+  }
+
+  // Transform planars
+  for (auto& planar : planars_less_flat)
   {
     planar.pos_ = planar.pos_ * lidar_to_base_tf_;
   }

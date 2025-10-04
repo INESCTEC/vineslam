@@ -41,24 +41,28 @@ bool GroundDetector::detectGroundPlane(const RangeImage& range_image, GroundDete
 
   if (result.raw_ground_points_.empty())
   {
+    std::cout << "[WARN] ground_detector -> result.raw_ground_points_.empty()\n" << std::flush;
     return false;
   }
 
   // Filter ground points using RANSAC
   if (!filterGroundPointsWithRansac(result.raw_ground_points_, result.filtered_ground_points_))
   {
+    std::cout << "[WARN] ground_detector -> filterGroundPointsWithRansac() failed\n" << std::flush;
     return false;
   }
 
   // Create ground semi-plane
   if (!createGroundSemiPlane(result.filtered_ground_points_, result.ground_plane_))
   {
+    std::cout << "[WARN] ground_detector -> createGroundSemiPlane() failed\n" << std::flush;
     return false;
   }
 
   // Validate ground plane
   if (!validateGroundPlane(result.ground_plane_))
   {
+    std::cout << "[WARN] ground_detector -> validateGroundPlane() failed\n" << std::flush;
     result.is_valid_ = false;
     return false;
   }

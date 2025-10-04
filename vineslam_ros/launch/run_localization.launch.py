@@ -27,7 +27,7 @@ def generate_launch_description():
                 # Motion Model Parameters
                 'motion_model.sigma_xx': 2.0,
                 'motion_model.sigma_yy': 1.0,
-                'motion_model.sigma_zz': 0.3,
+                'motion_model.sigma_zz': 0.7,
                 'motion_model.sigma_xy': 0.3,
                 'motion_model.sigma_yaw_yaw': 1.5,
                 'motion_model.sigma_yaw_trans': 1.2,
@@ -54,6 +54,7 @@ def generate_launch_description():
             ('imu/data', '/imu/data'),
             ('gps/fix', '/base/fix'),
             ('gps/heading', '/heading_vector'),
+            #('odom', '/vineslam/lidar_odom'),
             ('odom', '/odom'),
         ]
     )

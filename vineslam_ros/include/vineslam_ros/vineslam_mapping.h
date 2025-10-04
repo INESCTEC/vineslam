@@ -117,7 +117,7 @@ private:
    * @param planars Planar features to transform (modified in-place)
    * @param ground_plane Ground plane to transform (modified in-place)
    */
-  void transformFeaturesToBaseLink(std::vector<vineslam_core::Corner>& corners, std::vector<vineslam_core::Planar>& planars, vineslam_core::SemiPlane& ground_plane);
+  void transformFeaturesToBaseLink(std::vector<vineslam_core::Corner>& corners, std::vector<vineslam_core::Planar>& planars, std::vector<vineslam_core::Planar>& planars_less_flat, vineslam_core::SemiPlane& ground_plane);
 
   /**
    * @brief Attempts to retrieve the LiDAR to base_link transform with retry logic

@@ -39,6 +39,7 @@ bool FeatureExtractor::extractFeatures(const std::vector<SegmentedPoint>& segmen
 
   if (segmented_points.empty() || cloud_info.range_.empty())
   {
+    std::cout << "[WARN] extractFeatures() failed (" << segmented_points.empty() << "," << cloud_info.range_.empty() << ")\n" << std::flush;
     return false;
   }
 
@@ -64,6 +65,11 @@ bool FeatureExtractor::extractFeatures(const std::vector<SegmentedPoint>& segmen
   result.corner_count_ = result.corner_features_.size();
   result.planar_count_ = result.planar_features_.size();
   result.planar_less_flat_count_ = result.planar_less_flat_.size();
+
+  if (result.getTotalFeatureCount() <= 0)
+  {
+    std::cout << "[WARN] result.getTotalFeatureCount() " << result.getTotalFeatureCount() << "\n" << std::flush;
+  }
 
   return result.getTotalFeatureCount() > 0;
 }

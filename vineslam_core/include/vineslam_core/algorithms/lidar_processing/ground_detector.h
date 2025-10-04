@@ -35,7 +35,7 @@ struct GroundDetectorConfig
   float ransac_distance_threshold_ = 0.01f;
 
   /// @brief Minimum area for valid ground plane
-  float min_ground_area_ = 4.0f;
+  float min_ground_area_ = 1.0f;
 
   /// @brief Height threshold for ground point filtering
   float ground_height_threshold_ = 0.0f;

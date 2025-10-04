@@ -20,7 +20,7 @@ def generate_launch_description():
         IncludeLaunchDescription(
             PythonLaunchDescriptionSource(launch_file_2)
         ),
-        #IncludeLaunchDescription(
-            #PythonLaunchDescriptionSource(launch_file_3)
-        #),
+        IncludeLaunchDescription(
+            PythonLaunchDescriptionSource(launch_file_3)
+        ),
     ])

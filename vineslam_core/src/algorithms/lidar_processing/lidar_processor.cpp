@@ -127,6 +127,7 @@ bool LidarProcessor::processPointCloud(const std::vector<Point>& input_cloud, Li
   // Validate input
   if (!validateInputCloud(input_cloud))
   {
+    std::cout << "[WARN] validateInputCloud() failed\n" << std::flush;
     return false;
   }
 
@@ -135,23 +136,27 @@ bool LidarProcessor::processPointCloud(const std::vector<Point>& input_cloud, Li
     // Step 1: Range image projection
     if (!range_projector_->projectToRangeImage(input_cloud, result.range_image_))
     {
+      std::cout << "[WARN] range_projector_->projectToRangeImage() failed\n" << std::flush;
       return false;
     }
     // Step 2: Ground detection
     if (!ground_detector_->detectGroundPlane(result.range_image_, result.ground_result_))
     {
+      std::cout << "[WARN] ground_detector_->detectGroundPlane() failed\n" << std::flush;
       return false;
     }
 
     // Step 3: Plane segmentation
     if (!plane_segmentor_->segmentPlanes(result.range_image_, result.ground_result_, result.segmentation_result_))
     {
+      std::cout << "[WARN] plane_segmentor_->segmentPlanes() failed\n" << std::flush;
       return false;
     }
 
     // Step 4: Feature extraction using organized structure
     if (!feature_extractor_->extractFeatures(result.segmentation_result_.segmented_points_, result.segmentation_result_.cloud_info_, result.feature_result_))
     {
+      std::cout << "[WARN] feature_extractor_->extractFeatures() failed\n" << std::flush;
       return false;
     }
 
@@ -162,6 +167,7 @@ bool LidarProcessor::processPointCloud(const std::vector<Point>& input_cloud, Li
   }
   catch (const std::exception& e)
   {
+    std::cout << "[WARN] feature_extractor exception " << e.what() << std::endl << std::flush;
     result.success_ = false;
     return false;
   }
@@ -183,6 +189,7 @@ bool LidarProcessor::extractFeatures(const std::vector<Point>& input_cloud, std:
 
   if (!processPointCloud(input_cloud, result))
   {
+    std::cout << "[WARN] processPointCloud() failed\n" << std::flush;
     return false;
   }
 

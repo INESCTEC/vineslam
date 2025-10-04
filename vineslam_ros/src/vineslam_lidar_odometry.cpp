@@ -27,7 +27,6 @@ VineSLAMLidarOdometry::VineSLAMLidarOdometry(const rclcpp::NodeOptions& node_opt
 {
   RCLCPP_INFO(this->get_logger(), "============================================");
   RCLCPP_INFO(this->get_logger(), "  VineSLAM LiDAR Odometry Component");
-  RCLCPP_INFO(this->get_logger(), "  Algorithm: LeGO-LOAM Feature Association");
   RCLCPP_INFO(this->get_logger(), "============================================");
 
   loadParameters();
@@ -131,14 +130,11 @@ void VineSLAMLidarOdometry::initializeRosInterface()
 {
   // Create subscribers
   corners_sub_ = this->create_subscription<sensor_msgs::msg::PointCloud2>("vineslam/features/corners", config_.queue_size_, std::bind(&VineSLAMLidarOdometry::cornersCallback, this, std::placeholders::_1));
-
   planars_sub_ = this->create_subscription<sensor_msgs::msg::PointCloud2>("vineslam/features/planars", config_.queue_size_, std::bind(&VineSLAMLidarOdometry::planarsCallback, this, std::placeholders::_1));
 
   // Create publishers
   odom_pub_ = this->create_publisher<nav_msgs::msg::Odometry>("vineslam/lidar_odom", config_.queue_size_);
-
   pose_pub_ = this->create_publisher<geometry_msgs::msg::PoseStamped>("vineslam/lidar_odom/pose", config_.queue_size_);
-
   stats_pub_ = this->create_publisher<std_msgs::msg::String>("vineslam/lidar_odom/stats", config_.queue_size_);
 
   // Create TF broadcaster
@@ -259,12 +255,6 @@ void VineSLAMLidarOdometry::processOdometry()
   if (config_.publish_stats_ && processed_frames_ % 10 == 0)
   {
     publishStats();
-  }
-
-  // Log info periodically
-  if (processed_frames_ % 50 == 0)
-  {
-    logProcessingInfo(result);
   }
 
   // Reset feature flags
