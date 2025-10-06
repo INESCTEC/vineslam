@@ -444,6 +444,18 @@ public:
   }
 
   /**
+   * @brief Get all corner features in the occupancy map
+   * @return Vector containing all corner features
+   */
+  std::vector<Corner> getCorners() const;
+
+  /**
+   * @brief Get all planar features in the occupancy map
+   * @return Vector containing all planar features
+   */
+  std::vector<Planar> getPlanars() const;
+
+  /**
    * @brief Insert corner feature at its 3D location
    * @param l_feature Corner feature to insert
    * @return True if insertion successful

@@ -35,10 +35,16 @@ struct Parameters
   std::string odom_frame_id_{};
 
   /// @brief LiDAR sensor coordinate frame ID
-  std::string lidar_sensor_frame_{};
+  std::string lidar_frame_id_{};
 
   /// @brief IMU sensor coordinate frame ID
-  std::string imu_sensor_frame_{};
+  std::string imu_frame_id_{};
+
+  /// @brief GPS sensor coordinate frame ID
+  std::string gps_frame_id_{};
+
+  /// @brief IMU sensor coordinate frame ID
+  std::string lidar_type_{};
 
   // -----------------------------------
   // ------ System flags
@@ -220,8 +226,10 @@ struct Parameters
       world_frame_id_ = p.world_frame_id_;
       base_frame_id_ = p.base_frame_id_;
       odom_frame_id_ = p.odom_frame_id_;
-      lidar_sensor_frame_ = p.lidar_sensor_frame_;
-      imu_sensor_frame_ = p.imu_sensor_frame_;
+      lidar_frame_id_ = p.lidar_frame_id_;
+      imu_frame_id_ = p.imu_frame_id_;
+      gps_frame_id_ = p.gps_frame_id_;
+      lidar_type_ = p.lidar_type_;
 
       use_lidar_features_ = p.use_lidar_features_;
       use_vertical_planes_ = p.use_vertical_planes_;

@@ -19,24 +19,24 @@ VineSLAMMapping::VineSLAMMapping(const rclcpp::NodeOptions& node_options) : rclc
   initializeRosInterface();
 
   RCLCPP_INFO(this->get_logger(), "VineSLAM Mapping Component initialized successfully");
-  RCLCPP_INFO(this->get_logger(), "LiDAR Type: %s", config_.lidar_type_.c_str());
+  RCLCPP_INFO(this->get_logger(), "LiDAR Type: %s", core_params_.lidar_type_.c_str());
 }
 
 void VineSLAMMapping::loadParameters()
 {
   // Frame configuration
-  this->declare_parameter("world_frame_id", config_.world_frame_id_);
-  this->get_parameter("world_frame_id", config_.world_frame_id_);
+  this->declare_parameter("world_frame_id", "map");
+  this->get_parameter("world_frame_id", core_params_.world_frame_id_);
 
-  this->declare_parameter("base_frame_id", config_.base_frame_id_);
-  this->get_parameter("base_frame_id", config_.base_frame_id_);
+  this->declare_parameter("base_frame_id", "base_link");
+  this->get_parameter("base_frame_id", core_params_.base_frame_id_);
 
-  this->declare_parameter("lidar_frame_id", config_.lidar_frame_id_);
-  this->get_parameter("lidar_frame_id", config_.lidar_frame_id_);
+  this->declare_parameter("lidar_frame_id", "lidar");
+  this->get_parameter("lidar_frame_id", core_params_.lidar_frame_id_);
 
   // LiDAR configuration
-  this->declare_parameter("lidar_type", config_.lidar_type_);
-  this->get_parameter("lidar_type", config_.lidar_type_);
+  this->declare_parameter("lidar_type", "Velodyne");
+  this->get_parameter("lidar_type", core_params_.lidar_type_);
 
   // Core parameters (basic ones for now)
   this->declare_parameter("robot_dimensions.x", 1.0);
@@ -48,12 +48,7 @@ void VineSLAMMapping::loadParameters()
   this->declare_parameter("robot_dimensions.z", 1.0);
   this->get_parameter("robot_dimensions.z", core_params_.robot_dim_z_);
 
-  // Set frame IDs in core parameters
-  core_params_.world_frame_id_ = config_.world_frame_id_;
-  core_params_.base_frame_id_ = config_.base_frame_id_;
-  core_params_.lidar_sensor_frame_ = config_.lidar_frame_id_;
-
-  // Enable LiDAR features by default for mapping
+  // Enable LiDAR features by default for mapping  // TODO (André Aguiar): this should go to the parameters
   core_params_.use_lidar_features_ = true;
   core_params_.use_ground_plane_ = true;
   core_params_.use_vertical_planes_ = false;  // Disable for now to keep it simple
@@ -92,11 +87,11 @@ void VineSLAMMapping::initializeCore()
   try
   {
     // Create LiDAR processor using factory function
-    lidar_processor_ = vineslam_core::createLidarProcessor(core_params_, config_.lidar_type_);
+    lidar_processor_ = vineslam_core::createLidarProcessor(core_params_, core_params_.lidar_type_);
 
     if (!lidar_processor_)
     {
-      throw std::runtime_error("Failed to create LiDAR processor for type: " + config_.lidar_type_);
+      throw std::runtime_error("Failed to create LiDAR processor for type: " + core_params_.lidar_type_);
     }
 
     RCLCPP_INFO(this->get_logger(), "Core processing components initialized");
@@ -150,19 +145,19 @@ void VineSLAMMapping::pointCloudCallback(const sensor_msgs::msg::PointCloud2::Sh
   sensor_msgs::msg::PointCloud2 corners_msg, planars_msg, planars_less_flat_msg, ground_msg;
 
   // Publish corner features
-  cornersToPointCloud(corners, corners_msg, config_.base_frame_id_, msg->header.stamp);
+  cornersToPointCloud(corners, corners_msg, core_params_.base_frame_id_, msg->header.stamp);
   corners_publisher_->publish(corners_msg);
 
   // Publish planar features
-  planarsToPointCloud(planars, planars_msg, config_.base_frame_id_, msg->header.stamp);
+  planarsToPointCloud(planars, planars_msg, core_params_.base_frame_id_, msg->header.stamp);
   planars_publisher_->publish(planars_msg);
 
   // Publish planar features
-  planarsToPointCloud(planars_less_flat, planars_less_flat_msg, config_.base_frame_id_, msg->header.stamp);
+  planarsToPointCloud(planars_less_flat, planars_less_flat_msg, core_params_.base_frame_id_, msg->header.stamp);
   planars_less_flat_publisher_->publish(planars_less_flat_msg);
 
   // Publish ground plane points
-  groundPlaneToPointCloud(ground_plane, ground_msg, config_.base_frame_id_, msg->header.stamp);
+  groundPlaneToPointCloud(ground_plane, ground_msg, core_params_.base_frame_id_, msg->header.stamp);
   ground_plane_publisher_->publish(ground_msg);
 
   // Calculate processing time and update statistics
@@ -235,17 +230,17 @@ void VineSLAMMapping::initializeLidarToBaseTransform()
   const int max_retries = 10;
   const double retry_interval_seconds = 1.0;
 
-  RCLCPP_INFO(this->get_logger(), "Attempting to get transform from %s to %s...", config_.lidar_frame_id_.c_str(), config_.base_frame_id_.c_str());
+  RCLCPP_INFO(this->get_logger(), "Attempting to get transform from %s to %s...", core_params_.lidar_frame_id_.c_str(), core_params_.base_frame_id_.c_str());
 
   for (int attempt = 1; attempt <= max_retries; ++attempt)
   {
     try
     {
-      geometry_msgs::msg::TransformStamped transform_stamped = tf_buffer_->lookupTransform(config_.base_frame_id_, config_.lidar_frame_id_, rclcpp::Time(0), rclcpp::Duration::from_seconds(0.5));
+      geometry_msgs::msg::TransformStamped transform_stamped = tf_buffer_->lookupTransform(core_params_.base_frame_id_, core_params_.lidar_frame_id_, rclcpp::Time(0), rclcpp::Duration::from_seconds(0.5));
 
       extractLidarToBaseTransform(transform_stamped);
 
-      RCLCPP_INFO(this->get_logger(), "Successfully obtained transform %s -> %s", config_.lidar_frame_id_.c_str(), config_.base_frame_id_.c_str());
+      RCLCPP_INFO(this->get_logger(), "Successfully obtained transform %s -> %s", core_params_.lidar_frame_id_.c_str(), core_params_.base_frame_id_.c_str());
       RCLCPP_INFO(this->get_logger(), "Translation: [%.3f, %.3f, %.3f]", lidar_to_base_tf_.t_array_[0], lidar_to_base_tf_.t_array_[1], lidar_to_base_tf_.t_array_[2]);
 
       has_lidar_to_base_tf_ = true;
@@ -261,7 +256,7 @@ void VineSLAMMapping::initializeLidarToBaseTransform()
       }
       else
       {
-        RCLCPP_WARN(this->get_logger(), "Failed to get transform %s -> %s after %d attempts. Features will be in LiDAR frame.", config_.lidar_frame_id_.c_str(), config_.base_frame_id_.c_str(), max_retries);
+        RCLCPP_WARN(this->get_logger(), "Failed to get transform %s -> %s after %d attempts. Features will be in LiDAR frame.", core_params_.lidar_frame_id_.c_str(), core_params_.base_frame_id_.c_str(), max_retries);
 
         lidar_to_base_tf_ = vineslam_core::Tf::unitary();
         has_lidar_to_base_tf_ = false;

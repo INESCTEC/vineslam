@@ -32,6 +32,8 @@
 #include <geometry_msgs/msg/pose_with_covariance_stamped.hpp>
 #include <geometry_msgs/msg/pose_array.hpp>
 #include <geometry_msgs/msg/vector3_stamped.hpp>
+#include <visualization_msgs/msg/marker.hpp>
+#include <visualization_msgs/msg/marker_array.hpp>
 #include <std_msgs/msg/string.hpp>
 
 // TF2
@@ -44,13 +46,20 @@
 #include <vineslam_core/algorithms/localization/particle_filter.h>
 #include <vineslam_core/algorithms/localization/measurement_models/gnss_measurement_model.h>
 #include <vineslam_core/algorithms/localization/measurement_models/imu_measurement_model.h>
+#include <vineslam_core/algorithms/localization/measurement_models/lidar_measurement_model.h>
+#include <vineslam_core/algorithms/localization/map_interface.h>
+#include <vineslam_core/algorithms/mapping/feature_mapper.h>
+#include <vineslam_core/serialization/topological_map_writer.h>
+#include <vineslam_core/serialization/topological_map_parser.h>
 #include <vineslam_core/data_structures/features/feature.h>
 #include <vineslam_core/utils/geodetic.h>
+#include <vineslam_core/params.h>
 
 // Standard Library
 #include <memory>
 #include <string>
 #include <chrono>
+#include <experimental/filesystem>
 
 namespace vineslam_ros
 {
@@ -63,26 +72,13 @@ namespace vineslam_ros
  */
 struct VineSLAMLocalizationConfig
 {
-  // Frame IDs
-  std::string map_frame_id_ = "map";         ///< Global reference frame ID
-  std::string base_frame_id_ = "base_link";  ///< Robot base frame ID
-  std::string imu_frame_id_ = "imu_link";    ///< IMU sensor frame ID
-  std::string gps_frame_id_ = "gps_link";    ///< GPS sensor frame ID
-
   // ROS Communication Settings
   int queue_size_ = 10;             ///< Subscriber/publisher queue size
   double transform_timeout_ = 0.1;  ///< TF lookup timeout (seconds)
   double max_transform_age_ = 1.0;  ///< Maximum acceptable transform age (seconds)
 
-  // Particle Filter Configuration
-  size_t num_particles_ = 100;                                                                      ///< Number of particles in the filter
-  vineslam_core::MotionModelType motion_model_type_ = vineslam_core::MotionModelType::ODOMETRY_2D;  ///< Motion model type
-  vineslam_core::ResamplingType resampling_type_ = vineslam_core::ResamplingType::LOW_VARIANCE;     ///< Resampling algorithm
-
-  // Update Control
-  double min_translation_update_ = 0.1;  ///< Minimum translation for filter update (meters)
-  double min_rotation_update_ = 0.05;    ///< Minimum rotation for filter update (radians)
-  int force_update_interval_ = 50;       ///< Force update every N prediction steps
+  // SLAM Settings
+  bool enable_mapping_;  ///> Boolean - SLAM or Localization-only
 
   // Publishing Settings
   bool publish_particles_ = true;   ///< Whether to publish particle cloud for visualization
@@ -144,19 +140,30 @@ private:
   // CONFIGURATION
   // ============================================================================
 
-  VineSLAMLocalizationConfig config_;                 ///< Node configuration parameters
-  vineslam_core::ParticleFilterConfig pf_config_;     ///< Particle filter configuration
-  vineslam_core::GNSSMeasurementConfig gnss_config_;  ///< GNSS measurement model configuration
-  vineslam_core::IMUMeasurementConfig imu_config_;    ///< IMU measurement model configuration
+  VineSLAMLocalizationConfig config_;                        ///< Node configuration parameters
+  vineslam_core::ParticleFilterConfig pf_config_;            ///< Particle filter configuration
+  vineslam_core::GNSSMeasurementConfig gnss_config_;         ///< GNSS measurement model configuration
+  vineslam_core::IMUMeasurementConfig imu_config_;           ///< IMU measurement model configuration
+  vineslam_core::LiDARMeasurementModelConfig lidar_config_;  ///< LiDAR measurement model configuration
+  vineslam_core::FeatureMapperConfig mapper_config_;         ///< Feature Mapper configuration
 
   // ============================================================================
   // CORE COMPONENTS
   // ============================================================================
 
-  std::unique_ptr<vineslam_core::ParticleFilter> particle_filter_;   ///< Main particle filter instance
-  std::shared_ptr<vineslam_core::GNSSMeasurementModel> gnss_model_;  ///< GNSS measurement model
-  std::shared_ptr<vineslam_core::IMUMeasurementModel> imu_model_;    ///< IMU measurement model
-  std::unique_ptr<vineslam_core::Geodetic> geodetic_converter_;      ///< Geodetic coordinate converter
+  std::unique_ptr<vineslam_core::ParticleFilter> particle_filter_;     ///< Main particle filter instance
+  std::shared_ptr<vineslam_core::GNSSMeasurementModel> gnss_model_;    ///< GNSS measurement model
+  std::shared_ptr<vineslam_core::IMUMeasurementModel> imu_model_;      ///< IMU measurement model
+  std::shared_ptr<vineslam_core::LiDARMeasurementModel> lidar_model_;  ///< LiDAR measurement model
+  std::unique_ptr<vineslam_core::Geodetic> geodetic_converter_;        ///< Geodetic coordinate converter
+
+  // ============================================================================
+  // MAPPING COMPONENTS
+  // ============================================================================
+
+  std::unique_ptr<vineslam_core::TopologicalMap> map_;                          ///< Topological map (can be pre-loaded or built online)
+  std::unique_ptr<vineslam_core::LocalizationMappingInterface> map_interface_;  ///< Interface structure to transform topolgoical map in a lookup table
+  std::unique_ptr<vineslam_core::FeatureMapper> feature_mapper_;                ///< Feature Mapping handler for global map registration
 
   // ============================================================================
   // ROS INFRASTRUCTURE
@@ -184,12 +191,23 @@ private:
   // PUBLISHERS
   // ============================================================================
 
-  rclcpp::Publisher<geometry_msgs::msg::PoseWithCovarianceStamped>::SharedPtr pose_publisher_;  ///< Estimated pose publisher
-  rclcpp::Publisher<geometry_msgs::msg::PoseArray>::SharedPtr particles_publisher_;             ///< Particle cloud publisher
-  rclcpp::Publisher<nav_msgs::msg::Path>::SharedPtr path_publisher_;                            ///< Accumulated path publisher
-  rclcpp::Publisher<geometry_msgs::msg::PoseStamped>::SharedPtr gps_publisher_;                 ///< GPS input visualization publisher
-  rclcpp::Publisher<nav_msgs::msg::Odometry>::SharedPtr odom_publisher_;                        ///< Odometry input visualization publisher
-  rclcpp::Publisher<std_msgs::msg::String>::SharedPtr stats_publisher_;                         ///< Statistics publisher (JSON format)
+  rclcpp::Publisher<geometry_msgs::msg::PoseWithCovarianceStamped>::SharedPtr pose_publisher_;    ///< Estimated pose publisher
+  rclcpp::Publisher<geometry_msgs::msg::PoseArray>::SharedPtr particles_publisher_;               ///< Particle cloud publisher
+  rclcpp::Publisher<nav_msgs::msg::Path>::SharedPtr path_publisher_;                              ///< Accumulated path publisher
+  rclcpp::Publisher<geometry_msgs::msg::PoseStamped>::SharedPtr gps_publisher_;                   ///< GPS input visualization publisher
+  rclcpp::Publisher<nav_msgs::msg::Odometry>::SharedPtr odom_publisher_;                          ///< Odometry input visualization publisher
+  rclcpp::Publisher<std_msgs::msg::String>::SharedPtr stats_publisher_;                           ///< Statistics publisher (JSON format)
+  rclcpp::Publisher<std_msgs::msg::String>::SharedPtr mapping_stats_publisher_;                   ///< Mapping statistics publisher (JSON format)
+  rclcpp::Publisher<sensor_msgs::msg::PointCloud2>::SharedPtr corners_map_publisher_;             ///< Pointcloud global map of corner features publisher
+  rclcpp::Publisher<sensor_msgs::msg::PointCloud2>::SharedPtr planars_map_publisher_;             ///< Pointcloud global map of planar features publisher
+  rclcpp::Publisher<visualization_msgs::msg::MarkerArray>::SharedPtr topological_map_publisher_;  ///< Topological map visualization publisher
+
+  // ============================================================================
+  // TIMERS
+  // ============================================================================
+
+  rclcpp::TimerBase::SharedPtr map_publish_timer_;    ///> ROS Timer to publish the global maps
+  rclcpp::TimerBase::SharedPtr mapping_stats_timer_;  ///> ROS Timer to publish the global maps' statistics
 
   // ============================================================================
   // STATE MANAGEMENT
@@ -200,8 +218,9 @@ private:
   bool has_new_imu_data_ = false;           ///< Flag indicating new IMU data available
   bool has_new_gnss_data_ = false;          ///< Flag indicating new GNSS data available
   bool has_new_gnss_heading_data_ = false;  ///< Flag indicating new GNSS heading available
+  bool has_new_lidar_features_ = false;     ///< Flag indicating new LiDAR features available
   bool has_gnss_origin_ = false;            ///< Whether GNSS origin has been established
-  bool has_features_ = false;               ///< Whether LiDAR features are available
+  bool has_lidar_features_ = false;         ///< Whether LiDAR features are available
 
   double heading_data_ = 0.0;             ///< Latest GNSS heading (radians)
   double initial_heading_offset_ = -1.0;  ///< Initial heading offset for calibration
@@ -213,8 +232,12 @@ private:
   rclcpp::Time last_update_time_;   ///< Timestamp of last filter update
   rclcpp::Time last_publish_time_;  ///< Timestamp of last pose publication
 
+  std::string map_folder_;  ///> Folder where all map files are stored
+
+  vineslam_core::Parameters core_params_;  ///> Core VineSLAM parameters
+
   // ============================================================================
-  // FEATURE BUFFERS (for future LiDAR integration)
+  // FEATURE BUFFERS
   // ============================================================================
 
   std::vector<vineslam_core::Corner> latest_corners_;            ///< Latest corner features from LiDAR
@@ -256,6 +279,31 @@ private:
    * The particle filter is created later during initialization sequence.
    */
   void initializeCore();
+
+  /**
+   * @brief Load topological map from file
+   */
+  void loadTopologicalMap();
+
+  /**
+   * @brief Create new topological empty map
+   */
+  void createTopologicalMap();
+
+  /**
+   * @brief Initialize LiDAR measurement model
+   */
+  void initializeLiDARModel();
+
+  /**
+   * @brief Initialize feature mapper for online mapping
+   */
+  void initializeFeatureMapper();
+
+  /**
+   * @brief Save current map to file
+   */
+  void saveMap();
 
   /**
    * @brief Initialize ROS publishers and subscribers
@@ -402,6 +450,21 @@ private:
    */
   bool shouldPublishUpdate() const;
 
+  // ========================================================================
+  // Feature Mapping
+  // ========================================================================
+
+  /**
+   * @brief Perform feature mapping into global map
+   * @param robot_pose Current robot pose estimate
+   */
+  void performMapping();
+
+  /**
+   * @brief Publish mapping statistics
+   */
+  void publishMappingStats();
+
   // ============================================================================
   // PUBLISHING
   // ============================================================================
@@ -454,6 +517,13 @@ private:
    * @param timestamp ROS timestamp for the transform
    */
   void publishTransform(const vineslam_core::Pose& pose, const rclcpp::Time& timestamp);
+
+  /**
+   * @brief Publish 3D and topological maps
+   *
+   * @param timestamp ROS timestamp for the particle array message
+   */
+  void publishMaps(const rclcpp::Time& timestamp);
 
   // ============================================================================
   // CONVERSION UTILITIES

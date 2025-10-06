@@ -14,7 +14,7 @@ def generate_launch_description():
         parameters=[
             {
                 # Frame IDs
-                'map_frame_id': 'map_nn2',
+                'world_frame_id': 'map_nn2',
                 'base_frame_id': 'base_footprint',
                 'imu_frame_id': 'imu_link',
                 'gps_frame_id': 'gps_link',
@@ -33,7 +33,7 @@ def generate_launch_description():
                 'motion_model.sigma_yaw_trans': 1.2,
                 'motion_model.sigma_roll': 0.01,
                 'motion_model.sigma_pitch': 0.01,
-
+                
                 # GNSS Configuration
                 'gnss.datum_latitude': 41.166355599999996,
                 'gnss.datum_longitude': -7.5550602,
@@ -42,15 +42,25 @@ def generate_launch_description():
                 'gnss.use_gnss': True,
                 'gnss.use_heading': True,
                 
+                # Mapping Configuration
+                'mapping.enable_mapping': True,
+                'topological_map.folder': "/path/to/dev/maps/map001/",
+                'topological_map.dimensions.x': 150.0,
+                'topological_map.dimensions.y': 150.0,
+                'topological_map.dimensions.square_size': 20.0,
+                'grid_map.origin.z': -7.5,
+                'grid_map.height': 15.0,
+                'grid_map.resolution': 0.25,
+                
+                # LiDAR Configuration
+                'lidar.use_lidar': True,
+                'lidar.use_gpu': False,
+                
                 # IMU Configuration
                 'imu.use_imu': False,
             }
         ],
         remappings=[
-            ('vineslam/features/corners', '/vineslam/features/corners'),
-            ('vineslam/features/planars', '/vineslam/features/planars'),
-            ('vineslam/features/planars_less_flat', '/vineslam/features/planars_less_flat'),
-            ('vineslam/features/ground_plane', '/vineslam/features/ground_plane'),
             ('imu/data', '/imu/data'),
             ('gps/fix', '/base/fix'),
             ('gps/heading', '/heading_vector'),

@@ -66,9 +66,13 @@ set(VINESLAM_CORE_SOURCES
   src/algorithms/localization/measurement_models/measurement_model_base.cpp
   src/algorithms/localization/measurement_models/gnss_measurement_model.cpp
   src/algorithms/localization/measurement_models/imu_measurement_model.cpp
+  src/algorithms/localization/measurement_models/lidar_measurement_model.cpp
   src/algorithms/localization/resampling/low_variance_resampling.cpp
   src/algorithms/localization/resampling/systematic_resampling.cpp
   
+  # Algorithms - Mapping
+  src/algorithms/mapping/feature_mapper.cpp
+
   # Data Structures - Features
   src/data_structures/features/feature.cpp
   

@@ -30,18 +30,6 @@ namespace vineslam_ros
  */
 struct MappingConfig
 {
-  /// @brief World/global coordinate frame ID
-  std::string world_frame_id_ = "map";
-
-  /// @brief Robot base coordinate frame ID
-  std::string base_frame_id_ = "base_link";
-
-  /// @brief LiDAR sensor coordinate frame ID
-  std::string lidar_frame_id_ = "lidar_frame";
-
-  /// @brief LiDAR sensor type ("Velodyne", "Robosense", "Ouster")
-  std::string lidar_type_ = "Velodyne";
-
   /// @brief Transform timeout for TF lookups (seconds)
   double transform_timeout_ = 1.0;
 

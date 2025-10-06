@@ -39,6 +39,15 @@ struct GNSSMeasurementConfig : public MeasurementModelConfig
 
   /** @brief Heading offset due to antennas mounting scheme (degrees) */
   float heading_offset_ = 0.0f;
+
+  /** @brief Datum (origin) of the SLAM system - latitude component (degrees) */
+  float datum_latitude_ = 0.0f;
+
+  /** @brief Datum (origin) of the SLAM system - longitude component (degrees) */
+  float datum_longitude_ = 0.0f;
+
+  /** @brief Datum (origin) of the SLAM system - altitude component (degrees) */
+  float datum_altitude_ = 0.0f;
 };
 
 /**

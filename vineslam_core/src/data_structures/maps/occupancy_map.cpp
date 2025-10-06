@@ -48,6 +48,98 @@ MapLayer& MapLayer::operator=(const MapLayer& grid_map)
   return *this;
 }
 
+Cell& MapLayer::operator()(int i, int j)
+{
+  // Verify validity of indexing
+  try
+  {
+    check(i, j);
+  }
+  catch (char const* msg)
+  {
+#if VERBOSE == 1
+    std::cout << msg;
+    std::cout << "Returning last grid element ..." << std::endl;
+#endif
+
+    return cell_vec_[cell_vec_.size() - 1];
+  }
+
+  // Compute indexes having into account that grid map considers negative values
+  // .49 is to prevent bad approximations (e.g. 1.49 = 1 & 1.51 = 2)
+  int l_i = i - static_cast<int>(std::round(origin_.x_ / resolution_ + .49));
+  int l_j = j - static_cast<int>(std::round(origin_.y_ / resolution_ + .49));
+  int idx = l_i + l_j * static_cast<int>(std::round(width_ / resolution_ + .49));
+
+  return cell_vec_[idx];
+}
+
+// 2D grid map access given a Feature/Landmark location
+Cell& MapLayer::operator()(float i, float j)
+{
+  // .49 is to prevent bad approximations (e.g. 1.49 = 1 & 1.51 = 2)
+  int l_i = static_cast<int>(std::round(i / resolution_ + .49));
+  int l_j = static_cast<int>(std::round(j / resolution_ + .49));
+
+  return (*this)(l_i, l_j);
+}
+
+// Check out of bounds indexing
+void MapLayer::check(const int& i, const int& j)
+{
+  // Compute indexes having into account that grid map considers negative values
+  // .49 is to prevent bad approximations (e.g. 1.49 = 1 & 1.51 = 2)
+  int l_i = i - static_cast<int>(std::round(origin_.x_ / resolution_ + .49));
+  int l_j = j - static_cast<int>(std::round(origin_.y_ / resolution_ + .49));
+  int index = l_i + (l_j * static_cast<int>(std::round(width_ / resolution_ + .49)));
+
+  // Trough exception if out of bounds indexing
+  if (index > (static_cast<int>(cell_vec_.size()) - 1) || index < 0)
+    throw "Exception: Access to grid map out of bounds\n";
+}
+
+std::vector<Corner> MapLayer::getCorners() const
+{
+  std::vector<Corner> out_corners;
+  for (const auto& i : corner_set_)
+    for (const auto& corner : *cell_vec_[i].data->corner_features_)
+      out_corners.push_back(corner);
+
+  return out_corners;
+}
+
+std::vector<Planar> MapLayer::getPlanars() const
+{
+  std::vector<Planar> out_planars;
+  for (const auto& i : planar_set_)
+    for (const auto& planar : *cell_vec_[i].data->planar_features_)
+      out_planars.push_back(planar);
+
+  return out_planars;
+}
+
+bool MapLayer::isInside(const float& i, const float& j)
+{
+  // .49 is to prevent bad approximations (e.g. 1.49 = 1 & 1.51 = 2)
+  int l_i = static_cast<int>(std::round(i / resolution_ + .49));
+  int l_j = static_cast<int>(std::round(j / resolution_ + .49));
+
+  // Compute indexes having into account that grid map considers negative values
+  // .49 is to prevent bad approximations (e.g. 1.49 = 1 & 1.51 = 2)
+  int ll_i = l_i - static_cast<int>(std::round(origin_.x_ / resolution_ + .49));
+  int ll_j = l_j - static_cast<int>(std::round(origin_.y_ / resolution_ + .49));
+  int index = ll_i + (ll_j * static_cast<int>(std::round(width_ / resolution_ + .49)));
+
+  if (index > (static_cast<int>(cell_vec_.size()) - 1) || index < 0)
+  {
+    return false;
+  }
+  else
+  {
+    return true;
+  }
+}
+
 bool MapLayer::insert(const Corner& l_feature, const int& i, const int& j)
 {
   try
@@ -1089,6 +1181,71 @@ bool OccupancyMap::getLayerNumber(const float& z, int& layer_num) const
 {
   layer_num = static_cast<int>(std::round((z - origin_.z_) / resolution_z_));
   return !(layer_num < zmin_ || layer_num > zmax_);
+}
+
+MapLayer& OccupancyMap::operator()(float z)
+{
+  int layer_num;
+  getLayerNumber(z, layer_num);
+  layer_num = (layer_num < zmin_) ? zmin_ : layer_num;
+  layer_num = (layer_num > zmax_) ? zmax_ : layer_num;
+
+  return layers_map_[layer_num];
+}
+
+Cell& OccupancyMap::operator()(float x, float y, float z)
+{
+  int layer_num;
+  getLayerNumber(z, layer_num);
+  layer_num = (layer_num < zmin_) ? zmin_ : layer_num;
+  layer_num = (layer_num > zmax_) ? zmax_ : layer_num;
+
+  return layers_map_[layer_num](x, y);
+}
+
+std::vector<Corner> OccupancyMap::getCorners()
+{
+  std::vector<Corner> out_corners;
+  for (const auto& layer : layers_map_)
+  {
+    std::vector<Corner> l_corners = layer.second.getCorners();
+    out_corners.insert(out_corners.end(), l_corners.begin(), l_corners.end());
+  }
+
+  return out_corners;
+}
+
+std::vector<Planar> OccupancyMap::getPlanars()
+{
+  std::vector<Planar> out_planars;
+  for (const auto& layer : layers_map_)
+  {
+    std::vector<Planar> l_planars = layer.second.getPlanars();
+    out_planars.insert(out_planars.end(), l_planars.begin(), l_planars.end());
+  }
+
+  return out_planars;
+}
+
+bool OccupancyMap::isInside(const float& x, const float& y, const float& z)
+{
+  int layer_num;
+  getLayerNumber(z, layer_num);
+  if (layer_num > zmax_ || layer_num < zmin_)
+  {
+    return false;
+  }
+  else
+  {
+    if (!layers_map_[layer_num].isInside(x, y))
+    {
+      return false;
+    }
+    else
+    {
+      return true;
+    }
+  }
 }
 
 bool OccupancyMap::insert(const Corner& l_feature)

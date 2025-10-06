@@ -12,6 +12,14 @@
 #include <vineslam_core/data_structures/geometry/tf.h>
 #include <vineslam_core/utils/constants.h>
 
+// WGS84 Parameters
+#define WGS84_A 6378137.0     // major axis
+#define WGS84_E 0.0818191908  // first eccentricity
+
+// UTM Parameters
+#define UTM_K0 0.9996               // scale factor
+#define UTM_E2 (WGS84_E * WGS84_E)  // e^2
+
 namespace vineslam_core
 {
 
@@ -44,6 +52,12 @@ struct Geodetic
 
   /// Convert ECEF coordinates to local NED
   void ecef2ned(const double& x, const double& y, const double& z, double& n, double& e, double& d);
+
+  /// Convert polar coordinates to UTM
+  static void polar2utm(const double& latitude, const double& longitude, double& uth_north, double& utm_east, std::string& utm_zone);
+
+  /// Convert UTM coordinates to polar coordinates
+  static void utm2polar(const double& uth_north, const double& utm_east, const std::string& utm_zone, double& latitude, double& longitude);
 
 private:
   /// Computes rotation matrix from ECEF to NED at given latitude/longitude

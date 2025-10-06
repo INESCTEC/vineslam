@@ -17,6 +17,7 @@ find_package(rclcpp REQUIRED)
 find_package(rclcpp_components REQUIRED)
 find_package(sensor_msgs REQUIRED)
 find_package(geometry_msgs REQUIRED)
+find_package(visualization_msgs REQUIRED)
 find_package(std_msgs REQUIRED)
 find_package(nav_msgs REQUIRED)
 find_package(tf2 REQUIRED)
@@ -36,6 +37,7 @@ set(dependencies
   std_msgs
   sensor_msgs
   geometry_msgs
+  visualization_msgs
   nav_msgs
   tf2
   tf2_ros
@@ -55,6 +57,7 @@ add_executable(vineslam_lidar_odometry_node
 # Link dependencies for executable
 target_link_libraries(vineslam_lidar_odometry_node
   vineslam_core::vineslam_core
+  stdc++fs
 )
 
 # Apply ament dependencies for executable
@@ -74,6 +77,7 @@ add_executable(vineslam_mapping_node
 # Link dependencies for executable
 target_link_libraries(vineslam_mapping_node
   vineslam_core::vineslam_core
+  stdc++fs
 )
 
 # Apply ament dependencies for executable
@@ -93,6 +97,7 @@ add_executable(vineslam_localization_node
 # Link dependencies for executable
 target_link_libraries(vineslam_localization_node
   vineslam_core::vineslam_core
+  stdc++fs
 )
 
 # Apply ament dependencies for executable

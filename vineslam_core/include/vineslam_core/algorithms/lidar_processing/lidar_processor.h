@@ -153,7 +153,7 @@ public:
    * @param input_cloud Raw input point cloud
    * @param corner_features Output corner features
    * @param planar_features Output planar features
-   * @param planar_features_less_flat Output planar features less flat - neither corner nor explicitly planar
+   * @param planar_features_less_flat Output planar featurer
    * @param ground_plane Output ground plane
    * @return True if processing successful
    */
