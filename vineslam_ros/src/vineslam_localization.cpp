@@ -248,6 +248,7 @@ void VineSLAMLocalization::loadTopologicalMap()
       RCLCPP_INFO(this->get_logger(), "Initializing topologicalm map");
       map_->polar2Enu(geodetic_converter_.get());
       map_->init(0.0, map_interface_.get(), false);
+      map_->init_function_called_ = true;
       RCLCPP_INFO(this->get_logger(), "DONE! Topological map is ready");
     }
     else
@@ -359,6 +360,7 @@ void VineSLAMLocalization::createTopologicalMap()
     vineslam_core::vertex_t u = boost::add_vertex(v, map_->map_);
     map_->graph_vertexes_.push_back(u);
   }
+  map_->active_nodes_ref_.resize(map_->graph_vertexes_.size());
 
   // Create directories for map saving
   std::experimental::filesystem::create_directories(core_params_.grid_map_files_folder_);
@@ -663,10 +665,14 @@ void VineSLAMLocalization::performLocalizationUpdate(vineslam_core::Pose current
   }
 
   // ===== ADD LIDAR MEASUREMENT MODEL =====
-  if (lidar_config_.use_lidar_ && lidar_model_ && has_new_lidar_features_)
+  if (lidar_config_.use_lidar_ && lidar_model_ && has_new_lidar_features_ && map_->is_initialized_)
   {
     // Update features in the LiDAR model
     lidar_model_->updateFeatures(latest_corners_, latest_planars_);
+
+    // Prepara topological_map for localization STEP
+    vineslam_core::Pose estimated_pose = particle_filter_->getEstimatedPose();
+    map_->getActiveNodes(estimated_pose);
 
     // Add to particle filter
     if (lidar_model_->hasValidData())

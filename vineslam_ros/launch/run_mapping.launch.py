@@ -16,7 +16,7 @@ def generate_launch_description():
         parameters=[
             {
                 'lidar_type': 'Robosense',
-                'world_frame_id': 'map_sn1',
+                'world_frame_id': 'map_nn2',
                 'base_frame_id': 'base_footprint',
                 'lidar_frame_id': 'rslidar',
                 'robot_dimensions.x': 1.0,

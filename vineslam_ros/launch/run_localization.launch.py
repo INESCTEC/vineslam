@@ -39,8 +39,8 @@ def generate_launch_description():
                 'gnss.datum_longitude': -7.5550602,
                 'gnss.datum_altitude': 233.504,
                 'gnss.heading_offset': 270.0,
-                'gnss.use_gnss': True,
-                'gnss.use_heading': True,
+                'gnss.use_gnss': False,
+                'gnss.use_heading': False,
                 
                 # Mapping Configuration
                 'mapping.enable_mapping': True,
