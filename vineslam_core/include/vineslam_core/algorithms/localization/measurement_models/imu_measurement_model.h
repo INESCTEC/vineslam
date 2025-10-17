@@ -24,8 +24,14 @@ struct IMUMeasurementConfig : public MeasurementModelConfig
   /** @brief Standard deviation for pitch estimate (radians) */
   float sigma_pitch_ = 0.05f;
 
+  /** @brief Use gyro constraint */
+  bool use_gyro_ = true;
+
   /** @brief Use imu constraint */
   bool use_imu_ = true;
+
+  /** @brief Invert wz compoenent */
+  bool invert_wz_ = false;
 };
 
 /**

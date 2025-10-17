@@ -15,7 +15,7 @@ def generate_launch_description():
         output='screen',
         parameters=[
             {
-                'lidar_type': 'Robosense',
+                'lidar_type': 'Velodyne',
                 'world_frame_id': 'map_nn2',
                 'base_frame_id': 'base_footprint',
                 'lidar_frame_id': 'rslidar',
@@ -25,7 +25,7 @@ def generate_launch_description():
             }
         ],
         remappings=[
-            ('lidar_points', '/rslidar_points'),
+            ('lidar_points', '/velodyne_points'),
         ]
     )
 

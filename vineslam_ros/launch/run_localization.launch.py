@@ -21,18 +21,18 @@ def generate_launch_description():
                 
                 # Particle Filter Configuration
                 'num_particles': 300,
-                'min_translation_update': 0.2,
-                'min_rotation_update': 0.05,
+                'min_translation_update': 0.1,
+                'min_rotation_update': 0.02,
                 
                 # Motion Model Parameters
-                'motion_model.sigma_xx': 2.0,
-                'motion_model.sigma_yy': 1.0,
-                'motion_model.sigma_zz': 0.7,
-                'motion_model.sigma_xy': 0.3,
-                'motion_model.sigma_yaw_yaw': 1.5,
-                'motion_model.sigma_yaw_trans': 1.2,
+                'motion_model.sigma_xx': 0.4,
+                'motion_model.sigma_yy': 0.4,
+                'motion_model.sigma_zz': 0.1,
+                # 'motion_model.sigma_xy': 0.3,
+                'motion_model.sigma_yaw_yaw': 2.0,
+                'motion_model.sigma_yaw_trans': 0.1,
                 'motion_model.sigma_roll': 0.01,
-                'motion_model.sigma_pitch': 0.01,
+                'motion_model.sigma_pitch': 0.05,
                 
                 # GNSS Configuration
                 'gnss.datum_latitude': 41.166355599999996,
@@ -48,8 +48,8 @@ def generate_launch_description():
                 'topological_map.dimensions.x': 150.0,
                 'topological_map.dimensions.y': 150.0,
                 'topological_map.dimensions.square_size': 20.0,
-                'grid_map.origin.z': -7.5,
-                'grid_map.height': 15.0,
+                'grid_map.origin.z': -2.5,
+                'grid_map.height': 25.0,
                 'grid_map.resolution': 0.25,
                 
                 # LiDAR Configuration
@@ -57,7 +57,9 @@ def generate_launch_description():
                 'lidar.use_gpu': False,
                 
                 # IMU Configuration
-                'imu.use_imu': False,
+                'imu.use_gyro': False,
+                'imu.use_imu': True,
+                'imu.invert_wz': True,
             }
         ],
         remappings=[

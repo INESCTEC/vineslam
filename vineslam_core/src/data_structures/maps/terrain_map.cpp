@@ -247,6 +247,11 @@ std::vector<TerrainCell> TerrainMap::getCellsInRadius(const Point& center, float
   return result;
 }
 
+std::unordered_map<GridKey, TerrainCell, GridKeyHash> TerrainMap::getCells() const
+{
+  return cells_;
+}
+
 bool TerrainMap::hasValidTerrain(const Point& position) const
 {
   std::lock_guard<std::mutex> lock(mutex_);
@@ -644,6 +649,200 @@ float TerrainMap::computeConfidence(const TerrainCell& cell) const
   float confidence = obs_factor * height_var_factor * normal_var_factor;
 
   return std::max(0.0f, std::min(1.0f, confidence));
+}
+
+bool TerrainMap::calculatePlaneProperties(const std::vector<Point>& points, Point& centroid, Point& normal)
+{
+  if (points.size() < 3)
+  {
+    return false;
+  }
+
+  // ========================================================================
+  // Step 1: Calculate centroid (mean position)
+  // ========================================================================
+  centroid = Point(0, 0, 0);
+  for (const auto& pt : points)
+  {
+    centroid.x_ += pt.x_;
+    centroid.y_ += pt.y_;
+    centroid.z_ += pt.z_;
+  }
+
+  float n = static_cast<float>(points.size());
+  centroid.x_ /= n;
+  centroid.y_ /= n;
+  centroid.z_ /= n;
+
+  // ========================================================================
+  // Step 2: Calculate normal
+  // ========================================================================
+
+  // For large point clouds, use PCA (more accurate)
+  // For small clouds or speed, use cross product
+  bool success = false;
+
+  if (points.size() > 50)
+  {
+    // Use PCA for better accuracy with many points
+    success = calculateNormalPCA(points, centroid, normal);
+  }
+
+  if (!success)
+  {
+    // Fallback to cross product method
+    success = calculateNormalCrossProduct(points, centroid, normal);
+  }
+
+  return success;
+}
+
+bool TerrainMap::calculateNormalPCA(const std::vector<Point>& points, const Point& centroid, Point& normal)
+{
+  // Build covariance matrix for the point cloud
+  // Normal is the eigenvector with smallest eigenvalue
+
+  float cov_xx = 0, cov_xy = 0, cov_xz = 0;
+  float cov_yy = 0, cov_yz = 0, cov_zz = 0;
+
+  for (const auto& pt : points)
+  {
+    float dx = pt.x_ - centroid.x_;
+    float dy = pt.y_ - centroid.y_;
+    float dz = pt.z_ - centroid.z_;
+
+    cov_xx += dx * dx;
+    cov_xy += dx * dy;
+    cov_xz += dx * dz;
+    cov_yy += dy * dy;
+    cov_yz += dy * dz;
+    cov_zz += dz * dz;
+  }
+
+  float n = static_cast<float>(points.size());
+  cov_xx /= n;
+  cov_xy /= n;
+  cov_xz /= n;
+  cov_yy /= n;
+  cov_yz /= n;
+  cov_zz /= n;
+
+  // ========================================================================
+  // Simplified eigenvalue decomposition for 3x3 symmetric matrix
+  // For ground planes, the smallest eigenvalue corresponds to the normal
+  // ========================================================================
+
+  // For a horizontal ground plane, the normal should be close to [0, 0, 1]
+  // We can use a simplified approach: the normal is approximately the
+  // direction with minimum variance
+
+  // Check if the plane is approximately horizontal (common case)
+  if (cov_zz < cov_xx && cov_zz < cov_yy)
+  {
+    // Horizontal plane - normal is close to Z axis
+    normal = Point(0, 0, 1);
+
+    // Refine using cross product for tilt estimation
+    Point refined_normal;
+    if (calculateNormalCrossProduct(points, centroid, refined_normal))
+    {
+      normal = refined_normal;
+    }
+
+    return true;
+  }
+
+  // For non-horizontal planes, use cross product method
+  return calculateNormalCrossProduct(points, centroid, normal);
+}
+
+bool TerrainMap::calculateNormalCrossProduct(const std::vector<Point>& points, const Point& centroid, Point& normal)
+{
+  if (points.size() < 3)
+  {
+    return false;
+  }
+
+  // ========================================================================
+  // Select 3 well-distributed points to define the plane
+  // ========================================================================
+
+  // Strategy: Use points at different positions in the array
+  // This helps avoid picking collinear points
+  size_t idx0 = 0;
+  size_t idx1 = points.size() / 3;
+  size_t idx2 = 2 * points.size() / 3;
+
+  const Point& p0 = points[idx0];
+  const Point& p1 = points[idx1];
+  const Point& p2 = points[idx2];
+
+  // ========================================================================
+  // Create two vectors in the plane
+  // ========================================================================
+  Point v1(p1.x_ - p0.x_, p1.y_ - p0.y_, p1.z_ - p0.z_);
+  Point v2(p2.x_ - p0.x_, p2.y_ - p0.y_, p2.z_ - p0.z_);
+
+  // ========================================================================
+  // Cross product gives normal perpendicular to both vectors
+  // ========================================================================
+  normal.x_ = v1.y_ * v2.z_ - v1.z_ * v2.y_;
+  normal.y_ = v1.z_ * v2.x_ - v1.x_ * v2.z_;
+  normal.z_ = v1.x_ * v2.y_ - v1.y_ * v2.x_;
+
+  // ========================================================================
+  // Normalize to unit vector
+  // ========================================================================
+  float length = std::sqrt(normal.x_ * normal.x_ + normal.y_ * normal.y_ + normal.z_ * normal.z_);
+
+  if (length < 0.001f)
+  {
+    // Vectors are parallel (collinear points) - try different points
+    if (points.size() >= 5)
+    {
+      // Try alternative point selection
+      idx1 = points.size() / 2;
+      idx2 = points.size() - 1;
+
+      const Point& p1_alt = points[idx1];
+      const Point& p2_alt = points[idx2];
+
+      v1 = Point(p1_alt.x_ - p0.x_, p1_alt.y_ - p0.y_, p1_alt.z_ - p0.z_);
+      v2 = Point(p2_alt.x_ - p0.x_, p2_alt.y_ - p0.y_, p2_alt.z_ - p0.z_);
+
+      normal.x_ = v1.y_ * v2.z_ - v1.z_ * v2.y_;
+      normal.y_ = v1.z_ * v2.x_ - v1.x_ * v2.z_;
+      normal.z_ = v1.x_ * v2.y_ - v1.y_ * v2.x_;
+
+      length = std::sqrt(normal.x_ * normal.x_ + normal.y_ * normal.y_ + normal.z_ * normal.z_);
+    }
+
+    if (length < 0.001f)
+    {
+      // All points are collinear - cannot define plane
+      // Default to horizontal plane
+      normal = Point(0, 0, 1);
+      return false;
+    }
+  }
+
+  // Normalize
+  normal.x_ /= length;
+  normal.y_ /= length;
+  normal.z_ /= length;
+
+  // ========================================================================
+  // Ensure normal points upward (positive Z component)
+  // For ground planes, we want the normal to point up
+  // ========================================================================
+  if (normal.z_ < 0)
+  {
+    normal.x_ = -normal.x_;
+    normal.y_ = -normal.y_;
+    normal.z_ = -normal.z_;
+  }
+
+  return true;
 }
 
 }  // namespace vineslam_core

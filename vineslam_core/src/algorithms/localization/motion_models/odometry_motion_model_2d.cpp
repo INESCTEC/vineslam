@@ -104,28 +104,12 @@ Pose OdometryMotionModel2D::generateNoisePose(float translation_dist, float rota
 {
   Pose noise_pose;
 
-  // ========== Translation Noise ==========
-  // X and Y noise proportional to translation distance
-  noise_pose.x_ = config_.sigma_xx_ * translation_dist * sampleGaussian(1.0f);
-  noise_pose.y_ = config_.sigma_yy_ * translation_dist * sampleGaussian(1.0f);
-
-  // Additional Y noise from rotation (vehicle drift during turns)
-  noise_pose.x_ += config_.sigma_xy_ * rotation_magnitude * sampleGaussian(1.0f);
-  noise_pose.y_ += config_.sigma_xy_ * rotation_magnitude * sampleGaussian(1.0f);
-
-  // Z noise (small, for uneven terrain)
-  noise_pose.z_ = config_.sigma_zz_ * translation_dist * sampleGaussian(1.0f);
-
-  // ========== Rotation Noise ==========
-  // Primary yaw noise
-  noise_pose.Y_ = config_.sigma_yaw_yaw_ * rotation_magnitude * sampleGaussian(1.0f);
-
-  // Additional yaw drift from translation
-  noise_pose.Y_ += config_.sigma_yaw_trans_ * translation_dist * sampleGaussian(1.0f);
-
-  // Small roll/pitch noise from motion
-  noise_pose.R_ = config_.sigma_roll_ * translation_dist * sampleGaussian(1.0f);
-  noise_pose.P_ = config_.sigma_pitch_ * translation_dist * sampleGaussian(1.0f);
+  noise_pose.x_ = config_.sigma_xx_ * translation_dist * sampleGaussian(1.0) + config_.sigma_yaw_trans_ * rotation_magnitude * sampleGaussian(1.0);  // xx
+  noise_pose.y_ = config_.sigma_yy_ * translation_dist * sampleGaussian(1.0) + config_.sigma_yaw_trans_ * rotation_magnitude * sampleGaussian(1.0);  // yy
+  noise_pose.z_ = config_.sigma_zz_ * translation_dist * sampleGaussian(1.0);                                                                        // zz
+  noise_pose.R_ = config_.sigma_roll_ * translation_dist * sampleGaussian(1.0);                                                                      // RR
+  noise_pose.P_ = config_.sigma_pitch_ * translation_dist * sampleGaussian(1.0);                                                                     // PP
+  noise_pose.Y_ = config_.sigma_yaw_yaw_ * rotation_magnitude * sampleGaussian(1.0);
 
   return noise_pose;
 }

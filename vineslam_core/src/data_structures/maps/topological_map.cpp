@@ -18,7 +18,7 @@ TopologicalMap::TopologicalMap(const Parameters& params) : params_(params)
   l_params.gridmap_origin_z_ = -7.5;
   l_params.gridmap_resolution_ = 0.25;
 
-  tmp_grid_map_ = new OccupancyMap(l_params, Pose(0, 0, 0, 0, 0, 0), 20, 5);
+  tmp_grid_map_ = new OccupancyMap(l_params, Pose(0, 0, 0, 0, 0, 0), 5, 5);
 }
 
 void TopologicalMap::init(const double& heading, LocalizationMappingInterface* localization_mapping_interface, bool load_lookup_table_from_file)
@@ -421,7 +421,7 @@ void TopologicalMap::allocateNodeMap(const vertex_t& node)
   l_params.gridmap_origin_z_ = params_.gridmap_origin_z_;
 
   // Allocate memory for the map
-  map_[node].grid_map_ = new OccupancyMap(l_params, Pose(0, 0, 0, 0, 0, 0), 20, 5);
+  map_[node].grid_map_ = new OccupancyMap(l_params, Pose(0, 0, 0, 0, 0, 0), 5, 5);
 
   // Replicate the allocation to the localization and mapping interface structure
   localization_mapping_interface_->allocateNode(map_[node].index_, map_[node].center_.x_, map_[node].center_.y_, map_[node].rectangle_orientation_, map_[node].grid_map_);
@@ -445,7 +445,7 @@ bool TopologicalMap::allocateNodeMapFromFile(const vertex_t& node)
 #if VERBOSE == 1
     std::cout << "Loaded map " << l_params.map_input_file_ << "\n";
 #endif
-    map_[node].grid_map_ = new OccupancyMap(l_params, Pose(0, 0, 0, 0, 0, 0), 20, 5);
+    map_[node].grid_map_ = new OccupancyMap(l_params, Pose(0, 0, 0, 0, 0, 0), 5, 5);
   }
 
   if (!map_parser.parseFile(&(*map_[node].grid_map_)))

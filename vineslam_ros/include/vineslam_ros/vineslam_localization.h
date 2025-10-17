@@ -232,6 +232,15 @@ private:
   rclcpp::Time last_update_time_;   ///< Timestamp of last filter update
   rclcpp::Time last_publish_time_;  ///< Timestamp of last pose publication
 
+  float accumulated_gyro_roll_ = 0.0f;   ///> Accumulated roll from gyro integration between PF predicts [rad]
+  float accumulated_gyro_pitch_ = 0.0f;  ///> Accumulated pitch from gyro integration between PF predicts [rad]
+  float accumulated_gyro_yaw_ = 0.0f;    ///> Accumulated yaw from gyro integration between PF predicts [rad]
+  rclcpp::Time last_predict_time_;       ///> Timestamp of last particle filter predict step
+  rclcpp::Time last_imu_time_;           ///> Timestamp of last IMU message for dt calculation
+  float first_imu_roll_ = 0.0f;          ///> Previous angular velocity (X) for integration [rad/s]
+  float first_imu_pitch_ = 0.0f;         ///> Previous angular velocity (Z) for integration [rad/s]
+  bool has_last_imu_ = false;            ///> Flag indicating first IMU message received
+
   std::string map_folder_;  ///> Folder where all map files are stored
 
   vineslam_core::Parameters core_params_;  ///> Core VineSLAM parameters
@@ -625,6 +634,13 @@ private:
    * @return Transformed pose in map frame
    */
   vineslam_core::Pose transformOdomToMapFrame(const vineslam_core::Pose& odom_pose);
+
+  /**
+   * @brief Transform IMU data (angular velocity, linear accelearion and orientation) from NED to ENU
+   *
+   * @param imu_msg IMU sensor msg to be transformed
+   */
+  void transformIMUNedToEnu(sensor_msgs::msg::Imu& imu_msg);
 
   // ============================================================================
   // STATISTICS & MONITORING

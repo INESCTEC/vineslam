@@ -91,6 +91,7 @@ install(TARGETS vineslam_mapping_node
 
 # Create standalone executable
 add_executable(vineslam_localization_node
+  src/vineslam_utilities.cpp
   src/vineslam_localization.cpp
 )
 

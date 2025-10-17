@@ -18,15 +18,7 @@ float MeasurementModelBase::computeGaussianWeight(float error, float sigma)
 
 float MeasurementModelBase::normalizeAngleDifference(float angle_diff)
 {
-  while (angle_diff > M_PI)
-  {
-    angle_diff -= 2.0f * M_PI;
-  }
-  while (angle_diff < -M_PI)
-  {
-    angle_diff += 2.0f * M_PI;
-  }
-  return angle_diff;
+  return std::atan2(std::sin(angle_diff), std::cos(angle_diff));
 }
 
 bool MeasurementModelBase::isValidValue(float value)

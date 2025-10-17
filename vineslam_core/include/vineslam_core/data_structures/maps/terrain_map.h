@@ -34,13 +34,13 @@ namespace vineslam_core
 struct TerrainMapConfig
 {
   /** @brief Grid cell resolution in meters (larger than occupancy map) */
-  float cell_resolution_ = 5.0f;
+  float cell_resolution_ = 1.0f;
 
   /** @brief Minimum observations before cell is considered valid */
   int min_observations_for_valid_cell_ = 3;
 
   /** @brief Maximum observations per cell (for running average cap) */
-  int max_observations_per_cell_ = 50;
+  int max_observations_per_cell_ = 20;
 
   /** @brief Height variance threshold (meters²) - reject noisy terrain */
   float height_variance_threshold_ = 0.5f;
@@ -61,7 +61,7 @@ struct TerrainMapConfig
   int max_cells_in_memory_ = 10000;
 
   /** @brief Active radius around robot (meters) */
-  float active_radius_ = 100.0f;
+  float active_radius_ = 30.0f;
 
   /** @brief Minimum terrain confidence for queries (0-1) */
   float min_terrain_confidence_ = 0.3f;
@@ -145,9 +145,20 @@ struct TerrainCell
   float confidence_;
 
   /**
-   * @brief Default constructor
+   * @brief Default constructor - initializes cell with default values
    */
-  TerrainCell();
+  TerrainCell()
+    : centroid_(0, 0, 0)
+    , normal_(0, 0, 1)  // Default up vector
+    , observation_count_(0)
+    , height_mean_(0.0f)
+    , height_variance_(0.0f)
+    , normal_variance_(0.0f)
+    , confidence_(0.0f)
+    , is_valid_(false)
+    , last_update_time_(0)
+  {
+  }
 };
 
 /**
@@ -160,20 +171,6 @@ struct TerrainCell
  * 1. Insert ground observations during mapping
  * 2. Query expected ground during localization
  * 3. Update active region as robot moves
- *
- * Example:
- * @code
- * TerrainMap terrain_map(config);
- *
- * // During mapping
- * terrain_map.insertGroundObservation(ground_plane, robot_pose);
- *
- * // During localization
- * SemiPlane expected;
- * if (terrain_map.getExpectedGround(query_position, expected)) {
- *   // Compare with observed ground
- * }
- * @endcode
  */
 class TerrainMap
 {
@@ -217,6 +214,19 @@ public:
   bool insertGroundObservations(const std::vector<SemiPlane>& ground_planes, const std::vector<Pose>& robot_poses);
 
   // ============================================================================
+  // CHARACTERIZATION
+  // ============================================================================
+
+  /**
+   * @brief Calculate centroid and normal from a collection of points
+   * @param points Input points representing ground observations
+   * @param centroid Output centroid (mean position)
+   * @param normal Output normal vector (unit vector perpendicular to best-fit plane)
+   * @return true if calculation successful, false otherwise
+   */
+  static bool calculatePlaneProperties(const std::vector<Point>& points, Point& centroid, Point& normal);
+
+  // ============================================================================
   // QUERY
   // ============================================================================
 
@@ -254,6 +264,14 @@ public:
    * @return Vector of terrain cells within radius
    */
   std::vector<TerrainCell> getCellsInRadius(const Point& center, float radius) const;
+
+  /**
+   * @brief Get all terrain cells
+   *
+   * Useful for terrain visualization or analysis.
+   * @return Vector of terrain cells
+   */
+  std::unordered_map<GridKey, TerrainCell, GridKeyHash> getCells() const;
 
   /**
    * @brief Check if position has valid terrain data
@@ -437,6 +455,24 @@ private:
    * @return Confidence score (0-1)
    */
   float computeConfidence(const TerrainCell& cell) const;
+
+  /**
+   * @brief Calculate plane normal using Principal Component Analysis
+   * @param points Input points
+   * @param centroid Pre-calculated centroid
+   * @param normal Output normal vector
+   * @return true if successful
+   */
+  static bool calculateNormalPCA(const std::vector<Point>& points, const Point& centroid, Point& normal);
+
+  /**
+   * @brief Calculate plane normal using cross product method (faster, less accurate)
+   * @param points Input points
+   * @param centroid Pre-calculated centroid
+   * @param normal Output normal vector
+   * @return true if successful
+   */
+  static bool calculateNormalCrossProduct(const std::vector<Point>& points, const Point& centroid, Point& normal);
 
   // ============================================================================
   // DATA MEMBERS

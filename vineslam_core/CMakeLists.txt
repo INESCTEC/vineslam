@@ -53,7 +53,6 @@ set(VINESLAM_CORE_SOURCES
 
   # Algorithms - LiDAR Odometry
   src/algorithms/odometry/feature_matcher.cpp
-  src/algorithms/odometry/scan_optimizer.cpp
   src/algorithms/odometry/transform_accumulator.cpp
   src/algorithms/odometry/lidar_odometry.cpp
   
