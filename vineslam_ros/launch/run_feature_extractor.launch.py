@@ -10,8 +10,8 @@ def generate_launch_description():
     # VineSLAM Mapping Node (standalone)
     mapping_node = Node(
         package='vineslam_ros',
-        executable='vineslam_mapping_node',
-        name='vineslam_mapping',
+        executable='vineslam_feature_extractor_node',
+        name='vineslam_feature_extractor',
         output='screen',
         parameters=[
             {

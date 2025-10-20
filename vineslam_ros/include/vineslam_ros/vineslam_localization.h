@@ -34,6 +34,8 @@
 #include <geometry_msgs/msg/vector3_stamped.hpp>
 #include <visualization_msgs/msg/marker.hpp>
 #include <visualization_msgs/msg/marker_array.hpp>
+#include <interactive_markers/interactive_marker_server.hpp>
+#include <interactive_markers/menu_handler.hpp>
 #include <std_msgs/msg/string.hpp>
 
 // TF2
@@ -41,6 +43,11 @@
 #include <tf2_ros/buffer.h>
 #include <tf2_ros/transform_listener.h>
 #include <tf2/utils.h>
+
+// PCL
+#include <pcl/point_types.h>
+#include <pcl/io/ply_io.h>
+#include <pcl/point_cloud.h>
 
 // VineSLAM Core
 #include <vineslam_core/algorithms/localization/particle_filter.h>
@@ -59,6 +66,7 @@
 #include <memory>
 #include <string>
 #include <chrono>
+#include <thread>
 #include <experimental/filesystem>
 
 namespace vineslam_ros
@@ -135,6 +143,13 @@ public:
    */
   explicit VineSLAMLocalization(const rclcpp::NodeOptions& node_options = rclcpp::NodeOptions());
 
+  /**
+   * @brief Destruct a new VineSLAMLocalization node
+   *
+   * Saves the map files if mapping is enabled
+   */
+  ~VineSLAMLocalization();
+
 private:
   // ============================================================================
   // CONFIGURATION
@@ -201,6 +216,13 @@ private:
   rclcpp::Publisher<sensor_msgs::msg::PointCloud2>::SharedPtr corners_map_publisher_;             ///< Pointcloud global map of corner features publisher
   rclcpp::Publisher<sensor_msgs::msg::PointCloud2>::SharedPtr planars_map_publisher_;             ///< Pointcloud global map of planar features publisher
   rclcpp::Publisher<visualization_msgs::msg::MarkerArray>::SharedPtr topological_map_publisher_;  ///< Topological map visualization publisher
+
+  // ============================================================================
+  // INTERACTIVE MARKERS
+  // ============================================================================
+
+  interactive_markers::MenuHandler im_menu_handler_;                         ///< Interactive Marker menu for localization localization
+  std::unique_ptr<interactive_markers::InteractiveMarkerServer> im_server_;  ///< Interactive Marker server for localization localization
 
   // ============================================================================
   // TIMERS
@@ -290,6 +312,11 @@ private:
   void initializeCore();
 
   /**
+   * @brief Save all map-related files before VineSLAM ends
+   */
+  void saveMapFiles();
+
+  /**
    * @brief Load topological map from file
    */
   void loadTopologicalMap();
@@ -308,11 +335,6 @@ private:
    * @brief Initialize feature mapper for online mapping
    */
   void initializeFeatureMapper();
-
-  /**
-   * @brief Save current map to file
-   */
-  void saveMap();
 
   /**
    * @brief Initialize ROS publishers and subscribers
@@ -431,6 +453,39 @@ private:
    */
   void initializeParticleFilterUsingGNSS();
 
+  /**
+   * @brief Initialize particle filter from a pose stored in a file
+   *
+   * Used in localization-only mode if the user saves the last robot pose
+   * of a fixed pose in a file
+   */
+  void initializeParticleFilterFromFile(const std::string& path);
+
+  /**
+   * @brief Initialize the localization system in localization-only mode
+   *
+   * Configures and initializes the particle filter based on the selected initialization
+   * method. Supports three initialization modes: interactive marker for manual pose
+   * selection, automatic initialization from last saved pose, or fixed pose initialization.
+   *
+   * The initialization type is determined by core_params_.initialization_type_:
+   * - Type 0: Interactive marker - Creates a 6-DOF marker in RViz for manual pose selection
+   *           (requires user interaction, initialized_ = false until pose is set)
+   * - Type 1: Last pose - Automatically loads pose from "vineslam_last_pose.txt"
+   *           (requires user interaction via menu, initialized_ = false until confirmed)
+   * - Type 2: Fixed pose - Automatically loads and initializes from "vineslam_fixed_pose.txt"
+   *           (fully automatic, initialized_ = true immediately)
+   *
+   * @note Type 0 and 1 require subsequent user action to complete initialization
+   * @note Type 2 provides immediate autonomous initialization
+   * @note Invalid initialization types (not 0, 1, or 2) will log a warning and not initialize
+   *
+   * @see setupInitializationMarker() for interactive marker creation
+   * @see initializeParticleFilterFromFile() for file-based initialization
+   */
+  void initializeLocalizationOnlyMode();
+  vineslam_core::Pose initial_imarker_pose_;
+
   // ============================================================================
   // LOCALIZATION UPDATE
   // ============================================================================
@@ -533,6 +588,59 @@ private:
    * @param timestamp ROS timestamp for the particle array message
    */
   void publishMaps(const rclcpp::Time& timestamp);
+
+  // ============================================================================
+  // INTERACTIVE MARKERS
+  // ============================================================================
+
+  /**
+   * @brief Setup the interactive marker for manual initialization of the robot pose
+   *
+   * Creates a 6-DOF interactive marker that allows the user to manually set the initial
+   * robot pose in RViz. The marker is initialized at the GNSS pose if available, otherwise
+   * at the origin. The marker includes menu entries for setting the pose and republishing
+   * global maps.
+   */
+  void setupInitializationMarker();
+
+  /**
+   * @brief Create a 6-DOF interactive marker for pose manipulation in RViz
+   *
+   * Constructs an interactive marker with 6 degrees of freedom (translation in x, y, z
+   * and rotation around x, y, z axes) that allows users to manually manipulate the robot
+   * pose in RViz. The marker is initialized at the specified pose and includes visual
+   * controls for each axis of movement and rotation.
+   *
+   * @param[out] imarker Reference to the interactive marker message to be populated
+   * @param[in] pose Initial 6-DOF pose (x, y, z, roll, pitch, yaw) for the marker
+   * @param[in] marker_name Unique identifier name for the interactive marker
+   *
+   * @see setupInitializationMarker() for usage example
+   * @see iMarkerCallback() for handling marker pose updates
+   */
+  void make6DofMarker(visualization_msgs::msg::InteractiveMarker& imarker, vineslam_core::Pose pose, std::string marker_name);
+
+  /**
+   * @brief Callback function for interactive marker pose updates
+   *
+   * Called whenever the user moves the interactive marker in RViz. Updates the map's
+   * active nodes based on the new pose, deallocates nodes that are no longer needed,
+   * and publishes the updated transform and maps.
+   *
+   * @param feedback Shared pointer to the interactive marker feedback message containing
+   *                 the updated pose and orientation
+   */
+  void iMarkerCallback(const visualization_msgs::msg::InteractiveMarkerFeedback::ConstSharedPtr& feedback);
+
+  /**
+   * @brief Callback function for interactive marker menu entries
+   *
+   * Handles menu selections from the interactive marker's right-click context menu.
+   *
+   * @param feedback Shared pointer to the interactive marker feedback message containing
+   *                 the menu selection and current marker pose
+   */
+  void iMenuCallback(const visualization_msgs::msg::InteractiveMarkerFeedback::ConstSharedPtr& feedback);
 
   // ============================================================================
   // CONVERSION UTILITIES

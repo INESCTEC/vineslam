@@ -10,8 +10,7 @@
     <buildtool_depend>ament_cmake</buildtool_depend>
 
     <exec_depend>vineslam_core</exec_depend>
-    <exec_depend>vineslam_components</exec_depend>
-    <exec_depend>vineslam_msgs</exec_depend>
+    <exec_depend>vineslam_ros</exec_depend>
 
     <export>
         <metapackage/>

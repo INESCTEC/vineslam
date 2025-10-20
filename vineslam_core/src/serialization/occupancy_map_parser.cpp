@@ -132,62 +132,7 @@ bool OccupancyMapParser::parseFile(OccupancyMap* grid_map)
       case 1:  // reading cell position
         if (tag == openTag(Z_COORDINATE))
         {
-          state = 2;
-        }
-        break;
-      case 2:  // check if we're going to read or not a new landmark
-        if (tag == openTag(LTAG))
-        {
-          // semantic_feature = SemanticFeature();
-          state = 3;
-        }
-        else if (tag == closeTag(SEMANTICF))
-        {
           state = 4;
-        }
-        break;
-      case 3:  // reading a new landmark
-        if (tag == openTag(ID_))
-        {
-          landmark_id = getInt(line);
-        }
-        else if (tag == openTag(X_COORDINATE))
-        {
-          // semantic_feature.pos_.x_ = getFloat(line);
-          // semantic_feature.gauss_.mean_.x_ = semantic_feature.pos_.x_;
-        }
-        else if (tag == openTag(Y_COORDINATE))
-        {
-          // semantic_feature.pos_.y_ = getFloat(line);
-          // semantic_feature.gauss_.mean_.y_ = semantic_feature.pos_.y_;
-        }
-        else if (tag == openTag(Z_COORDINATE))
-        {
-          // semantic_feature.pos_.z_ = getFloat(line);
-          // semantic_feature.gauss_.mean_.z_ = semantic_feature.pos_.z_;
-        }
-        else if (tag == openTag(STDX))
-        {
-          // semantic_feature.gauss_.stdev_.x_ = getFloat(line);
-        }
-        else if (tag == openTag(STDY))
-        {
-          // semantic_feature.gauss_.stdev_.y_ = getFloat(line);
-        }
-        else if (tag == openTag(ANGLE))
-        {
-          // semantic_feature.gauss_.theta_ = getFloat(line);
-        }
-        else if (tag == openTag(LABEL))
-        {
-          int c = getInt(line);
-          // semantic_feature.label_ = c;
-          // semantic_feature.info_ = SemanticInfo(c);
-        }
-        else if (tag == closeTag(LTAG))
-        {
-          // (*grid_map).insert(semantic_feature, landmark_id);
-          state = 2;
         }
         break;
       case 4:  // check if we're going to read or not a new corner
@@ -229,9 +174,9 @@ bool OccupancyMapParser::parseFile(OccupancyMap* grid_map)
           state = 7;
         }
         else if (tag == closeTag(PLANARF))
-          state = 8;
+          state = 0;
         break;
-      case 7:  // read a new corner
+      case 7:  // read a new planar
         if (tag == openTag(X_COORDINATE))
         {
           planar.pos_.x_ = getFloat(line);
@@ -254,70 +199,6 @@ bool OccupancyMapParser::parseFile(OccupancyMap* grid_map)
           state = 6;
         }
         break;
-      case 8:  // check if we're going to read or not a new image feature
-        if (tag == openTag(STAG))
-        {
-          // surf_feature = ImageFeature();
-          state = 9;
-        }
-        else if (tag == closeTag(SURFF))
-          state = 0;
-        break;
-      case 9:  // reading a new image feature
-        if (tag == openTag(X_COORDINATE))
-        {
-          // surf_feature.pos_.x_ = getFloat(line);
-        }
-        else if (tag == openTag(Y_COORDINATE))
-        {
-          // surf_feature.pos_.y_ = getFloat(line);
-        }
-        else if (tag == openTag(Z_COORDINATE))
-        {
-          // surf_feature.pos_.z_ = getFloat(line);
-        }
-        else if (tag == openTag(U_))
-        {
-          // surf_feature.u_ = getInt(line);
-        }
-        else if (tag == openTag(V_))
-        {
-          // surf_feature.v_ = getInt(line);
-        }
-        else if (tag == openTag(RED))
-        {
-          // surf_feature.r_ = getInt(line);
-        }
-        else if (tag == openTag(GREEN))
-        {
-          // surf_feature.g_ = getInt(line);
-        }
-        else if (tag == openTag(BLUE))
-        {
-          // surf_feature.b_ = getInt(line);
-        }
-        else if (tag == openTag(LAPLACIAN))
-        {
-          // surf_feature.laplacian_ = getInt(line);
-        }
-        else if (tag == openTag(VALUE))
-        {
-          state = 10;
-        }
-        else if (tag == closeTag(STAG))
-        {
-          // (*grid_map).insert(surf_feature);
-          state = 8;
-        }
-        break;
-      case 10:  // reading the values of an image feature descriptor
-        if (tag == openTag(VALUE))
-        {
-          float s = getFloat(line);
-          // surf_feature.signature_.push_back(s);
-          state = 9;
-        }
-        break;
       case 11:  // we will start to read a plane
         if (tag == openTag(PLANE))
         {
@@ -327,7 +208,7 @@ bool OccupancyMapParser::parseFile(OccupancyMap* grid_map)
         else if (tag == closeTag(PLANES))
           state = 0;
         break;
-      case 12:  // we are reading the general arguments of a plane
+      case 12:  // we are reading the general arguments of a plane  // TODO (André Aguiar): add support for planes serialization
         if (tag == openTag(COEF_A))
         {
           semi_plane.a_ = getFloat(line);

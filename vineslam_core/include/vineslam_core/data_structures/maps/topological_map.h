@@ -172,6 +172,13 @@ public:
   void allocateNodes(const Pose& robot_pose, const std::vector<Point>& points);
 
   /**
+   * @brief Allocate nodes based on robot pose and LiDAR planar feature observations
+   * @param robot_pose Current robot pose
+   * @param points Observed LiDAR planar features
+   */
+  void allocateNodes(const Pose& robot_pose, const std::vector<Planar>& points);
+
+  /**
    * @brief Deactivate nodes that are no longer needed
    * @param robot_pose Current robot pose
    * @param nodes_to_delete Output vector of nodes to deactivate

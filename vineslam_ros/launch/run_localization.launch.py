@@ -13,6 +13,9 @@ def generate_launch_description():
         output='screen',
         parameters=[
             {
+                # ROS-related
+                'use_sim_time': True,
+
                 # Frame IDs
                 'world_frame_id': 'map_nn2',
                 'base_frame_id': 'base_footprint',
@@ -28,7 +31,6 @@ def generate_launch_description():
                 'motion_model.sigma_xx': 0.4,
                 'motion_model.sigma_yy': 0.4,
                 'motion_model.sigma_zz': 0.1,
-                # 'motion_model.sigma_xy': 0.3,
                 'motion_model.sigma_yaw_yaw': 2.0,
                 'motion_model.sigma_yaw_trans': 0.1,
                 'motion_model.sigma_roll': 0.01,
@@ -41,9 +43,12 @@ def generate_launch_description():
                 'gnss.heading_offset': 270.0,
                 'gnss.use_gnss': False,
                 'gnss.use_heading': False,
+
+                # Localization configuration
+                'localization.initialization_type': 0,
                 
                 # Mapping Configuration
-                'mapping.enable_mapping': True,
+                'mapping.enable_mapping': False,
                 'topological_map.folder': "/path/to/dev/maps/map001/",
                 'topological_map.dimensions.x': 150.0,
                 'topological_map.dimensions.y': 150.0,

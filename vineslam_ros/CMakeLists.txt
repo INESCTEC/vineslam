@@ -18,6 +18,7 @@ find_package(rclcpp_components REQUIRED)
 find_package(sensor_msgs REQUIRED)
 find_package(geometry_msgs REQUIRED)
 find_package(visualization_msgs REQUIRED)
+find_package(interactive_markers REQUIRED)
 find_package(std_msgs REQUIRED)
 find_package(nav_msgs REQUIRED)
 find_package(tf2 REQUIRED)
@@ -27,6 +28,7 @@ find_package(Boost REQUIRED COMPONENTS system filesystem)
 find_package(OpenCV REQUIRED)
 find_package(Eigen3 REQUIRED)
 find_package(vineslam_core REQUIRED)
+find_package(PCL REQUIRED)
 
 # Include directories
 include_directories(include)
@@ -38,6 +40,7 @@ set(dependencies
   sensor_msgs
   geometry_msgs
   visualization_msgs
+  interactive_markers
   nav_msgs
   tf2
   tf2_ros
@@ -67,23 +70,23 @@ install(TARGETS vineslam_lidar_odometry_node
   DESTINATION lib/${PROJECT_NAME}
 )
 
-# ------------ vineslam_mapping ------------  #
+# ------------ vineslam_feature_extractor ------------  #
 
 # Create standalone executable
-add_executable(vineslam_mapping_node
-  src/vineslam_mapping.cpp
+add_executable(vineslam_feature_extractor_node
+  src/vineslam_feature_extractor.cpp
 )
 
 # Link dependencies for executable
-target_link_libraries(vineslam_mapping_node
+target_link_libraries(vineslam_feature_extractor_node
   vineslam_core::vineslam_core
   stdc++fs
 )
 
 # Apply ament dependencies for executable
-ament_target_dependencies(vineslam_mapping_node ${dependencies})
+ament_target_dependencies(vineslam_feature_extractor_node ${dependencies})
 
-install(TARGETS vineslam_mapping_node
+install(TARGETS vineslam_feature_extractor_node
   DESTINATION lib/${PROJECT_NAME}
 )
 
@@ -98,6 +101,7 @@ add_executable(vineslam_localization_node
 # Link dependencies for executable
 target_link_libraries(vineslam_localization_node
   vineslam_core::vineslam_core
+  ${PCL_LIBRARIES}
   stdc++fs
 )
 

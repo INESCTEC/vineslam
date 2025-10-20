@@ -30,6 +30,7 @@
   <depend>nav_msgs</depend>
   <depend>std_msgs</depend>
   <depend>visualization_msgs</depend>
+  <depend>interactive_markers</depend>
   
   <!-- Transform dependencies -->
   <depend>tf2</depend>

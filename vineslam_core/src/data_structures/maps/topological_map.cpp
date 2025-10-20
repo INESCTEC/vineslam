@@ -339,6 +339,50 @@ void TopologicalMap::allocateNodes(const Pose& robot_pose, const std::vector<Poi
   }
 }
 
+void TopologicalMap::allocateNodes(const Pose& robot_pose, const std::vector<Planar>& points)
+{
+  // Transform pose to transformation matrix
+  std::array<float, 9> l_R;
+  robot_pose.toRotMatrix(l_R);
+  Tf robot_tf(l_R, std::array<float, 3>{ robot_pose.x_, robot_pose.y_, robot_pose.z_ });
+
+  // Go through every point
+  for (const auto& point : points)
+  {
+    // Transform the point to the map reference frame
+    Point tf_point = point.pos_ * robot_tf;
+
+    // Get the node where the point is located
+    vertex_t node;
+    if (!getNode(tf_point, node))
+    {
+      continue;
+    }
+
+    // Check if node is already allocated
+    if (std::find(allocated_nodes_vertexes_.begin(), allocated_nodes_vertexes_.end(), node) == allocated_nodes_vertexes_.end())
+    {
+      // Allocate memory either from file, or from the program
+      if (map_[node].has_file_)
+      {
+        // Load file to an occupancy grid map structure
+        if (!allocateNodeMapFromFile(node))
+        {
+          continue;
+        }
+
+        // Add node to the allocated nodes array
+        allocated_nodes_vertexes_.push_back(node);
+      }
+      else
+      {
+        allocateNodeMap(node);
+        allocated_nodes_vertexes_.push_back(node);
+      }
+    }
+  }
+}
+
 void TopologicalMap::deactivateNodes(const Pose& robot_pose, std::vector<vertex_t>& nodes_to_delete)
 {
   // Save and reset allocated nodes array so that we can make a fresh reset

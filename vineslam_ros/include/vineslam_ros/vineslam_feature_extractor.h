@@ -1,6 +1,6 @@
 /**
- * @file vineslam_mapping.h
- * @brief ROS2 component for VineSLAM mapping functionality
+ * @file vineslam_feature_extractor.h
+ * @brief ROS2 component for VineSLAM feature_extractor functionality
  */
 
 #pragma once
@@ -26,9 +26,9 @@ namespace vineslam_ros
 {
 
 /**
- * @brief Configuration parameters for VineSLAM mapping component
+ * @brief Configuration parameters for VineSLAM FeatureExtractor component
  */
-struct MappingConfig
+struct FeatureExtractorConfig
 {
   /// @brief Transform timeout for TF lookups (seconds)
   double transform_timeout_ = 1.0;
@@ -41,27 +41,27 @@ struct MappingConfig
 };
 
 /**
- * @brief ROS2 component for VineSLAM mapping operations
+ * @brief ROS2 component for VineSLAM FeatureExtractor operations
  *
- * This component handles LiDAR data processing for mapping purposes.
+ * This component handles LiDAR data processing for feature_extractor purposes.
  * It subscribes to point cloud data, extracts features using the VineSLAM
  * core algorithms, and publishes the results for visualization and further
  * processing. The component manages coordinate frame transformations and
- * provides a clean interface to the mapping pipeline.
+ * provides a clean interface to the feature extracting pipeline.
  */
-class VineSLAMMapping : public rclcpp::Node
+class VineSLAMFeatureExtractor : public rclcpp::Node
 {
 public:
   /**
    * @brief Constructor
    * @param node_options ROS2 node options
    */
-  explicit VineSLAMMapping(const rclcpp::NodeOptions& node_options = rclcpp::NodeOptions());
+  explicit VineSLAMFeatureExtractor(const rclcpp::NodeOptions& node_options = rclcpp::NodeOptions());
 
   /**
    * @brief Destructor
    */
-  ~VineSLAMMapping() = default;
+  ~VineSLAMFeatureExtractor() = default;
 
 private:
   /**
@@ -162,8 +162,8 @@ private:
   void logProcessingStats(double processing_time, size_t feature_count);
 
   // ROS2 Configuration
-  /// @brief Mapping configuration parameters
-  MappingConfig config_;
+  /// @brief FeatureExtractor configuration parameters
+  FeatureExtractorConfig config_;
 
   /// @brief Core SLAM parameters
   vineslam_core::Parameters core_params_;
