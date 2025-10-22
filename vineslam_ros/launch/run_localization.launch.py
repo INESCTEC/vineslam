@@ -34,7 +34,7 @@ def generate_launch_description():
                 'motion_model.sigma_yaw_yaw': 2.0,
                 'motion_model.sigma_yaw_trans': 0.1,
                 'motion_model.sigma_roll': 0.01,
-                'motion_model.sigma_pitch': 0.05,
+                'motion_model.sigma_pitch': 0.20,
                 
                 # GNSS Configuration
                 'gnss.datum_latitude': 41.166355599999996,
@@ -48,7 +48,7 @@ def generate_launch_description():
                 'localization.initialization_type': 0,
                 
                 # Mapping Configuration
-                'mapping.enable_mapping': False,
+                'mapping.enable_mapping': True,
                 'topological_map.folder': "/path/to/dev/maps/map001/",
                 'topological_map.dimensions.x': 150.0,
                 'topological_map.dimensions.y': 150.0,
@@ -63,8 +63,7 @@ def generate_launch_description():
                 
                 # IMU Configuration
                 'imu.use_gyro': False,
-                'imu.use_imu': True,
-                'imu.invert_wz': True,
+                'imu.use_imu': False,
             }
         ],
         remappings=[

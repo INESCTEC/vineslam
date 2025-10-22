@@ -30,7 +30,7 @@ struct FeatureExtractorConfig
   int edge_features_per_region_ = 2;
 
   /// @brief Number of planar features to pick per sub-region
-  int planar_features_per_region_ = 4;
+  int planar_features_per_region_ = 2;
 
   /// @brief Number of sub-regions per scan line
   int sub_regions_per_scan_ = 6;

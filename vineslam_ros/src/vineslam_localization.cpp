@@ -114,9 +114,6 @@ void VineSLAMLocalization::loadParameters()
   this->declare_parameter("imu.use_imu", imu_config_.use_imu_);
   this->get_parameter("imu.use_imu", imu_config_.use_imu_);
 
-  this->declare_parameter("imu.invert_wz", imu_config_.invert_wz_);
-  this->get_parameter("imu.invert_wz", imu_config_.invert_wz_);
-
   // ========================================================================
   // LiDAR Measurement Model Configuration
   // ========================================================================
@@ -248,6 +245,7 @@ void VineSLAMLocalization::initializeRosInterface()
   stats_publisher_ = this->create_publisher<std_msgs::msg::String>("vineslam/localization/stats", config_.queue_size_);
   corners_map_publisher_ = this->create_publisher<sensor_msgs::msg::PointCloud2>("vineslam/mapping/corners", config_.queue_size_);
   planars_map_publisher_ = this->create_publisher<sensor_msgs::msg::PointCloud2>("vineslam/mapping/planars", config_.queue_size_);
+  ground_map_publisher_ = this->create_publisher<sensor_msgs::msg::PointCloud2>("vineslam/mapping/ground", config_.queue_size_);
   topological_map_publisher_ = this->create_publisher<visualization_msgs::msg::MarkerArray>("vineslam/mapping/topological", config_.queue_size_);
 
   // Mapping statistics publisher
@@ -463,7 +461,7 @@ void VineSLAMLocalization::saveMapFiles()
 
   // Planes
   vineslam_core::Parameters gridmap_params;
-  vineslam_core::OccupancyMap grid_map_for_planes(gridmap_params, vineslam_core::Pose(0, 0, 0, 0, 0, 0), 0, 0);
+  vineslam_core::OccupancyMap grid_map_for_planes(gridmap_params, vineslam_core::Pose(0, 0, 0, 0, 0, 0), 0, 0, 0);
   grid_map_for_planes.planes_ = map_->planes_;
   vineslam_core::OccupancyMapWriter mw(gridmap_params, core_params_.grid_map_files_folder_ + "planes.xml");
   mw.writeToFile(&grid_map_for_planes, gridmap_params);
@@ -753,11 +751,6 @@ void VineSLAMLocalization::odomCallback(const nav_msgs::msg::Odometry::SharedPtr
       performMapping();
     }
 
-    // Update timing statistics
-    auto end_time = std::chrono::high_resolution_clock::now();
-    auto duration = std::chrono::duration_cast<std::chrono::microseconds>(end_time - start_time);
-    updateProcessingStats(duration.count() / 1000.0);
-
     // Publish odometry for visualization
     nav_msgs::msg::Odometry odom_msg = poseToOdometryMsg(current_odom);
     odom_msg.header.stamp = this->now();
@@ -769,6 +762,11 @@ void VineSLAMLocalization::odomCallback(const nav_msgs::msg::Odometry::SharedPtr
     std::vector<vineslam_core::vertex_t> nodes_to_delete;
     map_->deactivateNodes(particle_filter_->getEstimatedPose(), nodes_to_delete);
     map_->deallocateNodes(nodes_to_delete, true);
+
+    // Update timing statistics
+    auto end_time = std::chrono::high_resolution_clock::now();
+    auto duration = std::chrono::duration_cast<std::chrono::microseconds>(end_time - start_time);
+    last_processing_time_ = duration.count() / 1000.0;
   }
   else
   {
@@ -975,7 +973,7 @@ void VineSLAMLocalization::performLocalizationUpdate(vineslam_core::Pose current
   if (lidar_config_.use_lidar_ && lidar_model_ && has_new_lidar_features_ && map_->is_initialized_)
   {
     // Update features in the LiDAR model
-    lidar_model_->updateFeatures(latest_corners_, latest_planars_);
+    lidar_model_->updateFeatures(latest_corners_, latest_planars_, latest_ground_plane_.points_);
 
     // Prepara topological_map for localization STEP
     vineslam_core::Pose estimated_pose = particle_filter_->getEstimatedPose();
@@ -1041,7 +1039,7 @@ void VineSLAMLocalization::performMapping()
     vineslam_core::Pose estimated_pose = particle_filter_->getEstimatedPose();
 
     // Map features into global map
-    bool success = feature_mapper_->mapFeatures(estimated_pose, latest_corners_, latest_planars_, *map_);
+    bool success = feature_mapper_->mapFeatures(estimated_pose, latest_corners_, latest_planars_, latest_ground_plane_.points_, *map_);
 
     if (!success)
     {
@@ -1049,7 +1047,7 @@ void VineSLAMLocalization::performMapping()
     }
     else
     {
-      RCLCPP_DEBUG(this->get_logger(), "Mapped %zu corners and %zu planars", latest_corners_.size(), latest_planars_.size());
+      RCLCPP_DEBUG(this->get_logger(), "Mapped %zu corners, %zu planars, and %zu ground points", latest_corners_.size(), latest_planars_.size(), latest_ground_plane_.points_.size());
     }
 
     // Clear features after mapping (they're already used for localization)
@@ -1173,7 +1171,7 @@ void VineSLAMLocalization::transformIMUNedToEnu(sensor_msgs::msg::Imu& imu_msg)
 void VineSLAMLocalization::updateProcessingStats(double processing_time)
 {
   double alpha = (processed_updates_ > 100) ? 0.01 : (1.0 / processed_updates_);
-  avg_processing_time_ = (1.0 - alpha) * avg_processing_time_ + alpha * processing_time;
+  last_processing_time_ = (1.0 - alpha) * last_processing_time_ + alpha * processing_time;
 }
 
 std::string VineSLAMLocalization::generateStatsJson() const
@@ -1186,9 +1184,7 @@ std::string VineSLAMLocalization::generateStatsJson() const
   json << "\"processed_updates\":" << processed_updates_ << ",";
   json << "\"successful_updates\":" << successful_updates_ << ",";
   json << "\"success_rate\":" << (processed_updates_ > 0 ? (double)successful_updates_ / processed_updates_ : 0.0) << ",";
-  json << "\"avg_processing_time_ms\":" << avg_processing_time_ << ",";
-  json << "\"effective_sample_size\":" << pf_stats.effective_sample_size_ << ",";
-  json << "\"last_resampled\":" << (pf_stats.last_resampled_ ? "true" : "false") << ",";
+  json << "\"last_processing_time_ms\":" << last_processing_time_ << ",";
   json << "\"pose_uncertainty\":{";
   json << "\"x\":" << pf_stats.pose_uncertainty_.x_ << ",";
   json << "\"y\":" << pf_stats.pose_uncertainty_.y_ << ",";

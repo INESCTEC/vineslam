@@ -18,7 +18,7 @@ TopologicalMap::TopologicalMap(const Parameters& params) : params_(params)
   l_params.gridmap_origin_z_ = -7.5;
   l_params.gridmap_resolution_ = 0.25;
 
-  tmp_grid_map_ = new OccupancyMap(l_params, Pose(0, 0, 0, 0, 0, 0), 5, 5);
+  tmp_grid_map_ = new OccupancyMap(l_params, Pose(0, 0, 0, 0, 0, 0), 5, 5, 5);
 }
 
 void TopologicalMap::init(const double& heading, LocalizationMappingInterface* localization_mapping_interface, bool load_lookup_table_from_file)
@@ -465,7 +465,7 @@ void TopologicalMap::allocateNodeMap(const vertex_t& node)
   l_params.gridmap_origin_z_ = params_.gridmap_origin_z_;
 
   // Allocate memory for the map
-  map_[node].grid_map_ = new OccupancyMap(l_params, Pose(0, 0, 0, 0, 0, 0), 5, 5);
+  map_[node].grid_map_ = new OccupancyMap(l_params, Pose(0, 0, 0, 0, 0, 0), 5, 5, 5);
 
   // Replicate the allocation to the localization and mapping interface structure
   localization_mapping_interface_->allocateNode(map_[node].index_, map_[node].center_.x_, map_[node].center_.y_, map_[node].rectangle_orientation_, map_[node].grid_map_);
@@ -489,7 +489,7 @@ bool TopologicalMap::allocateNodeMapFromFile(const vertex_t& node)
 #if VERBOSE == 1
     std::cout << "Loaded map " << l_params.map_input_file_ << "\n";
 #endif
-    map_[node].grid_map_ = new OccupancyMap(l_params, Pose(0, 0, 0, 0, 0, 0), 5, 5);
+    map_[node].grid_map_ = new OccupancyMap(l_params, Pose(0, 0, 0, 0, 0, 0), 5, 5, 5);
   }
 
   if (!map_parser.parseFile(&(*map_[node].grid_map_)))
@@ -721,6 +721,44 @@ std::vector<Corner> TopologicalMap::getCorners(const float& x, const float& y, c
   return corners;
 }
 
+std::vector<Point> TopologicalMap::getGroundPoints(const float& x, const float& y, const float& z, bool read_only)
+{
+  Cell c;
+  vertex_t node;
+  Point pt(x, y, z);
+  std::vector<Point> ground_points;
+
+  // Get the cell
+  if (!getCell(pt, c, node, read_only))
+  {
+    return ground_points;
+  }
+
+  // Get rotation parameters
+  Point center(map_[node].center_.x_, map_[node].center_.y_, 0);
+  double angle = -map_[node].rectangle_orientation_;
+
+  // Get corner features on the cell
+  if (c.data != nullptr)
+  {
+    if (c.data->ground_plane_features_ != nullptr)
+    {
+      std::vector<Point> l_ground_points = *c.data->ground_plane_features_;
+      for (auto& ft : l_ground_points)
+      {
+        Point l_pt;
+        alignPoint(ft, center, angle, l_pt);
+        ft.x_ = l_pt.x_;
+        ft.y_ = l_pt.y_;
+
+        ground_points.push_back(ft);
+      }
+    }
+  }
+
+  return ground_points;
+}
+
 std::vector<Planar> TopologicalMap::getPlanars()
 {
   std::vector<Planar> planars;
@@ -775,6 +813,34 @@ std::vector<Corner> TopologicalMap::getCorners()
   }
 
   return corners;
+}
+
+std::vector<Point> TopologicalMap::getGroundPoints()
+{
+  std::vector<Point> ground_points;
+
+  // Go through every active vertex
+  for (size_t i = 0; i < active_nodes_vertexes_.size(); i++)
+  {
+    Point center(map_[active_nodes_vertexes_[i]].center_.x_, map_[active_nodes_vertexes_[i]].center_.y_, 0);
+    float angle = -map_[active_nodes_vertexes_[i]].rectangle_orientation_;
+
+    if (map_[active_nodes_vertexes_[i]].grid_map_ != nullptr)
+    {
+      std::vector<Point> l_ground_points = map_[active_nodes_vertexes_[i]].grid_map_->getGroundPoints();
+      for (auto& ft : l_ground_points)
+      {
+        Point pt;
+        alignPoint(ft, center, angle, pt);
+        ft.x_ = pt.x_;
+        ft.y_ = pt.y_;
+
+        ground_points.push_back(ft);
+      }
+    }
+  }
+
+  return ground_points;
 }
 
 bool TopologicalMap::insert(const Planar& planar)
@@ -888,6 +954,62 @@ bool TopologicalMap::insert(const Corner& corner)
   return true;
 }
 
+bool TopologicalMap::insert(const Point& ground_point)
+{
+  // Get the node corresponding to the input point
+  vertex_t node;
+  bool get_node = getNode(ground_point, node);
+
+  // Check if the node is active
+  if (!get_node)
+  {
+    return false;
+  }
+
+  // Check if the OccupancyMap of the node is allocated
+  if (map_[node].grid_map_ == nullptr)
+  {
+    if (map_[node].has_file_)  // Map is not allocated but is saved on a file
+    {
+      // Load file to an occupancy grid map structure
+      if (!allocateNodeMapFromFile(node))
+      {
+        return false;
+      }
+
+      // Add node to the allocated nodes array
+      allocated_nodes_vertexes_.push_back(node);
+    }
+    else  // Map is not allocated neither is saved on a file
+    {
+      // create the occupancy grid map structure
+      allocateNodeMap(node);
+
+      // Add node to the allocated nodes array
+      allocated_nodes_vertexes_.push_back(node);
+    }
+  }
+
+  // If we got here, the occupancy grid map was allocated
+  // So, we will transform the feature
+  Point aligned_point, center(map_[node].center_.x_, map_[node].center_.y_, 0);
+  alignPoint(ground_point, center, map_[node].rectangle_orientation_, aligned_point);
+  Point transformed_ft = ground_point;
+  transformed_ft.x_ = aligned_point.x_;
+  transformed_ft.y_ = aligned_point.y_;
+
+  // And now we store it
+  int success = map_[node].grid_map_->insert(transformed_ft);
+
+  // Update the localization and mapping interface structure
+  if (success)
+  {
+    // localization_mapping_interface_->updateCell(map_[node].index_, static_cast<uint8_t>(1), transformed_ft, map_[node].grid_map_);
+  }
+
+  return true;
+}
+
 bool TopologicalMap::directInsert(const Planar& planar)
 {
   // Get the node corresponding to the input point
@@ -994,7 +1116,63 @@ bool TopologicalMap::directInsert(const Corner& corner)
   // Update the localization and mapping interface structure
   if (success)
   {
-    localization_mapping_interface_->updateCell(map_[node].index_, static_cast<uint8_t>(1), transformed_ft, map_[node].grid_map_);
+    // localization_mapping_interface_->updateCell(map_[node].index_, static_cast<uint8_t>(1), transformed_ft, map_[node].grid_map_);
+  }
+
+  return true;
+}
+
+bool TopologicalMap::directInsert(const Point& ground_point)
+{
+  // Get the node corresponding to the input point
+  vertex_t node;
+  bool get_node = getNode(ground_point, node);
+
+  // Check if the node is active
+  if (!get_node)
+  {
+    return false;
+  }
+
+  // Check if the OccupancyMap of the node is allocated
+  if (map_[node].grid_map_ == nullptr)
+  {
+    if (map_[node].has_file_)  // Map is not allocated but is saved on a file
+    {
+      // Load file to an occupancy grid map structure
+      if (!allocateNodeMapFromFile(node))
+      {
+        return false;
+      }
+
+      // Add node to the allocated nodes array
+      allocated_nodes_vertexes_.push_back(node);
+    }
+    else  // Map is not allocated, neither is saved on a file
+    {
+      // create the occupancy grid map structure
+      allocateNodeMap(node);
+
+      // Add node to the allocated nodes array
+      allocated_nodes_vertexes_.push_back(node);
+    }
+  }
+
+  // If we got here, the occupancy grid map was allocated
+  // So, we will transform the feature
+  Point aligned_point, center(map_[node].center_.x_, map_[node].center_.y_, 0);
+  alignPoint(ground_point, center, map_[node].rectangle_orientation_, aligned_point);
+  Point transformed_ft = ground_point;
+  transformed_ft.x_ = aligned_point.x_;
+  transformed_ft.y_ = aligned_point.y_;
+
+  // And now we store it
+  int success = map_[node].grid_map_->directInsert(transformed_ft);
+
+  // Update the localization and mapping interface structure
+  if (success)
+  {
+    // localization_mapping_interface_->updateCell(map_[node].index_, static_cast<uint8_t>(1), transformed_ft, map_[node].grid_map_);
   }
 
   return true;
@@ -1106,6 +1284,59 @@ bool TopologicalMap::update(const Corner& old_corner, const Corner& new_corner)
   }
 }
 
+bool TopologicalMap::update(const Point& old_ground_point, const Point& new_ground_point)
+{
+  // Get the nodes corresponding to the input features
+  vertex_t old_node, new_node;
+  bool get_old_node = getNode(old_ground_point, old_node);
+  bool get_new_node = getNode(new_ground_point, new_node);
+
+  // Check if the nodes are active
+  if (!get_old_node || !get_new_node || (map_[old_node].index_ != map_[new_node].index_))
+  {
+    return false;
+  }
+
+  // Check if the OccupancyMap of the node is allocated
+  if (map_[new_node].grid_map_ == nullptr)
+  {
+    return false;
+  }
+  else
+  {
+    // Transform the features
+    Point aligned_old_point, aligned_new_point, center(map_[new_node].center_.x_, map_[new_node].center_.y_, 0);
+    alignPoint(old_ground_point, center, map_[new_node].rectangle_orientation_, aligned_old_point);
+    alignPoint(new_ground_point, center, map_[new_node].rectangle_orientation_, aligned_new_point);
+    Point transformed_old_ft = old_ground_point;
+    Point transformed_new_ft = new_ground_point;
+    transformed_old_ft.x_ = aligned_old_point.x_;
+    transformed_old_ft.y_ = aligned_old_point.y_;
+    transformed_new_ft.x_ = aligned_new_point.x_;
+    transformed_new_ft.y_ = aligned_new_point.y_;
+
+    // Update the features
+    bool a = map_[new_node].grid_map_->update(transformed_old_ft, transformed_new_ft);
+
+    // Update localization and mapping interface structure
+    if (a)
+    {
+      // Check:
+      // - only if the cell holding the old feature got empty
+      if ((*map_[old_node].grid_map_)(transformed_old_ft.x_, transformed_old_ft.y_, transformed_old_ft.z_).data->ground_plane_features_->size() == 0)
+      {
+        // localization_mapping_interface_->updateCell(map_[old_node].index_, static_cast<uint8_t>(0), transformed_old_ft, map_[old_node].grid_map_);
+      }
+      if ((*map_[new_node].grid_map_)(transformed_new_ft.x_, transformed_new_ft.y_, transformed_new_ft.z_).data->ground_plane_features_->size() > 0)
+      {
+        // localization_mapping_interface_->updateCell(map_[new_node].index_, static_cast<uint8_t>(1), transformed_new_ft, map_[new_node].grid_map_);
+      }
+    }
+
+    return a;
+  }
+}
+
 void TopologicalMap::downsamplePlanars()
 {
   // Go through every allocated vertex
@@ -1123,6 +1354,16 @@ void TopologicalMap::downsampleCorners()
   {
     // Downsample each grid map
     map_[allocated_nodes_vertexes_[i]].grid_map_->downsampleCorners();
+  }
+}
+
+void TopologicalMap::downsampleGroundPoints()
+{
+  // Go through every allocated vertex
+  for (size_t i = 0; i < allocated_nodes_vertexes_.size(); i++)
+  {
+    // Downsample each grid map
+    map_[allocated_nodes_vertexes_[i]].grid_map_->downsampleGroundPoints();
   }
 }
 
@@ -1222,6 +1463,45 @@ bool TopologicalMap::findNearest(const Corner& input, Corner& nearest, float& sd
     {
       // Transform the feature back to the global map
       alignPoint(l_nearest.pos_, center, -angle, nearest.pos_);
+    }
+  }
+
+  return true;
+}
+
+bool TopologicalMap::findNearest(const Point& input, Point& nearest, float& sdist)
+{
+  // Get the node corresponding to the input point
+  vertex_t node;
+  bool get_node = getNode(input, node);
+
+  Point center(map_[node].center_.x_, map_[node].center_.y_, 0);
+  double angle = map_[node].rectangle_orientation_;
+
+  // Check if the node is active
+  if (!get_node)
+  {
+    return false;
+  }
+  else
+  {
+    // Transform the feature to the local map
+    Point aligned_pt;
+    alignPoint(input, center, angle, aligned_pt);
+    Point l_input, l_nearest;
+    l_input.x_ = aligned_pt.x_;
+    l_input.y_ = aligned_pt.y_;
+    l_input.z_ = input.z_;
+
+    // Find the nearest feature
+    if (!map_[node].grid_map_->findNearest(l_input, l_nearest, sdist))
+    {
+      return false;
+    }
+    else
+    {
+      // Transform the feature back to the global map
+      alignPoint(l_nearest, center, -angle, nearest);
     }
   }
 

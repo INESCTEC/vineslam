@@ -215,6 +215,7 @@ private:
   rclcpp::Publisher<std_msgs::msg::String>::SharedPtr mapping_stats_publisher_;                   ///< Mapping statistics publisher (JSON format)
   rclcpp::Publisher<sensor_msgs::msg::PointCloud2>::SharedPtr corners_map_publisher_;             ///< Pointcloud global map of corner features publisher
   rclcpp::Publisher<sensor_msgs::msg::PointCloud2>::SharedPtr planars_map_publisher_;             ///< Pointcloud global map of planar features publisher
+  rclcpp::Publisher<sensor_msgs::msg::PointCloud2>::SharedPtr ground_map_publisher_;              ///< Pointcloud global map of ground features publisher
   rclcpp::Publisher<visualization_msgs::msg::MarkerArray>::SharedPtr topological_map_publisher_;  ///< Topological map visualization publisher
 
   // ============================================================================
@@ -280,9 +281,9 @@ private:
   // STATISTICS
   // ============================================================================
 
-  size_t processed_updates_ = 0;      ///< Total number of filter updates processed
-  size_t successful_updates_ = 0;     ///< Number of successful filter updates
-  double avg_processing_time_ = 0.0;  ///< Moving average of processing time (ms)
+  size_t processed_updates_ = 0;       ///< Total number of filter updates processed
+  size_t successful_updates_ = 0;      ///< Number of successful filter updates
+  double last_processing_time_ = 0.0;  ///< Last processing time (ms)
 
   // ============================================================================
   // INITIALIZATION METHODS

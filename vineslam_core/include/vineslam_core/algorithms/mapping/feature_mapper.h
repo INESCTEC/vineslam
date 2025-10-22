@@ -25,16 +25,13 @@ namespace vineslam_core
 struct FeatureMapperConfig
 {
   // Correspondence search thresholds
-  float corner_correspondence_threshold_ = 0.20f;  ///< Max distance for corner correspondence (m)
-  float planar_correspondence_threshold_ = 0.20f;  ///< Max distance for planar correspondence (m)
+  float corner_correspondence_threshold_ = 0.20f;        ///< Max distance for corner correspondence (m)
+  float planar_correspondence_threshold_ = 0.20f;        ///< Max distance for planar correspondence (m)
+  float ground_point_correspondence_threshold_ = 0.20f;  ///< Max distance for planar correspondence (m)
 
   // Feature merging
   bool enable_feature_averaging_ = true;    ///< Enable averaging of feature positions
   int max_observations_per_feature_ = 100;  ///< Maximum observation count before stopping averaging
-
-  // Occupancy update
-  bool update_occupancy_from_corners_ = true;   ///< Update 2D occupancy from corner features
-  bool update_occupancy_from_planars_ = false;  ///< Update 2D occupancy from planar features
 
   // Quality filters
   float min_feature_intensity_ = 0.0f;  ///< Minimum intensity/quality to accept feature
@@ -63,6 +60,12 @@ struct FeatureMappingStats
   int planars_updated_ = 0;
   int planars_rejected_ = 0;
 
+  // Planar statistics
+  int ground_points_processed_ = 0;
+  int ground_points_inserted_ = 0;
+  int ground_points_updated_ = 0;
+  int ground_points_rejected_ = 0;
+
   // Overall
   int total_map_queries_ = 0;
   int failed_map_queries_ = 0;
@@ -71,6 +74,7 @@ struct FeatureMappingStats
   {
     corners_processed_ = corners_inserted_ = corners_updated_ = corners_rejected_ = 0;
     planars_processed_ = planars_inserted_ = planars_updated_ = planars_rejected_ = 0;
+    ground_points_processed_ = ground_points_inserted_ = ground_points_updated_ = ground_points_rejected_ = 0;
     total_map_queries_ = failed_map_queries_ = 0;
   }
 
@@ -115,6 +119,15 @@ public:
   bool mapPlanars(const Pose& robot_pose, const std::vector<Planar>& planars, TopologicalMap& topological_map);
 
   /**
+   * @brief Map ground plane features into global map
+   * @param robot_pose Current robot pose in map frame
+   * @param ground_points Ground Plane features in robot frame
+   * @param topological_map Global map to insert features into
+   * @return True if mapping was successful
+   */
+  bool mapGroundPoints(const Pose& robot_pose, const std::vector<Point>& ground_points, TopologicalMap& topological_map);
+
+  /**
    * @brief Map both corner and planar features
    * @param robot_pose Current robot pose in map frame
    * @param corners Corner features in robot frame
@@ -122,7 +135,7 @@ public:
    * @param topological_map Global map to insert features into
    * @return True if mapping was successful
    */
-  bool mapFeatures(const Pose& robot_pose, const std::vector<Corner>& corners, const std::vector<Planar>& planars, TopologicalMap& topological_map);
+  bool mapFeatures(const Pose& robot_pose, const std::vector<Corner>& corners, const std::vector<Planar>& planars, const std::vector<Point>& ground_points, TopologicalMap& topological_map);
 
   /**
    * @brief Get current configuration
@@ -219,6 +232,28 @@ private:
   Planar mergePlanars(const Planar& old_planar, const Point& new_position, const Planar& new_metadata);
 
   // ========================================================================
+  // Ground Plane Mapping Methods
+  // ========================================================================
+
+  /**
+   * @brief Process a single ground plane feature
+   * @param ground_point_in_map Ground point position in map frame
+   * @param topological_map Global map
+   * @return True if successfully processed
+   */
+  bool processGroundPoint(const Point& ground_point_in_map, TopologicalMap& topological_map);
+
+  /**
+   * @brief Search for ground plane correspondence in map
+   * @param position Position to search around
+   * @param topological_map Map to search in
+   * @param correspondence Output: found correspondence
+   * @param distance Output: distance to correspondence
+   * @return True if correspondence found
+   */
+  bool findGroundPointCorrespondence(const Point& position, TopologicalMap& topological_map, Point& correspondence, float& distance);
+
+  // ========================================================================
   // Utility Methods
   // ========================================================================
 
@@ -244,8 +279,9 @@ private:
   FeatureMappingStats stats_;   ///< Accumulated statistics
 
   // Buffers for batch operations
-  std::vector<Corner> new_corners_;  ///< Corners to insert
-  std::vector<Planar> new_planars_;  ///< Planars to insert
+  std::vector<Corner> new_corners_;       ///< Corners to insert
+  std::vector<Planar> new_planars_;       ///< Planars to insert
+  std::vector<Point> new_ground_points_;  ///< Ground points to insert
 };
 
 }  // namespace vineslam_core

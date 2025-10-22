@@ -29,9 +29,6 @@ struct IMUMeasurementConfig : public MeasurementModelConfig
 
   /** @brief Use imu constraint */
   bool use_imu_ = true;
-
-  /** @brief Invert wz compoenent */
-  bool invert_wz_ = false;
 };
 
 /**

@@ -32,16 +32,25 @@ struct GroundDetectorConfig
   int ransac_iterations_ = 100;
 
   /// @brief RANSAC distance threshold for ground plane
-  float ransac_distance_threshold_ = 0.01f;
+  float ransac_distance_threshold_ = 0.25f;
 
   /// @brief Minimum area for valid ground plane
-  float min_ground_area_ = 1.0f;
+  float min_ground_area_ = 0.0f;
 
   /// @brief Height threshold for ground point filtering
   float ground_height_threshold_ = 0.0f;
 
   /// @brief Use flat ground detection (stricter criteria)
   bool use_flat_ground_detection_ = true;
+
+  /// @brief Use ransac filtering (stricter criteria)
+  bool use_ransac_filtering_ = false;
+
+  /// @brief Maximum number of ground points - filtered with voxelization (0 means no limit)
+  int max_ground_points_ = 250;
+
+  /// @brief Voxel size (meters) for ground plane voxelization
+  float ground_voxel_size_ = 0.2f;
 };
 
 /**
@@ -191,6 +200,42 @@ private:
    * @return True if point is valid ground point
    */
   bool passesHeightThreshold(const Point& point, float sensor_height) const;
+
+  /**
+   * @brief Calculate adaptive voxel size based on point cloud extent and target point count
+   *
+   * Computes an appropriate voxel size to achieve approximately the target number of points
+   * after voxelization. The voxel size is calculated based on the XY extent of the point cloud
+   * and is clamped to reasonable bounds (0.1m - 2.0m).
+   *
+   * @param points Input point cloud to analyze
+   * @param target_points Desired number of points after downsampling
+   * @return float Calculated voxel size in meters, clamped to [0.1, 2.0]
+   */
+  float calculateAdaptiveVoxelSize(const std::vector<Point>& points, int target_points);
+
+  /**
+   * @brief Downsample ground points using voxel-based spatial filtering
+   *
+   * Performs spatially representative downsampling of ground points by dividing the space
+   * into voxels and selecting one representative point per voxel. Points are selected based
+   * on their proximity to the voxel center, and voxels with higher point density are
+   * prioritized when limiting to max_points.
+   *
+   * The downsampling strategy ensures:
+   * - Uniform spatial distribution of selected points
+   * - Preservation of ground surface coverage
+   * - Priority to more confident detections (denser voxels)
+   *
+   * @param input_points Original detected ground points
+   * @param input_indices Corresponding range image indices (row, col) for each point
+   * @param output_points [out] Downsampled ground points
+   * @param output_indices [out] Corresponding indices for downsampled points
+   * @param max_points Maximum number of points to retain (0 = no limit)
+   *
+   * @see config_.ground_voxel_size_ for voxel size configuration (typical: 0.3-0.8m)
+   */
+  void downsampleGroundPoints(const std::vector<Point>& input_points, const std::vector<Point>& input_indices, std::vector<Point>& output_points, std::vector<Point>& output_indices, int max_points);
 };
 
 }  // namespace vineslam_core

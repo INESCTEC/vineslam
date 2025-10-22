@@ -25,17 +25,19 @@ namespace vineslam_core
 struct LiDARMeasurementModelConfig
 {
   // Feature matching parameters
-  float sigma_corner_matching_ = 0.1f;    ///< Standard deviation for corner matching
-  float sigma_planar_matching_ = 0.1f;    ///< Standard deviation for planar matching
-  float simple_weight_factor_ = 20.0f;    ///< Factor for simple weight calculation
-  float max_correspondence_dist_ = 0.5f;  ///< Maximum distance for feature correspondence
+  float sigma_corner_matching_ = 0.1f;        ///< Standard deviation for corner matching
+  float sigma_planar_matching_ = 0.1f;        ///< Standard deviation for planar matching
+  float sigma_ground_plane_matching_ = 0.1f;  ///< Standard deviation for ground points matching
+  float simple_weight_factor_ = 20.0f;        ///< Factor for simple weight calculation
+  float max_correspondence_dist_ = 0.5f;      ///< Maximum distance for feature correspondence
 
   // Computation settings
-  bool use_lidar_ = true;            ///< Enable LiDAR usage
-  bool use_gpu_ = false;             ///< Enable GPU acceleration via CUDA
-  bool use_simple_weights_ = false;  ///< Use simple weight calculation (binary matching)
-  bool use_corners_ = use_lidar_;    ///< Enable corner feature matching
-  bool use_planars_ = use_lidar_;    ///< Enable planar feature matching
+  bool use_lidar_ = true;               ///< Enable LiDAR usage
+  bool use_gpu_ = false;                ///< Enable GPU acceleration via CUDA
+  bool use_simple_weights_ = false;     ///< Use simple weight calculation (binary matching)
+  bool use_corners_ = use_lidar_;       ///< Enable corner feature matching
+  bool use_planars_ = use_lidar_;       ///< Enable planar feature matching
+  bool use_ground_plane_ = use_lidar_;  ///< Enable ground plane feature matching
 
   // GPU settings
   int gpu_block_dim_ = 16;  ///< CUDA block dimension
@@ -68,8 +70,9 @@ public:
    * @brief Update current features for measurement
    * @param corners Current corner features
    * @param planars Current planar features
+   * @param ground_points Current ground plane features
    */
-  void updateFeatures(const std::vector<Corner>& corners, const std::vector<Planar>& planars);
+  void updateFeatures(const std::vector<Corner>& corners, const std::vector<Planar>& planars, const std::vector<Point>& ground_points);
 
   /**
    * @brief Apply measurement model to all particles (CPU version)
@@ -154,6 +157,13 @@ private:
    */
   void calculatePlanarWeightDistance(const Particle& particle, float& weight);
 
+  /**
+   * @brief Calculate ground-plane-based weight with (... TODO documentate)
+   * @param particle Particle to evaluate
+   * @param weight Output weight
+   */
+  void calculateGroundPointsWeight(const Particle& particle, float& weight);
+
   // ========================================================================
   // GPU Support Methods
   // ========================================================================
@@ -187,13 +197,15 @@ private:
   TopologicalMap* topological_map_;     ///< Pointer to map for feature lookup
 
   // Current features
-  std::vector<Corner> current_corners_;  ///< Current corner features
-  std::vector<Planar> current_planars_;  ///< Current planar features
-  bool has_features_;                    ///< Flag indicating if features are available
+  std::vector<Corner> current_corners_;       ///< Current corner features
+  std::vector<Planar> current_planars_;       ///< Current planar features
+  std::vector<Point> current_ground_points_;  ///< Current ground plane features
+  bool has_features_;                         ///< Flag indicating if features are available
 
   // Computed normalizers (for non-simple weight calculation)
-  float normalizer_corner_;  ///< Normalizer for corner weights
-  float normalizer_planar_;  ///< Normalizer for planar weights
+  float normalizer_corner_;        ///< Normalizer for corner weights
+  float normalizer_planar_;        ///< Normalizer for planar weights
+  float normalizer_ground_plane_;  ///< Normalizer for ground plane weights
 
   size_t measurement_count_ = 0;  ///> Measurement counter
 

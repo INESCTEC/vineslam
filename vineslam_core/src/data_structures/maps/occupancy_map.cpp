@@ -18,6 +18,7 @@ MapLayer::MapLayer(const Parameters& params, const Pose& origin_offset)
   // Initialize number of features
   n_planar_features_ = 0;
   n_corner_features_ = 0;
+  n_ground_plane_features_ = 0;
 }
 
 MapLayer::MapLayer(const MapLayer& grid_map)
@@ -25,12 +26,14 @@ MapLayer::MapLayer(const MapLayer& grid_map)
   this->cell_vec_ = grid_map.cell_vec_;
   this->n_corner_features_ = grid_map.n_corner_features_;
   this->n_planar_features_ = grid_map.n_planar_features_;
+  this->n_ground_plane_features_ = grid_map.n_ground_plane_features_;
   this->resolution_ = grid_map.resolution_;
   this->origin_ = grid_map.origin_;
   this->lenght_ = grid_map.lenght_;
   this->width_ = grid_map.width_;
   this->min_planar_obsvs_ = grid_map.min_planar_obsvs_;
   this->min_corner_obsvs_ = grid_map.min_corner_obsvs_;
+  this->min_ground_plane_obsvs_ = grid_map.min_ground_plane_obsvs_;
 }
 
 MapLayer& MapLayer::operator=(const MapLayer& grid_map)
@@ -38,12 +41,14 @@ MapLayer& MapLayer::operator=(const MapLayer& grid_map)
   this->cell_vec_ = grid_map.cell_vec_;
   this->n_corner_features_ = grid_map.n_corner_features_;
   this->n_planar_features_ = grid_map.n_planar_features_;
+  this->n_ground_plane_features_ = grid_map.n_ground_plane_features_;
   this->resolution_ = grid_map.resolution_;
   this->origin_ = grid_map.origin_;
   this->lenght_ = grid_map.lenght_;
   this->width_ = grid_map.width_;
   this->min_planar_obsvs_ = grid_map.min_planar_obsvs_;
   this->min_corner_obsvs_ = grid_map.min_corner_obsvs_;
+  this->min_ground_plane_obsvs_ = grid_map.min_ground_plane_obsvs_;
 
   return *this;
 }
@@ -116,6 +121,16 @@ std::vector<Planar> MapLayer::getPlanars() const
       out_planars.push_back(planar);
 
   return out_planars;
+}
+
+std::vector<Point> MapLayer::getGroundPoints() const
+{
+  std::vector<Point> out_ground_points;
+  for (const auto& i : ground_plane_set_)
+    for (const auto& point : *cell_vec_[i].data->ground_plane_features_)
+      out_ground_points.push_back(point);
+
+  return out_ground_points;
 }
 
 bool MapLayer::isInside(const float& i, const float& j)
@@ -420,6 +435,142 @@ bool MapLayer::directInsert(const Planar& l_feature)
   return directInsert(l_feature, l_i, l_j);
 }
 
+bool MapLayer::insert(const Point& l_feature, const int& i, const int& j)
+{
+  try
+  {
+    check(i, j);
+  }
+  catch (char const* msg)
+  {
+#if VERBOSE == 1
+    std::cout << "MapLayer::insert(Ground Plane) --- " << msg;
+#endif
+    return false;
+  }
+
+  // Check if memory for cell is already allocated
+  Cell* c = &(*this)(i, j);
+  if (c->data == nullptr)
+  {
+    c->data = new CellData();
+  }
+
+  // Check if cell already has some planar feature
+  if (c->data->ground_plane_features_ == nullptr)
+  {
+    c->data->ground_plane_features_ = new std::vector<Point>();
+    c->data->candidate_ground_plane_features_ = new std::vector<Point>();
+  }
+
+  if (c->data->candidate_ground_plane_features_->size() < min_ground_plane_obsvs_ - 1)  // insert a candidate (not enough
+                                                                                        // observations yet)
+  {
+    c->data->candidate_ground_plane_features_->push_back(l_feature);
+
+    return false;
+  }
+  else if (c->data->candidate_ground_plane_features_->size() == min_ground_plane_obsvs_ - 1)  // we reached the minimum
+                                                                                              // number of observations
+  {
+    c->data->candidate_ground_plane_features_->push_back(l_feature);
+
+    // Compute the mean of the candidates
+    uint32_t n_candidates = c->data->candidate_ground_plane_features_->size();
+    Point l_pt(0, 0, 0);
+    for (uint32_t k = 0; k < n_candidates; ++k)
+    {
+      Point p1 = (*c->data->candidate_ground_plane_features_)[k];
+
+      l_pt.x_ += p1.x_;
+      l_pt.y_ += p1.y_;
+      l_pt.z_ += p1.z_;
+    }
+    l_pt.x_ /= n_candidates;
+    l_pt.y_ /= n_candidates;
+    l_pt.z_ /= n_candidates;
+
+    // Insert it in the map
+    c->data->ground_plane_features_->push_back(l_feature);
+    n_ground_plane_features_++;
+  }
+  else if (c->data->candidate_ground_plane_features_->size() >= min_ground_plane_obsvs_)  // normal insertion after reaching
+                                                                                          // the minimum number of
+                                                                                          // observations
+  {
+    c->data->ground_plane_features_->push_back(l_feature);
+    n_ground_plane_features_++;
+  }
+
+  // Mark cell as occupied in pointer array
+  int l_i = i - static_cast<int>(std::round(origin_.x_ / resolution_ + .49));
+  int l_j = j - static_cast<int>(std::round(origin_.y_ / resolution_ + .49));
+  int idx = l_i + l_j * static_cast<int>(std::round(width_ / resolution_ + .49));
+  ground_plane_set_.insert(idx);
+
+  return true;
+}
+
+bool MapLayer::insert(const Point& l_feature)
+{
+  // Compute grid coordinates for the floating point Feature location
+  // .49 is to prevent bad approximations (e.g. 1.49 = 1 & 1.51 = 2)
+  int l_i = static_cast<int>(std::round(l_feature.x_ / resolution_ + .49));
+  int l_j = static_cast<int>(std::round(l_feature.y_ / resolution_ + .49));
+
+  return insert(l_feature, l_i, l_j);
+}
+
+bool MapLayer::directInsert(const Point& l_feature, const int& i, const int& j)
+{
+  try
+  {
+    check(i, j);
+  }
+  catch (char const* msg)
+  {
+#if VERBOSE == 1
+    std::cout << "MapLayer::insert(Planar) --- " << msg;
+#endif
+    return false;
+  }
+
+  // Check if memory for cell is already allocated
+  Cell* c = &(*this)(i, j);
+  if (c->data == nullptr)
+  {
+    c->data = new CellData();
+  }
+
+  // Check if cell already has some planar feature
+  if (c->data->ground_plane_features_ == nullptr)
+  {
+    c->data->ground_plane_features_ = new std::vector<Point>();
+    c->data->candidate_ground_plane_features_ = new std::vector<Point>();
+  }
+
+  c->data->ground_plane_features_->push_back(l_feature);
+  n_ground_plane_features_++;
+
+  // Mark cell as occupied in pointer array
+  int l_i = i - static_cast<int>(std::round(origin_.x_ / resolution_ + .49));
+  int l_j = j - static_cast<int>(std::round(origin_.y_ / resolution_ + .49));
+  int idx = l_i + l_j * static_cast<int>(std::round(width_ / resolution_ + .49));
+  ground_plane_set_.insert(idx);
+
+  return true;
+}
+
+bool MapLayer::directInsert(const Point& l_feature)
+{
+  // Compute grid coordinates for the floating point Feature location
+  // .49 is to prevent bad approximations (e.g. 1.49 = 1 & 1.51 = 2)
+  int l_i = static_cast<int>(std::round(l_feature.x_ / resolution_ + .49));
+  int l_j = static_cast<int>(std::round(l_feature.y_ / resolution_ + .49));
+
+  return directInsert(l_feature, l_i, l_j);
+}
+
 bool MapLayer::update(const Corner& old_corner, const Corner& new_corner)
 {
   // Compute grid coordinates for the floating point old Landmark location
@@ -522,6 +673,57 @@ bool MapLayer::update(const Planar& old_planar, const Planar& new_planar)
   return false;
 }
 
+bool MapLayer::update(const Point& old_ground_point, const Point& new_ground_point)
+{
+  // Compute grid coordinates for the floating point old Landmark location
+  // .49 is to prevent bad approximations (e.g. 1.49 = 1 & 1.51 = 2)
+  int l_i = static_cast<int>(std::round(old_ground_point.x_ / resolution_ + .49));
+  int l_j = static_cast<int>(std::round(old_ground_point.y_ / resolution_ + .49));
+
+  // Access cell of old planar
+  Cell l_cell = (*this)(l_i, l_j);
+  std::vector<Point>* l_ground_points = nullptr;
+  if (l_cell.data != nullptr)
+  {
+    l_ground_points = l_cell.data->ground_plane_features_;
+  }
+
+  if (l_ground_points != nullptr)
+  {
+    // Find the planar and update it
+    for (size_t i = 0; i < l_ground_points->size(); i++)
+    {
+      Point l_ground_point = (*l_ground_points)[i];
+
+      if (std::fabs(l_ground_point.x_ - old_ground_point.x_) < 1e-5 && std::fabs(l_ground_point.y_ - old_ground_point.y_) < 1e-5 && std::fabs(l_ground_point.z_ - old_ground_point.z_) < 1e-5)
+      {
+        // Check if new planar lies on the same cell of the source one
+        int new_l_i = static_cast<int>(std::round(new_ground_point.x_ / resolution_ + .49));
+        int new_l_j = static_cast<int>(std::round(new_ground_point.y_ / resolution_ + .49));
+
+        if (new_l_i != l_i || new_l_j != l_j)
+        {
+          (*this)(l_i, l_j).data->ground_plane_features_->erase((*this)(l_i, l_j).data->ground_plane_features_->begin() + i);
+          insert(new_ground_point);
+        }
+        else
+        {
+          (*(*this)(l_i, l_j).data->ground_plane_features_)[i] = new_ground_point;
+        }
+
+        return true;
+      }
+    }
+  }
+
+#if VERBOSE == 1
+  std::cout << "WARNING (MapLayer::update): Trying to update a ground point that is "
+               "not on the map... "
+            << std::endl;
+#endif
+  return false;
+}
+
 void MapLayer::downsampleCorners()
 {
   for (const auto& i : corner_set_)
@@ -587,6 +789,39 @@ void MapLayer::downsamplePlanars()
     cell_vec_[i].data->planar_features_->clear();
     Planar p(l_pt, 0);
     *(cell_vec_[i].data->planar_features_) = { p };
+  }
+}
+
+void MapLayer::downsampleGroundPoints()
+{
+  for (const auto& i : ground_plane_set_)
+  {
+    if (cell_vec_[i].data == nullptr)
+    {
+      continue;
+    }
+    std::vector<Point>* l_ground_points = cell_vec_[i].data->ground_plane_features_;
+    if (l_ground_points == nullptr)
+    {
+      continue;
+    }
+
+    auto size = static_cast<float>(l_ground_points->size());
+    if (size == 0)
+      continue;
+    Point l_pt(0, 0, 0);
+    for (const auto& point : *l_ground_points)
+    {
+      l_pt.x_ += point.x_;
+      l_pt.y_ += point.y_;
+      l_pt.z_ += point.z_;
+    }
+    l_pt.x_ /= size;
+    l_pt.y_ /= size;
+    l_pt.z_ /= size;
+
+    cell_vec_[i].data->ground_plane_features_->clear();
+    *(cell_vec_[i].data->ground_plane_features_) = { l_pt };
   }
 }
 
@@ -1090,6 +1325,223 @@ bool MapLayer::findNearest(const Planar& input, Planar& nearest, float& sdist)
   return found_solution;
 }
 
+bool MapLayer::findNearest(const Point& input, Point& nearest, float& sdist)
+{
+  if (n_ground_plane_features_ == 0)
+  {
+    return false;
+  }
+
+  // Compute grid coordinates for the floating point Feature location
+  // .49 is to prevent bad approximations (e.g. 1.49 = 1 & 1.51 = 2)
+  int i = static_cast<int>(std::round(input.x_ / resolution_ + .49));
+  int j = static_cast<int>(std::round(input.y_ / resolution_ + .49));
+
+  // Enumerator used to go through the nearest neighbor search
+  enum moves
+  {
+    ORIGIN,
+    RIGHT,
+    DOWN,
+    LEFT,
+    UP,
+    DONE
+  };
+  moves move = ORIGIN;
+
+  // Target cell current index
+  int l_i, l_j;
+  // level of search (level = 1 means searching on adjacent cells)
+  int level = 0;
+  // iterator to move into the desired next cell
+  int it = 0;
+  // distance checker
+  sdist = std::numeric_limits<float>::max();
+  // booleans for stop criteria
+  bool found_solution;
+  bool valid_iteration;
+
+  do
+  {
+    valid_iteration = false;
+    found_solution = false;
+    do
+    {
+      switch (move)
+      {
+        case ORIGIN:
+          try
+          {
+            check(i, j);
+          }
+          catch (char const* msg)
+          {
+#if VERBOSE == 1
+            std::cout << "MapLayer::findNearest(Ground Plane) --- " << msg;
+#endif
+            return false;
+          }
+
+          // Set cell indexes where to find correspondences
+          l_i = i;
+          l_j = j;
+          // The iteration is valid since (l_i, l_j) passed in the try - catch
+          valid_iteration = true;
+          // End search if we found a correspondence in the source cell
+          move = DONE;
+          break;
+        case RIGHT:
+          // Compute cell indexes
+          l_i = i - level + it;
+          l_j = j + level;
+          try
+          {
+            check(l_i, l_j);
+          }
+          catch (char const* msg)
+          {
+            move = DOWN;
+            it = 1;
+            continue;
+          }
+
+          // The iteration is valid since (l_i, l_j) passed in the try - catch
+          valid_iteration = true;
+          // Found solution if there is any feature in the target cell
+          if (l_i == i + level)
+          {
+            move = DOWN;
+            it = 1;
+          }
+          else
+          {
+            it++;
+          }
+          break;
+        case DOWN:
+          // Compute cell indexes
+          l_i = i + level;
+          l_j = j + level - it;
+          try
+          {
+            check(l_i, l_j);
+          }
+          catch (char const* msg)
+          {
+            move = LEFT;
+            it = 1;
+            continue;
+          }
+
+          // The iteration is valid since (l_i, l_j) passed in the try - catch
+          valid_iteration = true;
+          // Update the next movement and the iterator
+          if (l_j == j - level)
+          {
+            move = LEFT;
+            it = 1;
+          }
+          else
+          {
+            it++;
+          }
+          break;
+        case LEFT:
+          // Compute cell indexes
+          l_i = i + level - it;
+          l_j = j - level;
+          try
+          {
+            check(l_i, l_j);
+          }
+          catch (char const* msg)
+          {
+            move = UP;
+            it = 1;
+            continue;
+          }
+
+          // The iteration is valid since (l_i, l_j) passed in the try - catch
+          valid_iteration = true;
+          // Update the next movement and the iterator
+          if (l_i == i - level)
+          {
+            move = UP;
+            it = 1;
+          }
+          else
+          {
+            it++;
+          }
+          break;
+        case UP:
+          // Compute cell indexes
+          l_i = i - level;
+          l_j = j - level + it;
+          try
+          {
+            check(l_i, l_j);
+          }
+          catch (char const* msg)
+          {
+            it = 0;
+            move = DONE;
+            continue;
+          }
+
+          // The iteration is valid since (l_i, l_j) passed in the try - catch
+          valid_iteration = true;
+          // Update the next movement and the iterator
+          // The '-1' is to not repeat the first iterator (started on RIGHT)
+          if (l_j == j + level - 1)
+          {
+            move = DONE;
+            it = 0;
+          }
+          else
+          {
+            it++;
+          }
+          break;
+        case DONE:
+          move = RIGHT;
+          it = 0;
+          continue;
+      }
+
+      std::vector<Point>* l_ground_points = nullptr;
+      if ((*this)(l_i, l_j).data != nullptr)
+      {
+        l_ground_points = (*this)(l_i, l_j).data->ground_plane_features_;
+      }
+      if (l_ground_points != nullptr)
+      {
+        // Found solution if there is any feature in the target cell
+        found_solution = found_solution | !l_ground_points->empty();
+
+        // ------- Use euclidean distance to find correspondences
+        // ------- Grid map is used to limit the search space
+        for (const auto& feature : *l_ground_points)
+        {
+          float dist = input.distance(feature);
+          if (dist < sdist)
+          {
+            sdist = dist;
+            nearest = feature;
+          }
+        }
+      }
+
+      // ---------------------------------------------------------------------------
+
+    } while (move != DONE);
+
+    level++;
+  } while (level < 2 && valid_iteration && !found_solution);
+
+  return found_solution;
+}
+
 void MapLayer::deallocateAllMem()
 {
   for (size_t idx = 0; idx < cell_vec_.size(); idx++)
@@ -1131,7 +1583,7 @@ MapLayer::~MapLayer()
 {
 }
 
-OccupancyMap::OccupancyMap(const Parameters& params, const Pose& origin_offset, const uint32_t& min_planar_obsvs, const uint32_t& min_corner_obsvs)
+OccupancyMap::OccupancyMap(const Parameters& params, const Pose& origin_offset, const uint32_t& min_planar_obsvs, const uint32_t& min_corner_obsvs, const uint32_t& min_ground_obsvs)
 {
   // Read input parameters
   origin_.x_ = params.gridmap_origin_x_ + origin_offset.x_;
@@ -1155,6 +1607,7 @@ OccupancyMap::OccupancyMap(const Parameters& params, const Pose& origin_offset, 
     layers_map_[layer_num] = MapLayer(params, origin_offset);
     layers_map_[layer_num].min_planar_obsvs_ = min_planar_obsvs;
     layers_map_[layer_num].min_corner_obsvs_ = min_corner_obsvs;
+    layers_map_[layer_num].min_ground_plane_obsvs_ = min_ground_obsvs;
     i += resolution_z_;
   }
 }
@@ -1227,6 +1680,18 @@ std::vector<Planar> OccupancyMap::getPlanars()
   return out_planars;
 }
 
+std::vector<Point> OccupancyMap::getGroundPoints()
+{
+  std::vector<Point> out_ground_points;
+  for (const auto& layer : layers_map_)
+  {
+    std::vector<Point> l_ground_points = layer.second.getGroundPoints();
+    out_ground_points.insert(out_ground_points.end(), l_ground_points.begin(), l_ground_points.end());
+  }
+
+  return out_ground_points;
+}
+
 bool OccupancyMap::isInside(const float& x, const float& y, const float& z)
 {
   int layer_num;
@@ -1291,6 +1756,32 @@ bool OccupancyMap::directInsert(const Planar& l_feature)
 {
   int layer_num;
   if (getLayerNumber(l_feature.pos_.z_, layer_num))
+  {
+    return layers_map_[layer_num].directInsert(l_feature);
+  }
+  else
+  {
+    return false;
+  }
+}
+
+bool OccupancyMap::insert(const Point& l_feature)
+{
+  int layer_num;
+  if (getLayerNumber(l_feature.z_, layer_num))
+  {
+    return layers_map_[layer_num].insert(l_feature);
+  }
+  else
+  {
+    return false;
+  }
+}
+
+bool OccupancyMap::directInsert(const Point& l_feature)
+{
+  int layer_num;
+  if (getLayerNumber(l_feature.z_, layer_num))
   {
     return layers_map_[layer_num].directInsert(l_feature);
   }
@@ -1418,6 +1909,65 @@ bool OccupancyMap::update(const Planar& old_planar, const Planar& new_planar)
   return false;
 }
 
+bool OccupancyMap::update(const Point& old_ground_point, const Point& new_ground_point)
+{
+  int old_layer_num;
+  int new_layer_num;
+  if (!getLayerNumber(old_ground_point.z_, old_layer_num))
+  {
+    return false;
+  }
+  if (!getLayerNumber(new_ground_point.z_, new_layer_num))
+  {
+    return false;
+  }
+
+  if (old_layer_num == new_layer_num)
+  {
+    return layers_map_[old_layer_num].update(old_ground_point, new_ground_point);
+  }
+  else
+  {
+    // Compute grid coordinates for the floating point old planar location
+    // .49 is to prevent bad approximations (e.g. 1.49 = 1 & 1.51 = 2)
+    int l_i = static_cast<int>(std::round(old_ground_point.x_ / resolution_ + .49));
+    int l_j = static_cast<int>(std::round(old_ground_point.y_ / resolution_ + .49));
+
+    // Access cell of old planar
+    Cell l_cell = layers_map_[old_layer_num](l_i, l_j);
+    std::vector<Point>* l_ground_points = nullptr;
+    if (l_cell.data != nullptr)
+    {
+      l_ground_points = l_cell.data->ground_plane_features_;
+    }
+
+    if (l_ground_points != nullptr)
+    {
+      // Find the planar and update it
+      for (size_t i = 0; i < l_ground_points->size(); i++)
+      {
+        Point l_ground_point = (*l_ground_points)[i];
+
+        if (std::fabs(l_ground_point.x_ - old_ground_point.x_) < 1e-5 && std::fabs(l_ground_point.y_ - old_ground_point.y_) < 1e-5 && std::fabs(l_ground_point.z_ - old_ground_point.z_) < 1e-5)
+        {
+          layers_map_[old_layer_num](l_i, l_j).data->ground_plane_features_->erase(layers_map_[old_layer_num](l_i, l_j).data->ground_plane_features_->begin() + i);
+
+          insert(new_ground_point);
+
+          return true;
+        }
+      }
+    }
+  }
+
+#if VERBOSE == 1
+  std::cout << "WARNING (OcuppancyMap::update): Trying to update a ground point that is "
+               "not on the map... "
+            << std::endl;
+#endif
+  return false;
+}
+
 void OccupancyMap::downsampleCorners()
 {
   for (auto& mlayer : layers_map_)
@@ -1429,6 +1979,14 @@ void OccupancyMap::downsamplePlanars()
   for (auto& mlayer : layers_map_)
   {
     mlayer.second.downsamplePlanars();
+  }
+}
+
+void OccupancyMap::downsampleGroundPoints()
+{
+  for (auto& mlayer : layers_map_)
+  {
+    mlayer.second.downsampleGroundPoints();
   }
 }
 
@@ -1505,6 +2063,42 @@ bool OccupancyMap::findNearest(const Planar& input, Planar& nearest, float& sdis
 
   int layer_num;
   if (!getLayerNumber(input.pos_.z_, layer_num))
+  {
+    return false;
+  }
+
+  // Find the nearest feature in each layer
+  bool c1 = layers_map_[layer_num - 1].findNearest(input, nearest_down, sdist_down);
+  bool c2 = layers_map_[layer_num + 1].findNearest(input, nearest_up, sdist_up);
+  bool c3 = layers_map_[layer_num].findNearest(input, nearest_layer, sdist_layer);
+
+  if (sdist_down < sdist_up && sdist_down < sdist_layer)
+  {
+    nearest = nearest_down;
+    sdist = sdist_down;
+  }
+  else if (sdist_up < sdist_down && sdist_up < sdist_layer)
+  {
+    nearest = nearest_up;
+    sdist = sdist_up;
+  }
+  else
+  {
+    nearest = nearest_layer;
+    sdist = sdist_layer;
+  }
+
+  return c1 || c2 || c3;
+}
+
+bool OccupancyMap::findNearest(const Point& input, Point& nearest, float& sdist)
+{
+  // Set up data needed to compute the routine
+  Point nearest_down, nearest_up, nearest_layer;
+  float sdist_down = 1e6, sdist_up = 1e6, sdist_layer = 1e6;
+
+  int layer_num;
+  if (!getLayerNumber(input.z_, layer_num))
   {
     return false;
   }

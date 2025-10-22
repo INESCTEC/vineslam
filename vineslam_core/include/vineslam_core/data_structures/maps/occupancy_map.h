@@ -62,11 +62,17 @@ struct CellData
   /// @brief Planar features stored in this cell
   std::vector<Planar>* planar_features_{ nullptr };
 
+  /// @brief Ground Plane features stored in this cell
+  std::vector<Point>* ground_plane_features_{ nullptr };
+
   /// @brief Candidate corner features (pending validation)
   std::vector<Corner>* candidate_corner_features_{ nullptr };
 
   /// @brief Candidate planar features (pending validation)
   std::vector<Planar>* candidate_planar_features_{ nullptr };
+
+  /// @brief Candidate ground plane features (pending validation)
+  std::vector<Point>* candidate_ground_plane_features_{ nullptr };
 
   /// @brief Occupancy flag for this cell
   bool* is_occupied_{ nullptr };
@@ -241,6 +247,37 @@ public:
   bool directInsert(const Planar& l_feature);
 
   /**
+   * @brief Insert ground plane feature at specific grid coordinates
+   * @param l_feature Ground Plane feature to insert
+   * @param i Grid x-coordinate
+   * @param j Grid y-coordinate
+   * @return True if insertion successful
+   */
+  bool insert(const Point& l_feature, const int& i, const int& j);
+
+  /**
+   * @brief Direct insert ground plane feature at grid coordinates
+   * @param l_feature Ground Plane feature to insert
+   * @param i Grid x-coordinate
+   * @param j Grid y-coordinate
+   * @return True if insertion successful
+   */
+  bool directInsert(const Point& l_feature, const int& i, const int& j);
+
+  /**
+   * @brief Insert ground plane feature at its world coordinates
+   * @param l_feature Ground Plane feature to insert
+   * @return True if insertion successful
+   */
+  bool insert(const Point& l_feature);
+
+  /**
+   * @brief Direct insert ground plane feature at its world coordinates
+   * @param l_feature Ground Plane feature to insert
+   * @return True if insertion successful
+   */
+  bool directInsert(const Point& l_feature);
+  /**
    * @brief Update corner feature location
    * @param old_corner Previous corner position
    * @param new_corner Updated corner position
@@ -257,6 +294,14 @@ public:
   bool update(const Planar& old_planar, const Planar& new_planar);
 
   /**
+   * @brief Update ground plane feature location
+   * @param old_ground_point Previous planar position
+   * @param new_ground_point Updated planar position
+   * @return True if update successful
+   */
+  bool update(const Point& old_ground_point, const Point& new_ground_point);
+
+  /**
    * @brief Downsample corner features to reduce map density
    */
   void downsampleCorners();
@@ -265,6 +310,11 @@ public:
    * @brief Downsample planar features to reduce map density
    */
   void downsamplePlanars();
+
+  /**
+   * @brief Downsample ground plane features to reduce map density
+   */
+  void downsampleGroundPoints();
 
   /**
    * @brief Get adjacent cells around a grid position
@@ -305,6 +355,15 @@ public:
   bool findNearest(const Planar& input, Planar& nearest, float& sdist);
 
   /**
+   * @brief Find nearest ground plane feature considering adjacent cells
+   * @param input Query ground plane feature
+   * @param nearest Output nearest ground plane feature
+   * @param sdist Output squared distance to nearest feature
+   * @return True if nearest feature found
+   */
+  bool findNearest(const Point& input, Point& nearest, float& sdist);
+
+  /**
    * @brief Deallocate all map memory
    */
   void deallocateAllMem();
@@ -320,6 +379,12 @@ public:
    * @return Vector containing all planar features
    */
   std::vector<Planar> getPlanars() const;
+
+  /**
+   * @brief Get all ground plane features in the layer
+   * @return Vector containing all ground plane features
+   */
+  std::vector<Point> getGroundPoints() const;
 
   /**
    * @brief Check if map layer is empty
@@ -339,11 +404,17 @@ public:
   /// @brief Number of planar features in the layer
   int n_planar_features_{};
 
+  /// @brief Number of ground plane features in the layer
+  int n_ground_plane_features_{};
+
   /// @brief Minimum observations required to add planar feature
   uint32_t min_planar_obsvs_;
 
   /// @brief Minimum observations required to add corner feature
   uint32_t min_corner_obsvs_;
+
+  /// @brief Minimum observations required to add ground plane feature
+  uint32_t min_ground_plane_obsvs_;
 
   /// @brief Map origin point
   Point origin_;
@@ -366,6 +437,9 @@ private:
 
   /// @brief Set of cell indices containing planar features
   std::set<int> planar_set_;
+
+  /// @brief Set of cell indices containing planar features
+  std::set<int> ground_plane_set_;
 };
 
 /**
@@ -384,7 +458,7 @@ public:
    * @param min_planar_obsvs Minimum observations for planar features
    * @param min_corner_obsvs Minimum observations for corner features
    */
-  OccupancyMap(const Parameters& params, const Pose& origin_offset, const uint32_t& min_planar_obsvs, const uint32_t& min_corner_obsvs);
+  OccupancyMap(const Parameters& params, const Pose& origin_offset, const uint32_t& min_planar_obsvs, const uint32_t& min_corner_obsvs, const uint32_t& min_ground_obsvs);
 
   /**
    * @brief Destructor
@@ -456,6 +530,12 @@ public:
   std::vector<Planar> getPlanars() const;
 
   /**
+   * @brief Get all ground plane features in the occupancy map
+   * @return Vector containing all ground plane features
+   */
+  std::vector<Point> getGroundPoints() const;
+
+  /**
    * @brief Insert corner feature at its 3D location
    * @param l_feature Corner feature to insert
    * @return True if insertion successful
@@ -484,6 +564,20 @@ public:
   bool directInsert(const Planar& l_feature);
 
   /**
+   * @brief Insert ground plane feature at its 3D location
+   * @param l_feature ground plane feature to insert
+   * @return True if insertion successful
+   */
+  bool insert(const Point& l_feature);
+
+  /**
+   * @brief Direct insert ground plane feature (bypasses validation)
+   * @param l_feature ground plane feature to insert
+   * @return True if insertion successful
+   */
+  bool directInsert(const Point& l_feature);
+
+  /**
    * @brief Downsample all corner features in the map
    */
   void downsampleCorners();
@@ -492,6 +586,11 @@ public:
    * @brief Downsample all planar features in the map
    */
   void downsamplePlanars();
+
+  /**
+   * @brief Downsample all ground plane features in the map
+   */
+  void downsampleGroundPoints();
 
   /**
    * @brief Update corner feature location
@@ -508,6 +607,14 @@ public:
    * @return True if update successful
    */
   bool update(const Planar& old_planar, const Planar& new_planar);
+
+  /**
+   * @brief Update ground plane feature location
+   * @param old_ground_point Previous ground plane position
+   * @param new_ground_point Updated ground plane position
+   * @return True if update successful
+   */
+  bool update(const Point& old_ground_point, const Point& new_ground_point);
 
   /**
    * @brief Get adjacent cells around a 3D position
@@ -539,6 +646,15 @@ public:
   bool findNearest(const Planar& input, Planar& nearest, float& sdist);
 
   /**
+   * @brief Find nearest ground plane feature in 3D space
+   * @param input Query ground plane feature
+   * @param nearest Output nearest ground plane feature
+   * @param sdist Output squared distance to nearest feature
+   * @return True if nearest feature found
+   */
+  bool findNearest(const Point& input, Point& nearest, float& sdist);
+
+  /**
    * @brief Get layer number from z-coordinate
    * @param z Z-coordinate (height)
    * @param layer_num Output layer number
@@ -562,6 +678,12 @@ public:
    * @return Vector containing all planar features in the map
    */
   std::vector<Planar> getPlanars();
+
+  /**
+   * @brief Get all ground plane features from all layers
+   * @return Vector containing all ground plane features in the map
+   */
+  std::vector<Point> getGroundPoints();
 
   /**
    * @brief Check if entire map is empty

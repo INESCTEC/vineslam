@@ -200,6 +200,46 @@ void VineSLAMLocalization::publishMaps(const rclcpp::Time& timestamp)
     }
 
     // ========================================================================
+    // Publish Ground Plane Features Map
+    // ========================================================================
+    if (ground_map_publisher_)
+    {
+      std::vector<vineslam_core::Point> all_ground_points = map_->getGroundPoints();
+
+      sensor_msgs::msg::PointCloud2 ground_points_msg;
+      ground_points_msg.header.stamp = timestamp;
+      ground_points_msg.header.frame_id = core_params_.world_frame_id_;
+
+      if (!all_ground_points.empty())
+      {
+        // Define fields
+        sensor_msgs::PointCloud2Modifier modifier(ground_points_msg);
+        modifier.setPointCloud2Fields(3, "x", 1, sensor_msgs::msg::PointField::FLOAT32, "y", 1, sensor_msgs::msg::PointField::FLOAT32, "z", 1, sensor_msgs::msg::PointField::FLOAT32);
+
+        modifier.resize(all_ground_points.size());
+
+        // Create iterators
+        sensor_msgs::PointCloud2Iterator<float> iter_x(ground_points_msg, "x");
+        sensor_msgs::PointCloud2Iterator<float> iter_y(ground_points_msg, "y");
+        sensor_msgs::PointCloud2Iterator<float> iter_z(ground_points_msg, "z");
+
+        // Fill data
+        for (const auto& ground_point : all_ground_points)
+        {
+          *iter_x = ground_point.x_;
+          *iter_y = ground_point.y_;
+          *iter_z = ground_point.z_;
+
+          ++iter_x;
+          ++iter_y;
+          ++iter_z;
+        }
+      }
+
+      ground_map_publisher_->publish(ground_points_msg);
+    }
+
+    // ========================================================================
     // Publish Topological Map Structure
     // ========================================================================
     if (topological_map_publisher_)

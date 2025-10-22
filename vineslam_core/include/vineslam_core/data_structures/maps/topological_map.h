@@ -240,6 +240,16 @@ public:
   std::vector<Corner> getCorners(const float& x, const float& y, const float& z, bool read_only = true);
 
   /**
+   * @brief Get ground plane features at specified location
+   * @param x X coordinate
+   * @param y Y coordinate
+   * @param z Z coordinate
+   * @param read_only Whether access is read-only
+   * @return Vector of ground plane features at location
+   */
+  std::vector<Point> getGroundPoints(const float& x, const float& y, const float& z, bool read_only = true);
+
+  /**
    * @brief Get all planar features from the map
    * @return Vector containing all planar features
    */
@@ -250,6 +260,12 @@ public:
    * @return Vector containing all corner features
    */
   std::vector<Corner> getCorners();
+
+  /**
+   * @brief Get all ground plane features from the map
+   * @return Vector containing all corner features
+   */
+  std::vector<Point> getGroundPoints();
 
   /**
    * @brief Insert planar feature into the map
@@ -266,6 +282,13 @@ public:
   bool insert(const Corner& corner);
 
   /**
+   * @brief Insert ground plane feature into the map
+   * @param ground_point Ground Plane feature to insert
+   * @return True if insertion successful
+   */
+  bool insert(const Point& ground_point);
+
+  /**
    * @brief Direct insert planar feature (bypasses validation)
    * @param planar Planar feature to insert
    * @return True if insertion successful
@@ -278,6 +301,13 @@ public:
    * @return True if insertion successful
    */
   bool directInsert(const Corner& corner);
+
+  /**
+   * @brief Direct insert ground plane feature (bypasses validation)
+   * @param ground_point Ground Plane feature to insert
+   * @return True if insertion successful
+   */
+  bool directInsert(const Point& ground_point);
 
   /**
    * @brief Update planar feature location
@@ -294,6 +324,14 @@ public:
    * @return True if update successful
    */
   bool update(const Corner& old_corner, const Corner& new_corner);
+
+  /**
+   * @brief Update groind point feature location
+   * @param old_ground_point Previous ground plane feature
+   * @param new_ground_point Updated ground plane feature
+   * @return True if update successful
+   */
+  bool update(const Point& old_ground_point, const Point& new_ground_point);
 
   /**
    * @brief Get adjacent cells around a 3D location
@@ -326,6 +364,15 @@ public:
   bool findNearest(const Planar& input, Planar& nearest, float& sdist);
 
   /**
+   * @brief Find nearest ground plane feature to input
+   * @param input Query ground plane feature
+   * @param nearest Output nearest ground plane feature
+   * @param sdist Output squared distance to nearest feature
+   * @return True if nearest feature found
+   */
+  bool findNearest(const Point& input, Point& nearest, float& sdist);
+
+  /**
    * @brief Downsample corner features to reduce map density
    */
   void downsampleCorners();
@@ -334,6 +381,11 @@ public:
    * @brief Downsample planar features to reduce map density
    */
   void downsamplePlanars();
+
+  /**
+   * @brief Downsample ground plane features to reduce map density
+   */
+  void downsampleGroundPoints();
 
   /**
    * @brief Align point using reference point and rotation angle

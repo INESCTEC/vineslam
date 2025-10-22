@@ -46,10 +46,17 @@ bool GroundDetector::detectGroundPlane(const RangeImage& range_image, GroundDete
   }
 
   // Filter ground points using RANSAC
-  if (!filterGroundPointsWithRansac(result.raw_ground_points_, result.filtered_ground_points_))
+  if (config_.use_ransac_filtering_)
   {
-    std::cout << "[WARN] ground_detector -> filterGroundPointsWithRansac() failed\n" << std::flush;
-    return false;
+    if (!filterGroundPointsWithRansac(result.raw_ground_points_, result.filtered_ground_points_))
+    {
+      std::cout << "[WARN] ground_detector -> filterGroundPointsWithRansac() failed\n" << std::flush;
+      return false;
+    }
+  }
+  else
+  {
+    result.filtered_ground_points_ = result.raw_ground_points_;
   }
 
   // Create ground semi-plane
@@ -119,6 +126,11 @@ void GroundDetector::extractFlatGroundPoints(const RangeImage& range_image, std:
   int rows = range_mat.rows();
   int cols = range_mat.cols();
 
+  // Temporary storage for all detected ground points
+  std::vector<Point> temp_ground_points;
+  std::vector<Point> temp_ground_indices;
+
+  // Extract all ground points first
   for (int j = 0; j < cols; j++)
   {
     for (int i = 0; i < config_.ground_scan_idx_ && i < rows - 1; i++)
@@ -128,22 +140,144 @@ void GroundDetector::extractFlatGroundPoints(const RangeImage& range_image, std:
       {
         continue;
       }
-
       Point lower_pt = range_image.getPoint(i, j);
       Point upper_pt = range_image.getPoint(i + 1, j);
-
       float vertical_angle = calculateVerticalAngle(lower_pt, upper_pt);
 
       // Check flat ground criteria with height threshold
       if (vertical_angle <= config_.ground_angle_threshold_ && passesHeightThreshold(lower_pt, config_.ground_height_threshold_) && passesHeightThreshold(upper_pt, config_.ground_height_threshold_))
       {
-        ground_points.push_back(lower_pt);
-        ground_points.push_back(upper_pt);
-        ground_indices.emplace_back(static_cast<float>(i), static_cast<float>(j), 0.0f);
-        ground_indices.emplace_back(static_cast<float>(i + 1), static_cast<float>(j), 0.0f);
+        temp_ground_points.push_back(lower_pt);
+        temp_ground_points.push_back(upper_pt);
+        temp_ground_indices.emplace_back(static_cast<float>(i), static_cast<float>(j), 0.0f);
+        temp_ground_indices.emplace_back(static_cast<float>(i + 1), static_cast<float>(j), 0.0f);
       }
     }
   }
+
+  // Apply downsampling if necessary
+  if (config_.max_ground_points_ > 0 && temp_ground_points.size() > static_cast<size_t>(config_.max_ground_points_))
+  {
+    downsampleGroundPoints(temp_ground_points, temp_ground_indices, ground_points, ground_indices, config_.max_ground_points_);
+  }
+  else
+  {
+    // No downsampling needed
+    ground_points = std::move(temp_ground_points);
+    ground_indices = std::move(temp_ground_indices);
+  }
+}
+
+void GroundDetector::downsampleGroundPoints(const std::vector<Point>& input_points, const std::vector<Point>& input_indices, std::vector<Point>& output_points, std::vector<Point>& output_indices, int max_points)
+{
+  if (input_points.empty() || max_points <= 0)
+  {
+    return;
+  }
+
+  // Voxel-based downsampling for spatial uniformity
+  struct VoxelKey
+  {
+    int x, y, z;
+
+    bool operator==(const VoxelKey& other) const
+    {
+      return x == other.x && y == other.y && z == other.z;
+    }
+  };
+
+  struct VoxelKeyHash
+  {
+    std::size_t operator()(const VoxelKey& k) const
+    {
+      return ((std::hash<int>()(k.x) ^ (std::hash<int>()(k.y) << 1)) >> 1) ^ (std::hash<int>()(k.z) << 1);
+    }
+  };
+
+  // Calculate adaptive voxel size based on point cloud extent and desired point count
+  float voxel_size = config_.ground_voxel_size_;
+
+  // Map voxels to point indices
+  std::unordered_map<VoxelKey, std::vector<size_t>, VoxelKeyHash> voxel_map;
+
+  for (size_t i = 0; i < input_points.size(); ++i)
+  {
+    const Point& pt = input_points[i];
+    VoxelKey key{ static_cast<int>(std::floor(pt.x_ / voxel_size)), static_cast<int>(std::floor(pt.y_ / voxel_size)), static_cast<int>(std::floor(pt.z_ / voxel_size)) };
+    voxel_map[key].push_back(i);
+  }
+
+  // Reserve space
+  output_points.reserve(max_points);
+  output_indices.reserve(max_points);
+
+  // Select representative point from each voxel
+  for (const auto& [key, indices] : voxel_map)
+  {
+    if (output_points.size() >= static_cast<size_t>(max_points))
+    {
+      break;
+    }
+
+    // Select point closest to voxel center (most representative)
+    float voxel_center_x = (key.x + 0.5f) * voxel_size;
+    float voxel_center_y = (key.y + 0.5f) * voxel_size;
+    float voxel_center_z = (key.z + 0.5f) * voxel_size;
+
+    size_t best_idx = indices[0];
+    float min_dist = std::numeric_limits<float>::max();
+
+    for (size_t idx : indices)
+    {
+      const Point& pt = input_points[idx];
+      float dist = std::pow(pt.x_ - voxel_center_x, 2) + std::pow(pt.y_ - voxel_center_y, 2) + std::pow(pt.z_ - voxel_center_z, 2);
+      if (dist < min_dist)
+      {
+        min_dist = dist;
+        best_idx = idx;
+      }
+    }
+
+    output_points.push_back(input_points[best_idx]);
+    output_indices.push_back(input_indices[best_idx]);
+  }
+}
+
+float GroundDetector::calculateAdaptiveVoxelSize(const std::vector<Point>& points, int target_points)
+{
+  if (points.empty())
+  {
+    return config_.ground_voxel_size_;  // fallback to config
+  }
+
+  // Find bounding box
+  float min_x = std::numeric_limits<float>::max();
+  float max_x = std::numeric_limits<float>::lowest();
+  float min_y = std::numeric_limits<float>::max();
+  float max_y = std::numeric_limits<float>::lowest();
+
+  for (const Point& pt : points)
+  {
+    min_x = std::min(min_x, pt.x_);
+    max_x = std::max(max_x, pt.x_);
+    min_y = std::min(min_y, pt.y_);
+    max_y = std::max(max_y, pt.y_);
+  }
+
+  float extent_x = max_x - min_x;
+  float extent_y = max_y - min_y;
+  float area = extent_x * extent_y;
+
+  // Calculate voxel size to achieve approximately target_points
+  // Assuming roughly square voxels in XY plane
+  float target_area_per_point = area / target_points;
+  float voxel_size = std::sqrt(target_area_per_point);
+
+  // Clamp to reasonable bounds
+  float min_voxel = 0.1f;  // 10cm minimum
+  float max_voxel = 2.0f;  // 2m maximum
+
+  return std::clamp(voxel_size, min_voxel, max_voxel);
 }
 
 void GroundDetector::extractGroundPoints(const RangeImage& range_image, std::vector<Point>& ground_points, std::vector<Point>& ground_indices)

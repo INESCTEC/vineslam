@@ -32,6 +32,12 @@ void FeatureMappingStats::print() const
   std::cout << "  Updated:   " << planars_updated_ << "\n";
   std::cout << "  Rejected:  " << planars_rejected_ << "\n";
 
+  std::cout << "Ground:\n";
+  std::cout << "  Processed: " << ground_points_processed_ << "\n";
+  std::cout << "  Inserted:  " << ground_points_inserted_ << "\n";
+  std::cout << "  Updated:   " << ground_points_updated_ << "\n";
+  std::cout << "  Rejected:  " << ground_points_rejected_ << "\n";
+
   std::cout << "Map Queries:\n";
   std::cout << "  Total:  " << total_map_queries_ << "\n";
   std::cout << "  Failed: " << failed_map_queries_ << "\n";
@@ -77,7 +83,7 @@ bool FeatureMapper::passesQualityFilter(float intensity) const
 // Main Mapping Methods
 // ============================================================================
 
-bool FeatureMapper::mapFeatures(const Pose& robot_pose, const std::vector<Corner>& corners, const std::vector<Planar>& planars, TopologicalMap& topological_map)
+bool FeatureMapper::mapFeatures(const Pose& robot_pose, const std::vector<Corner>& corners, const std::vector<Planar>& planars, const std::vector<Point>& ground_points, TopologicalMap& topological_map)
 {
   bool success = true;
 
@@ -89,6 +95,11 @@ bool FeatureMapper::mapFeatures(const Pose& robot_pose, const std::vector<Corner
   if (!planars.empty())
   {
     success &= mapPlanars(robot_pose, planars, topological_map);
+  }
+
+  if (!ground_points.empty())
+  {
+    success &= mapGroundPoints(robot_pose, ground_points, topological_map);
   }
 
   return success;
@@ -227,6 +238,66 @@ bool FeatureMapper::mapPlanars(const Pose& robot_pose, const std::vector<Planar>
       if (config_.enable_statistics_)
       {
         stats_.planars_rejected_++;
+      }
+    }
+  }
+
+  return true;
+}
+
+bool FeatureMapper::mapGroundPoints(const Pose& robot_pose, const std::vector<Point>& ground_points, TopologicalMap& topological_map)
+{
+  if (ground_points.empty())
+  {
+    return true;
+  }
+
+  // Create transformation from robot frame to map frame
+  Tf robot_to_map_tf = createTransform(robot_pose);
+
+  // Clear buffer for new planars
+  new_ground_points_.clear();
+
+  // Process each ground point
+  for (const auto& ground_point : ground_points)
+  {
+    if (config_.enable_statistics_)
+    {
+      stats_.ground_points_processed_++;
+    }
+
+    // Transform ground point to map frame
+    Point ground_point_in_map = ground_point * robot_to_map_tf;
+
+    // Process the ground point
+    if (!processGroundPoint(ground_point_in_map, topological_map))
+    {
+      if (config_.verbose_)
+      {
+        std::cerr << "[FeatureMapper] Failed to process ground point at (" << ground_point_in_map.x_ << ", " << ground_point_in_map.y_ << ", " << ground_point_in_map.z_ << ")" << std::endl;
+      }
+    }
+  }
+
+  // Batch insert new ground points
+  for (const auto& ground_point : new_ground_points_)
+  {
+    if (topological_map.insert(ground_point))
+    {
+      if (config_.enable_statistics_)
+      {
+        stats_.ground_points_inserted_++;
+      }
+    }
+    else
+    {
+      if (config_.verbose_)
+      {
+        std::cerr << "[FeatureMapper] Failed to insert ground point" << std::endl;
+      }
+      if (config_.enable_statistics_)
+      {
+        stats_.ground_points_rejected_++;
       }
     }
   }
@@ -458,6 +529,67 @@ Planar FeatureMapper::mergePlanars(const Planar& old_planar, const Point& new_po
   updated_planar.pos_.intensity_ = (old_planar.pos_.intensity_ * old_weight + new_metadata.pos_.intensity_) / total_obs;  // TODO (André Aguiar): we were using intensity for ring number...
 
   return updated_planar;
+}
+
+// ============================================================================
+// Ground Plane Processing
+// ============================================================================
+
+bool FeatureMapper::processGroundPoint(const Point& point_in_map, TopologicalMap& topological_map)
+{
+  // Search for correspondence
+  Point correspondence;
+  float distance;
+
+  if (config_.enable_statistics_)
+  {
+    stats_.total_map_queries_++;
+  }
+
+  if (findGroundPointCorrespondence(point_in_map, topological_map, correspondence, distance))
+  {
+    return true;  // TODO (André Aguiar): for the ground plane we are still not updating/merging features...
+  }
+  else
+  {
+    // No correspondence found - add to new ground point buffer
+    new_ground_points_.push_back(point_in_map);
+    return true;
+  }
+}
+
+bool FeatureMapper::findGroundPointCorrespondence(const Point& position, TopologicalMap& topological_map, Point& correspondence, float& distance)
+{
+  // Get nearby ground points from map
+  std::vector<Point> nearby_ground_points = topological_map.getGroundPoints(position.x_, position.y_, position.z_, false);
+
+  if (nearby_ground_points.empty())
+  {
+    return false;
+  }
+
+  // Find closest planar within threshold
+  float best_distance = config_.ground_point_correspondence_threshold_;
+  bool found = false;
+
+  for (const auto& map_ground_point : nearby_ground_points)
+  {
+    float dist = position.distance(map_ground_point);
+
+    if (dist < best_distance)
+    {
+      correspondence = map_ground_point;
+      best_distance = dist;
+      found = true;
+    }
+  }
+
+  if (found)
+  {
+    distance = best_distance;
+  }
+
+  return found;
 }
 
 }  // namespace vineslam_core

@@ -21,6 +21,7 @@ LiDARMeasurementModel::LiDARMeasurementModel(const LiDARMeasurementModelConfig& 
   // Initialize normalizers
   normalizer_corner_ = 1.0f / (config_.sigma_corner_matching_ * std::sqrt(2.0f * M_PI));
   normalizer_planar_ = 1.0f / (config_.sigma_planar_matching_ * std::sqrt(2.0f * M_PI));
+  normalizer_ground_plane_ = 1.0f / (config_.sigma_ground_plane_matching_ * std::sqrt(2.0f * M_PI));
 
   // Initialize GPU if enabled
   if (config_.use_gpu_)
@@ -46,11 +47,12 @@ LiDARMeasurementModel::~LiDARMeasurementModel()
 // Public Interface
 // ============================================================================
 
-void LiDARMeasurementModel::updateFeatures(const std::vector<Corner>& corners, const std::vector<Planar>& planars)
+void LiDARMeasurementModel::updateFeatures(const std::vector<Corner>& corners, const std::vector<Planar>& planars, const std::vector<Point>& ground_points)
 {
   current_corners_ = corners;
   current_planars_ = planars;
-  has_features_ = (!corners.empty() || !planars.empty());
+  current_ground_points_ = ground_points;
+  has_features_ = (!corners.empty() || !planars.empty() || !ground_points.empty());
   measurement_count_++;
 
   // Update normalizers for simple weight calculation
@@ -89,6 +91,7 @@ void LiDARMeasurementModel::applyMeasurementModel(std::vector<Particle>& particl
     {
       float corner_weight = 1.0f;
       float planar_weight = 1.0f;
+      float ground_plane_weight = 1.0f;
 
       // Calculate corner-based weight
       if (config_.use_corners_ && !current_corners_.empty())
@@ -116,8 +119,14 @@ void LiDARMeasurementModel::applyMeasurementModel(std::vector<Particle>& particl
         }
       }
 
+      // Calculate planar-based weight
+      if (config_.use_ground_plane_ && !current_ground_points_.empty())
+      {
+        calculateGroundPointsWeight(particle, ground_plane_weight);
+      }
+
       // Combine weights
-      particle.weight_ *= corner_weight * planar_weight;
+      particle.weight_ *= corner_weight * planar_weight * ground_plane_weight;
     }
   }
 }
@@ -297,6 +306,46 @@ void LiDARMeasurementModel::calculatePlanarWeightDistance(const Particle& partic
   weight = w_planars;
 }
 
+void LiDARMeasurementModel::calculateGroundPointsWeight(const Particle& particle, float& weight)
+{
+  float w_ground_plane = 0.0f;
+
+  for (const auto& point : current_ground_points_)
+  {
+    // Transform feature to map reference frame
+    Point X = point * particle.transform_;
+
+    // Get neighbor features from map
+    std::vector<Point> map_ground_points = topological_map_->getGroundPoints(X.x_, X.y_, X.z_);
+
+    // Find best correspondence
+    float best_dist_sq = config_.max_correspondence_dist_ * config_.max_correspondence_dist_;
+    bool found = false;
+
+    for (const auto& map_ground_point : map_ground_points)
+    {
+      float dx = X.x_ - map_ground_point.x_;
+      float dy = X.y_ - map_ground_point.y_;
+      float dz = X.z_ - map_ground_point.z_;
+      float dist_sq = dx * dx + dy * dy + dz * dz;
+
+      if (dist_sq < best_dist_sq)
+      {
+        best_dist_sq = dist_sq;
+        found = true;
+      }
+    }
+
+    // Add weight contribution if correspondence found
+    if (found)
+    {
+      float exponent = (-1.0f / config_.sigma_ground_plane_matching_) * best_dist_sq;
+      w_ground_plane += normalizer_ground_plane_ * std::exp(exponent);
+    }
+  }
+
+  weight = w_ground_plane;
+}
 size_t LiDARMeasurementModel::getMeasurementCount() const
 {
   return measurement_count_;
