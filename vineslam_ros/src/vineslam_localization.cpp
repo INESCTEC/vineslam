@@ -204,10 +204,7 @@ void VineSLAMLocalization::initializeCore()
     imu_model_ = std::make_shared<vineslam_core::IMUMeasurementModel>(imu_config_);
 
     // Load localization map if enabled
-    if (lidar_config_.use_lidar_)
-    {
-      loadTopologicalMap();
-    }
+    loadTopologicalMap();
 
     // Initialize feature mapper if enabled
     if (config_.enable_mapping_)
@@ -247,6 +244,7 @@ void VineSLAMLocalization::initializeRosInterface()
   planars_map_publisher_ = this->create_publisher<sensor_msgs::msg::PointCloud2>("vineslam/mapping/planars", config_.queue_size_);
   ground_map_publisher_ = this->create_publisher<sensor_msgs::msg::PointCloud2>("vineslam/mapping/ground", config_.queue_size_);
   topological_map_publisher_ = this->create_publisher<visualization_msgs::msg::MarkerArray>("vineslam/mapping/topological", config_.queue_size_);
+  vineslam_state_publisher_ = this->create_publisher<std_msgs::msg::String>("vineslam/localization/current_state", config_.queue_size_);
 
   // Mapping statistics publisher
   if (config_.enable_mapping_)
@@ -775,6 +773,9 @@ void VineSLAMLocalization::odomCallback(const nav_msgs::msg::Odometry::SharedPtr
     vineslam_core::Pose current_odom = transformOdomToMapFrame(current_odom_raw);
     last_odom_pose_ = current_odom;
   }
+
+  // Publish VineSLAM state so that it can be used in the navigation stack
+  publishLocalizationState();
 }
 
 // ============================================================================

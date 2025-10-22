@@ -400,6 +400,48 @@ void VineSLAMLocalization::publishMaps(const rclcpp::Time& timestamp)
   }
 }
 
+void VineSLAMLocalization::publishLocalizationState() const
+{
+  if (!vineslam_state_publisher_)
+  {
+    return;
+  }
+
+  std::string state = "";
+
+  // If not initialized, return INITIALIZING state
+  if (!initialized_)
+  {
+    state = "VINESLAM_INITIALIZING";
+  }
+  else
+  {
+    // Get current particle filter statistics
+    auto pf_stats = particle_filter_->getStats();
+
+    // Check XYZ position uncertainty
+    bool high_xyz_uncertainty = (pf_stats.pose_uncertainty_.x_ > config_.max_pose_uncertainty_xyz_) || (pf_stats.pose_uncertainty_.y_ > config_.max_pose_uncertainty_xyz_) || (pf_stats.pose_uncertainty_.z_ > config_.max_pose_uncertainty_xyz_);
+
+    // Check yaw uncertainty
+    bool high_yaw_uncertainty = pf_stats.pose_uncertainty_.Y_ > config_.max_pose_uncertainty_yaw_;
+
+    // Determine state based on uncertainty
+    if (high_xyz_uncertainty || high_yaw_uncertainty)
+    {
+      state = "VINESLAM_ERROR";
+    }
+    else
+    {
+      state = "VINESLAM_OK";
+    }
+  }
+
+  // Publish state message
+  std_msgs::msg::String state_msg;
+  state_msg.data = state;
+  vineslam_state_publisher_->publish(state_msg);
+}
+
 // ============================================================================
 // INTERACTIVE MARKERS
 // ============================================================================

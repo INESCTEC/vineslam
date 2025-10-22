@@ -12,6 +12,7 @@
 #include <tf2_ros/transform_listener.h>
 #include <tf2_ros/buffer.h>
 #include <tf2_geometry_msgs/tf2_geometry_msgs.hpp>
+#include <std_msgs/msg/string.hpp>
 
 #include <vineslam_core/algorithms/lidar_processing/lidar_processor.h>
 #include <vineslam_core/data_structures/geometry/point.h>
@@ -183,6 +184,9 @@ private:
 
   /// @brief Ground plane points publisher
   rclcpp::Publisher<sensor_msgs::msg::PointCloud2>::SharedPtr ground_plane_publisher_;
+
+  /// @brief Statistics publisher (JSON format)
+  rclcpp::Publisher<std_msgs::msg::String>::SharedPtr stats_publisher_;
 
   // Transform Handling
   /// @brief TF2 buffer for transform management

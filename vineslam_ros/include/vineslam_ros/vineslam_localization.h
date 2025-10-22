@@ -93,6 +93,9 @@ struct VineSLAMLocalizationConfig
   bool publish_tf_ = true;          ///< Whether to publish map->base_link transform
   bool publish_stats_ = true;       ///< Whether to publish filter statistics
   double max_publish_rate_ = 10.0;  ///< Maximum publishing rate (Hz)
+
+  double max_pose_uncertainty_xyz_ = 0.5;                  ///< Maximum uncertainty value for estimated position
+  double max_pose_uncertainty_yaw_ = 20.0 * M_PI / 180.0;  ///< Maximum uncertainty value for estimated orientation
 };
 
 /**
@@ -217,6 +220,7 @@ private:
   rclcpp::Publisher<sensor_msgs::msg::PointCloud2>::SharedPtr planars_map_publisher_;             ///< Pointcloud global map of planar features publisher
   rclcpp::Publisher<sensor_msgs::msg::PointCloud2>::SharedPtr ground_map_publisher_;              ///< Pointcloud global map of ground features publisher
   rclcpp::Publisher<visualization_msgs::msg::MarkerArray>::SharedPtr topological_map_publisher_;  ///< Topological map visualization publisher
+  rclcpp::Publisher<std_msgs::msg::String>::SharedPtr vineslam_state_publisher_;                  ///< Localization state publisher based on particles uncertainty - VINESLAM_OK, VINESLAM_ERROR
 
   // ============================================================================
   // INTERACTIVE MARKERS
@@ -589,6 +593,20 @@ private:
    * @param timestamp ROS timestamp for the particle array message
    */
   void publishMaps(const rclcpp::Time& timestamp);
+
+  /**
+   * @brief Evaluates and publishes the current localization state based on particle uncertainty
+   *
+   * This method assesses the quality of localization by examining the pose uncertainty
+   * from the particle filter statistics. The state is determined by comparing XYZ position
+   * and yaw uncertainties against configured thresholds.
+   *
+   * Published states:
+   * - "VINESLAM_INITIALIZING": System not yet initialized
+   * - "VINESLAM_OK": Localization operating within acceptable uncertainty bounds
+   * - "VINESLAM_ERROR": Uncertainty exceeds configured thresholds, localization may be lost
+   */
+  void publishLocalizationState() const;
 
   // ============================================================================
   // INTERACTIVE MARKERS

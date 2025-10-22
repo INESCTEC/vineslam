@@ -78,6 +78,7 @@ void VineSLAMFeatureExtractor::initializeRosInterface()
   planars_publisher_ = this->create_publisher<sensor_msgs::msg::PointCloud2>("vineslam/features/planars", config_.queue_size_);
   planars_less_flat_publisher_ = this->create_publisher<sensor_msgs::msg::PointCloud2>("vineslam/features/planars_less_flat", config_.queue_size_);
   ground_plane_publisher_ = this->create_publisher<sensor_msgs::msg::PointCloud2>("vineslam/features/ground_plane", config_.queue_size_);
+  stats_publisher_ = this->create_publisher<std_msgs::msg::String>("vineslam/features/stats", config_.queue_size_);
 
   RCLCPP_INFO(this->get_logger(), "ROS interface initialized");
 }
@@ -165,8 +166,19 @@ void VineSLAMFeatureExtractor::pointCloudCallback(const sensor_msgs::msg::PointC
   auto duration = std::chrono::duration_cast<std::chrono::microseconds>(end_time - start_time);
   double processing_time = duration.count() / 1000.0;  // Convert to milliseconds
 
-  size_t total_features = corners.size() + planars.size();
-  logProcessingStats(processing_time, total_features);
+  // Publish feature extraction stats
+  std::ostringstream json;
+  json << std::fixed << std::setprecision(0);
+  json << "{";
+  json << "\"corners\": " << corners.size() << ", ";
+  json << "\"planars\": " << planars.size() << ", ";
+  json << "\"planars_less_flat\": " << planars_less_flat.size() << ", ";
+  json << "\"ground_points\": " << ground_plane.points_.size();
+  json << "}";
+
+  std_msgs::msg::String stats_msg;
+  stats_msg.data = json.str();
+  stats_publisher_->publish(stats_msg);
 }
 
 bool VineSLAMFeatureExtractor::convertPointCloud(const sensor_msgs::msg::PointCloud2::SharedPtr msg, std::vector<vineslam_core::Point>& points)
