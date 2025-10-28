@@ -825,6 +825,59 @@ void MapLayer::downsampleGroundPoints()
   }
 }
 
+void MapLayer::clear()
+{
+  // Clear feature counts
+  n_corner_features_ = 0;
+  n_planar_features_ = 0;
+  n_ground_plane_features_ = 0;
+
+  // Clear the index sets
+  corner_set_.clear();
+  planar_set_.clear();
+  ground_plane_set_.clear();
+
+  // Clear feature vectors in each cell (but keep memory allocated)
+  for (auto& cell : cell_vec_)
+  {
+    if (cell.data != nullptr)
+    {
+      // Clear corner features
+      if (cell.data->corner_features_ != nullptr)
+      {
+        cell.data->corner_features_->clear();
+      }
+
+      if (cell.data->candidate_corner_features_ != nullptr)
+      {
+        cell.data->candidate_corner_features_->clear();
+      }
+
+      // Clear planar features
+      if (cell.data->planar_features_ != nullptr)
+      {
+        cell.data->planar_features_->clear();
+      }
+
+      if (cell.data->candidate_planar_features_ != nullptr)
+      {
+        cell.data->candidate_planar_features_->clear();
+      }
+
+      // Clear ground plane features
+      if (cell.data->ground_plane_features_ != nullptr)
+      {
+        cell.data->ground_plane_features_->clear();
+      }
+
+      if (cell.data->candidate_ground_plane_features_ != nullptr)
+      {
+        cell.data->candidate_ground_plane_features_->clear();
+      }
+    }
+  }
+}
+
 bool MapLayer::getAdjacent(const int& i, const int& j, const int& layers, std::vector<Cell>& adjacent)
 {
   try
@@ -1987,6 +2040,15 @@ void OccupancyMap::downsampleGroundPoints()
   for (auto& mlayer : layers_map_)
   {
     mlayer.second.downsampleGroundPoints();
+  }
+}
+
+void OccupancyMap::clear()
+{
+  // Clear all layers
+  for (auto& layer : layers_map_)
+  {
+    layer.second.clear();
   }
 }
 

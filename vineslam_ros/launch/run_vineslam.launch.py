@@ -12,9 +12,9 @@ def generate_launch_description():
     launch_file_3 = os.path.join(pkg_vineslam, "launch", "run_localization.launch.py")
 
     return LaunchDescription([
-        #IncludeLaunchDescription(
-            #PythonLaunchDescriptionSource(launch_file_1)
-        #),
+        IncludeLaunchDescription(
+            PythonLaunchDescriptionSource(launch_file_1)
+        ),
         IncludeLaunchDescription(
             PythonLaunchDescriptionSource(launch_file_2)
         ),

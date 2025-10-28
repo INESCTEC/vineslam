@@ -52,9 +52,7 @@ set(VINESLAM_CORE_SOURCES
   src/algorithms/lidar_processing/lidar_processor.cpp
 
   # Algorithms - LiDAR Odometry
-  src/algorithms/odometry/feature_matcher.cpp
-  src/algorithms/odometry/transform_accumulator.cpp
-  src/algorithms/odometry/lidar_odometry.cpp
+  # missing ICP
   
   # Algorithms - Localization
   src/algorithms/localization/map_interface.cpp

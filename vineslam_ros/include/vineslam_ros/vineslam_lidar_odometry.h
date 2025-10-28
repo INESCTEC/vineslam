@@ -1,20 +1,9 @@
 /**
- * @file vineslam_lidar_odometry.h
- * @brief ROS2 node for LiDAR-based scan-to-scan odometry
- *
- * This node subscribes to corner and planar feature topics from the
- * feature extraction component and publishes odometry estimates using
- * the LeGO-LOAM algorithm.
- *
- * @author VineSLAM Development Team
- * @date 2025
+ * @file vineslam_lidar_odometry_icp.h
+ * @brief Header for ICP-based LiDAR odometry ROS2 node
  */
 
-#ifndef VINESLAM_ROS_VINESLAM_LIDAR_ODOMETRY_H
-#define VINESLAM_ROS_VINESLAM_LIDAR_ODOMETRY_H
-
-#include <vineslam_core/algorithms/odometry/lidar_odometry.h>
-#include <vineslam_core/data_structures/features/feature.h>
+#pragma once
 
 #include <rclcpp/rclcpp.hpp>
 #include <sensor_msgs/msg/point_cloud2.hpp>
@@ -27,6 +16,14 @@
 #include <tf2/LinearMath/Quaternion.h>
 #include <tf2_geometry_msgs/tf2_geometry_msgs.hpp>
 
+#include <vineslam_core/algorithms/odometry/icp.h>
+#include <vineslam_core/data_structures/maps/occupancy_map.h>
+#include <vineslam_core/data_structures/features/feature.h>
+#include <vineslam_core/data_structures/geometry/pose.h>
+#include <vineslam_core/data_structures/geometry/tf.h>
+#include <vineslam_core/data_structures/geometry/point.h>
+#include <vineslam_core/params.h>
+
 #include <memory>
 #include <vector>
 #include <string>
@@ -35,236 +32,219 @@ namespace vineslam_ros
 {
 
 /**
- * @struct VineSLAMOdometryConfig
- * @brief Configuration for the VineSLAM odometry ROS2 node
+ * @brief Configuration structure for ICP-based odometry
  */
-struct VineSLAMOdometryConfig
+struct ICPOdometryConfig
 {
-  // Frame IDs
-  std::string odom_frame_id_ = "odom";       ///< Odometry frame ID
-  std::string base_frame_id_ = "base_link";  ///< Robot base frame ID
-  std::string lidar_frame_id_ = "lidar";     ///< LiDAR sensor frame ID
+  // ICP parameters
+  int max_icp_iterations_ = 50;         ///< Maximum iterations for ICP
+  float icp_tolerance_ = 1e-2;          ///< Convergence tolerance
+  float icp_distance_threshold_ = 0.5;  ///< Maximum correspondence distance
+  bool reject_outliers_ = true;         ///< Enable outlier rejection
 
-  // ROS parameters
-  size_t queue_size_ = 10;          ///< Subscriber/publisher queue size
-  double max_publish_rate_ = 10.0;  ///< Maximum publishing rate (Hz)
-  bool publish_tf_ = true;          ///< Whether to publish TF transforms
-  bool publish_path_ = false;       ///< Whether to publish path
-  bool publish_stats_ = true;       ///< Whether to publish statistics
+  // Feature selection
+  bool use_corners_ = true;  ///< Use corner features
+  bool use_planars_ = true;  ///< Use planar features
 
-  // Timing
-  double transform_timeout_ = 0.1;       ///< Transform lookup timeout (seconds)
-  double max_feature_time_diff_ = 0.05;  ///< Max time difference for feature sync (seconds)
+  // Occupancy map parameters
+  float map_resolution_ = 0.2f;  ///< Grid resolution in meters
+  float map_max_range_ = 50.0f;  ///< Maximum range for features
 
-  /**
-   * @brief Default constructor
-   */
-  VineSLAMOdometryConfig() = default;
+  // Motion model
+  bool use_constant_velocity_ = true;  ///< Enable velocity prediction
 };
 
 /**
- * @class VineSLAMLidarOdometry
- * @brief ROS2 node for LiDAR scan-to-scan odometry
+ * @brief ROS2 node for ICP-based LiDAR odometry
  *
- * This node provides LiDAR-based odometry estimation using the LeGO-LOAM
- * algorithm. It subscribes to corner and planar feature topics and publishes
- * odometry estimates, TF transforms, and statistics.
- *
- * **Subscribed Topics:**
- * - `vineslam/features/corners` (sensor_msgs/PointCloud2): Corner features
- * - `vineslam/features/planars` (sensor_msgs/PointCloud2): Planar features
- *
- * **Published Topics:**
- * - `vineslam/lidar_odom` (nav_msgs/Odometry): Odometry estimate
- * - `vineslam/lidar_odom/pose` (geometry_msgs/PoseStamped): Pose estimate
- * - `vineslam/lidar_odom/stats` (std_msgs/String): Statistics (JSON format)
- *
- * **TF Transforms:**
- * - `base_link` → `odom`: Published if `publish_tf` is enabled
- *
- * @note Features must have `intensity` field populated with scan line index
- *       for proper correspondence matching.
+ * This node receives corner and planar features from the feature extraction
+ * node and performs scan-to-scan registration using ICP to estimate the
+ * robot's motion.
  */
-class VineSLAMLidarOdometry : public rclcpp::Node
+class VineSLAMLidarOdometryICP : public rclcpp::Node
 {
 public:
   /**
-   * @brief Constructor with node options
+   * @brief Constructor
    * @param node_options ROS2 node options
    */
-  explicit VineSLAMLidarOdometry(const rclcpp::NodeOptions& node_options = rclcpp::NodeOptions());
+  explicit VineSLAMLidarOdometryICP(const rclcpp::NodeOptions& node_options = rclcpp::NodeOptions());
 
   /**
    * @brief Destructor
    */
-  ~VineSLAMLidarOdometry() = default;
+  ~VineSLAMLidarOdometryICP() = default;
 
 private:
-  // ========================================================================
-  // Initialization Methods
-  // ========================================================================
+  // ============================================================================
+  // Initialization
+  // ============================================================================
 
   /**
-   * @brief Load parameters from ROS parameter server
+   * @brief Load parameters from ROS2 parameter server
    */
   void loadParameters();
 
   /**
-   * @brief Initialize core odometry algorithm
+   * @brief Initialize core ICP components
    */
   void initializeCore();
 
   /**
-   * @brief Initialize ROS2 interface (subscribers, publishers)
+   * @brief Initialize ROS2 publishers and subscribers
    */
   void initializeRosInterface();
 
-  // ========================================================================
-  // Callback Methods
-  // ========================================================================
+  // ============================================================================
+  // Callbacks
+  // ============================================================================
 
   /**
    * @brief Callback for corner features
-   * @param msg Corner features point cloud
+   * @param msg PointCloud2 message containing corner features
    */
   void cornersCallback(const sensor_msgs::msg::PointCloud2::SharedPtr msg);
 
   /**
    * @brief Callback for planar features
-   * @param msg Planar features point cloud
+   * @param msg PointCloud2 message containing planar features
    */
   void planarsCallback(const sensor_msgs::msg::PointCloud2::SharedPtr msg);
 
-  // ========================================================================
-  // Processing Methods
-  // ========================================================================
+  /**
+   * @brief Try to process odometry if features are available
+   */
+  void tryProcessOdometry();
+
+  // ============================================================================
+  // Processing
+  // ============================================================================
 
   /**
-   * @brief Process odometry when both feature types are available
+   * @brief Main odometry processing function
    *
-   * Computes odometry estimate and publishes results if features are
-   * sufficiently synchronized.
+   * Runs ICP alignment between current and previous features,
+   * updates pose estimate, and publishes results.
    */
   void processOdometry();
 
-  // ========================================================================
-  // Publishing Methods
-  // ========================================================================
+  /**
+   * @brief Update target maps with current features
+   *
+   * Moves current features to previous and rebuilds occupancy maps
+   * for next ICP iteration.
+   */
+  void updateTargetMaps();
+
+  // ============================================================================
+  // Publishing
+  // ============================================================================
 
   /**
    * @brief Publish odometry message
-   * @param result Odometry result from core algorithm
+   * @param pose Current accumulated pose
    * @param timestamp Message timestamp
    */
-  void publishOdometry(const vineslam_core::LidarOdometryResult& result, const rclcpp::Time& timestamp);
+  void publishOdometry(const vineslam_core::Pose& pose, const rclcpp::Time& timestamp);
 
   /**
    * @brief Publish pose stamped message
-   * @param result Odometry result from core algorithm
+   * @param pose Current accumulated pose
    * @param timestamp Message timestamp
    */
-  void publishPose(const vineslam_core::LidarOdometryResult& result, const rclcpp::Time& timestamp);
+  void publishPose(const vineslam_core::Pose& pose, const rclcpp::Time& timestamp);
 
   /**
    * @brief Publish TF transform
-   * @param pose Pose to publish
-   * @param timestamp Transform timestamp
+   * @param pose Current accumulated pose
+   * @param timestamp Message timestamp
    */
   void publishTransform(const vineslam_core::Pose& pose, const rclcpp::Time& timestamp);
 
   /**
-   * @brief Publish statistics message
+   * @brief Publish statistics as JSON string
    */
   void publishStats();
 
-  // ========================================================================
-  // Utility Methods
-  // ========================================================================
+  // ============================================================================
+  // Utilities
+  // ============================================================================
 
   /**
-   * @brief Check if enough time has elapsed to publish
-   * @return True if should publish, false otherwise
-   */
-  bool shouldPublish() const;
-
-  /**
-   * @brief Convert ROS PointCloud2 to corner features
+   * @brief Convert ROS PointCloud2 to Corner features
    * @param msg Input point cloud message
    * @param corners Output corner features
-   * @return True if conversion succeeded, false otherwise
+   * @return True if conversion successful
    */
   bool pointCloudToCorners(const sensor_msgs::msg::PointCloud2::SharedPtr msg, std::vector<vineslam_core::Corner>& corners);
 
   /**
-   * @brief Convert ROS PointCloud2 to planar features
+   * @brief Convert ROS PointCloud2 to Planar features
    * @param msg Input point cloud message
    * @param planars Output planar features
-   * @return True if conversion succeeded, false otherwise
+   * @return True if conversion successful
    */
   bool pointCloudToPlanars(const sensor_msgs::msg::PointCloud2::SharedPtr msg, std::vector<vineslam_core::Planar>& planars);
 
   /**
    * @brief Convert Pose to geometry_msgs Pose
-   * @param pose Internal pose representation
+   * @param pose Input pose
    * @return ROS geometry_msgs Pose
    */
   geometry_msgs::msg::Pose poseToGeometryMsg(const vineslam_core::Pose& pose);
 
-  /**
-   * @brief Generate JSON statistics string
-   * @return JSON-formatted statistics
-   */
-  std::string generateStatsJson() const;
-
-  /**
-   * @brief Update processing time statistics
-   * @param processing_time Time in milliseconds
-   */
-  void updateProcessingStats(double processing_time);
-
-  /**
-   * @brief Log processing information periodically
-   * @param result Latest odometry result
-   */
-  void logProcessingInfo(const vineslam_core::LidarOdometryResult& result);
-
-  // ========================================================================
+  // ============================================================================
   // Member Variables
-  // ========================================================================
+  // ============================================================================
 
   // Configuration
-  VineSLAMOdometryConfig config_;                   ///< Node configuration
-  vineslam_core::LidarOdometryConfig core_config_;  ///< Core algorithm config
+  ICPOdometryConfig config_;
 
-  // Core algorithm
-  std::unique_ptr<vineslam_core::LidarOdometry> lidar_odometry_;  ///< Odometry estimator
+  // ICP instances
+  std::unique_ptr<vineslam_core::ICP<vineslam_core::Corner>> icp_corners_;
+  std::unique_ptr<vineslam_core::ICP<vineslam_core::Planar>> icp_planars_;
 
-  // ROS2 interface
-  rclcpp::Subscription<sensor_msgs::msg::PointCloud2>::SharedPtr corners_sub_;  ///< Corner subscriber
-  rclcpp::Subscription<sensor_msgs::msg::PointCloud2>::SharedPtr planars_sub_;  ///< Planar subscriber
+  // Target maps (previous frame features)
+  std::unique_ptr<vineslam_core::OccupancyMap> corner_map_;
+  std::unique_ptr<vineslam_core::OccupancyMap> planar_map_;
 
-  rclcpp::Publisher<nav_msgs::msg::Odometry>::SharedPtr odom_pub_;          ///< Odometry publisher
-  rclcpp::Publisher<geometry_msgs::msg::PoseStamped>::SharedPtr pose_pub_;  ///< Pose publisher
-  rclcpp::Publisher<std_msgs::msg::String>::SharedPtr stats_pub_;           ///< Statistics publisher
+  // Feature storage
+  std::vector<vineslam_core::Corner> current_corners_;
+  std::vector<vineslam_core::Planar> current_planars_;
+  std::vector<vineslam_core::Corner> previous_corners_;
+  std::vector<vineslam_core::Planar> previous_planars_;
 
-  std::unique_ptr<tf2_ros::TransformBroadcaster> tf_broadcaster_;  ///< TF broadcaster
+  // State tracking
+  vineslam_core::Pose accumulated_pose_;  ///< Accumulated odometry pose
+  vineslam_core::Pose previous_pose_;     ///< Previous frame pose
+  vineslam_core::Pose velocity_;          ///< Estimated velocity
+  bool first_frame_ = true;               ///< First frame flag
+
+  // ROS interface
+  rclcpp::Subscription<sensor_msgs::msg::PointCloud2>::SharedPtr corners_sub_;
+  rclcpp::Subscription<sensor_msgs::msg::PointCloud2>::SharedPtr planars_sub_;
+  rclcpp::Publisher<nav_msgs::msg::Odometry>::SharedPtr odom_pub_;
+  rclcpp::Publisher<geometry_msgs::msg::PoseStamped>::SharedPtr pose_pub_;
+  rclcpp::Publisher<std_msgs::msg::String>::SharedPtr stats_pub_;
+  std::unique_ptr<tf2_ros::TransformBroadcaster> tf_broadcaster_;
 
   // Feature synchronization
-  std::vector<vineslam_core::Corner> latest_corners_;  ///< Latest corner features
-  std::vector<vineslam_core::Planar> latest_planars_;  ///< Latest planar features
-  rclcpp::Time latest_corners_time_;                   ///< Timestamp of latest corners
-  rclcpp::Time latest_planars_time_;                   ///< Timestamp of latest planars
-  bool has_corners_ = false;                           ///< Whether corners are available
-  bool has_planars_ = false;                           ///< Whether planars are available
+  bool has_corners_ = false;
+  bool has_planars_ = false;
+  rclcpp::Time latest_corners_time_;
+  rclcpp::Time latest_planars_time_;
 
-  // Publishing control
-  rclcpp::Time last_publish_time_;  ///< Last publication time
+  // Frame IDs
+  std::string odom_frame_id_;
+  std::string base_frame_id_;
+  std::string lidar_frame_id_;
+  bool publish_tf_;
 
   // Statistics
-  size_t processed_frames_ = 0;          ///< Total frames processed
-  double avg_processing_time_ms_ = 0.0;  ///< Average processing time
+  size_t total_frames_ = 0;
+  size_t successful_frames_ = 0;
+  double avg_rms_error_ = 0.0;
+  double avg_processing_time_ms_ = 0.0;
 };
 
 }  // namespace vineslam_ros
-
-#endif  // VINESLAM_ROS_VINESLAM_LIDAR_ODOMETRY_H

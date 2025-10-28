@@ -140,6 +140,7 @@ void LiDARMeasurementModel::reset()
 {
   current_corners_.clear();
   current_planars_.clear();
+  current_ground_points_.clear();
   has_features_ = false;
 }
 

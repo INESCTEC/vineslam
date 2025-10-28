@@ -1,13 +1,9 @@
 /**
- * @file vineslam_lidar_odometry.cpp
- * @brief ROS2 node implementation for LiDAR scan-to-scan odometry
+ * @file vineslam_lidar_odometry_icp.cpp
+ * @brief ROS2 node implementation for LiDAR scan-to-scan odometry using ICP
  *
- * This node implements the LeGO-LOAM feature association and odometry
- * estimation, providing frame-to-frame motion estimates from extracted
- * LiDAR features.
- *
- * @author VineSLAM Development Team
- * @date 2025
+ * This node implements ICP-based odometry estimation, providing frame-to-frame
+ * motion estimates from LiDAR features using the template-based ICP class.
  */
 
 #include <vineslam_ros/vineslam_lidar_odometry.h>
@@ -19,14 +15,10 @@
 namespace vineslam_ros
 {
 
-// ============================================================================
-// Constructor & Initialization
-// ============================================================================
-
-VineSLAMLidarOdometry::VineSLAMLidarOdometry(const rclcpp::NodeOptions& node_options) : rclcpp::Node("vineslam_lidar_odometry", node_options)
+VineSLAMLidarOdometryICP::VineSLAMLidarOdometryICP(const rclcpp::NodeOptions& node_options) : rclcpp::Node("vineslam_lidar_odometry_icp", node_options)
 {
   RCLCPP_INFO(this->get_logger(), "============================================");
-  RCLCPP_INFO(this->get_logger(), "  VineSLAM LiDAR Odometry Component");
+  RCLCPP_INFO(this->get_logger(), "  VineSLAM LiDAR Odometry - ICP Version");
   RCLCPP_INFO(this->get_logger(), "============================================");
 
   loadParameters();
@@ -37,126 +29,124 @@ VineSLAMLidarOdometry::VineSLAMLidarOdometry(const rclcpp::NodeOptions& node_opt
   RCLCPP_INFO(this->get_logger(), "Waiting for corner and planar features...");
 }
 
-void VineSLAMLidarOdometry::loadParameters()
+void VineSLAMLidarOdometryICP::loadParameters()
 {
-  RCLCPP_INFO(this->get_logger(), "Loading parameters...");
+  RCLCPP_INFO(this->get_logger(), "Loading ICP odometry parameters...");
 
   // Frame IDs
-  this->declare_parameter("odom_frame_id", config_.odom_frame_id_);
-  this->get_parameter("odom_frame_id", config_.odom_frame_id_);
+  this->declare_parameter("odom_frame_id", odom_frame_id_);
+  this->get_parameter("odom_frame_id", odom_frame_id_);
 
-  this->declare_parameter("base_frame_id", config_.base_frame_id_);
-  this->get_parameter("base_frame_id", config_.base_frame_id_);
+  this->declare_parameter("base_frame_id", base_frame_id_);
+  this->get_parameter("base_frame_id", base_frame_id_);
 
-  this->declare_parameter("lidar_frame_id", config_.lidar_frame_id_);
-  this->get_parameter("lidar_frame_id", config_.lidar_frame_id_);
+  this->declare_parameter("lidar_frame_id", lidar_frame_id_);
+  this->get_parameter("lidar_frame_id", lidar_frame_id_);
 
-  // Publishing options
-  this->declare_parameter("publish_tf", config_.publish_tf_);
-  this->get_parameter("publish_tf", config_.publish_tf_);
+  this->declare_parameter("publish_tf", publish_tf_);
+  this->get_parameter("publish_tf", publish_tf_);
 
-  this->declare_parameter("publish_path", config_.publish_path_);
-  this->get_parameter("publish_path", config_.publish_path_);
+  // ICP parameters
+  this->declare_parameter("max_icp_iterations", config_.max_icp_iterations_);
+  this->get_parameter("max_icp_iterations", config_.max_icp_iterations_);
 
-  this->declare_parameter("publish_stats", config_.publish_stats_);
-  this->get_parameter("publish_stats", config_.publish_stats_);
+  this->declare_parameter("icp_tolerance", config_.icp_tolerance_);
+  this->get_parameter("icp_tolerance", config_.icp_tolerance_);
 
-  this->declare_parameter("max_publish_rate", config_.max_publish_rate_);
-  this->get_parameter("max_publish_rate", config_.max_publish_rate_);
+  this->declare_parameter("icp_distance_threshold", config_.icp_distance_threshold_);
+  this->get_parameter("icp_distance_threshold", config_.icp_distance_threshold_);
 
-  // Core odometry parameters
-  this->declare_parameter("use_constant_velocity_model", core_config_.use_constant_velocity_model_);
-  this->get_parameter("use_constant_velocity_model", core_config_.use_constant_velocity_model_);
+  this->declare_parameter("reject_outliers", config_.reject_outliers_);
+  this->get_parameter("reject_outliers", config_.reject_outliers_);
 
-  this->declare_parameter("min_corner_correspondences", static_cast<int>(core_config_.min_corner_correspondences_));
-  int min_corner;
-  this->get_parameter("min_corner_correspondences", min_corner);
-  core_config_.min_corner_correspondences_ = static_cast<size_t>(min_corner);
+  // Feature selection
+  this->declare_parameter("use_corners", config_.use_corners_);
+  this->get_parameter("use_corners", config_.use_corners_);
 
-  this->declare_parameter("min_planar_correspondences", static_cast<int>(core_config_.min_planar_correspondences_));
-  int min_planar;
-  this->get_parameter("min_planar_correspondences", min_planar);
-  core_config_.min_planar_correspondences_ = static_cast<size_t>(min_planar);
+  this->declare_parameter("use_planars", config_.use_planars_);
+  this->get_parameter("use_planars", config_.use_planars_);
 
-  // Feature matcher parameters
-  this->declare_parameter("max_correspondence_distance", core_config_.matcher_config_.max_correspondence_distance_);
-  this->get_parameter("max_correspondence_distance", core_config_.matcher_config_.max_correspondence_distance_);
+  // Map parameters
+  this->declare_parameter("map_resolution", config_.map_resolution_);
+  this->get_parameter("map_resolution", config_.map_resolution_);
 
-  this->declare_parameter("corner_distance_threshold", core_config_.matcher_config_.corner_distance_threshold_);
-  this->get_parameter("corner_distance_threshold", core_config_.matcher_config_.corner_distance_threshold_);
+  this->declare_parameter("map_max_range", config_.map_max_range_);
+  this->get_parameter("map_max_range", config_.map_max_range_);
 
-  this->declare_parameter("planar_distance_threshold", core_config_.matcher_config_.planar_distance_threshold_);
-  this->get_parameter("planar_distance_threshold", core_config_.matcher_config_.planar_distance_threshold_);
-
-  this->declare_parameter("scan_line_threshold", static_cast<int>(core_config_.matcher_config_.scan_line_threshold_));
-  int scan_line_thresh;
-  this->get_parameter("scan_line_threshold", scan_line_thresh);
-  core_config_.matcher_config_.scan_line_threshold_ = static_cast<size_t>(scan_line_thresh);
-
-  // Optimization parameters
-  this->declare_parameter("max_surf_iterations", core_config_.max_surf_iterations_);
-  this->get_parameter("max_surf_iterations", core_config_.max_surf_iterations_);
-
-  this->declare_parameter("max_corner_iterations", core_config_.max_corner_iterations_);
-  this->get_parameter("max_corner_iterations", core_config_.max_corner_iterations_);
-
-  this->declare_parameter("rotation_convergence_threshold", core_config_.rotation_convergence_threshold_);
-  this->get_parameter("rotation_convergence_threshold", core_config_.rotation_convergence_threshold_);
-
-  this->declare_parameter("translation_convergence_threshold", core_config_.translation_convergence_threshold_);
-  this->get_parameter("translation_convergence_threshold", core_config_.translation_convergence_threshold_);
+  // Motion model
+  this->declare_parameter("use_constant_velocity", config_.use_constant_velocity_);
+  this->get_parameter("use_constant_velocity", config_.use_constant_velocity_);
 
   RCLCPP_INFO(this->get_logger(), "Parameters loaded:");
-  RCLCPP_INFO(this->get_logger(), "  Frame IDs: %s -> %s", config_.base_frame_id_.c_str(), config_.odom_frame_id_.c_str());
-  RCLCPP_INFO(this->get_logger(), "  Min correspondences: %zu corners, %zu planars", core_config_.min_corner_correspondences_, core_config_.min_planar_correspondences_);
-  RCLCPP_INFO(this->get_logger(), "  Constant velocity model: %s", core_config_.use_constant_velocity_model_ ? "enabled" : "disabled");
+  RCLCPP_INFO(this->get_logger(), "  ICP iterations: %d, tolerance: %.6f", config_.max_icp_iterations_, config_.icp_tolerance_);
+  RCLCPP_INFO(this->get_logger(), "  Distance threshold: %.2f m", config_.icp_distance_threshold_);
+  RCLCPP_INFO(this->get_logger(), "  Use corners: %s, Use planars: %s", config_.use_corners_ ? "yes" : "no", config_.use_planars_ ? "yes" : "no");
 }
 
-void VineSLAMLidarOdometry::initializeCore()
+void VineSLAMLidarOdometryICP::initializeCore()
 {
-  try
-  {
-    lidar_odometry_ = std::make_unique<vineslam_core::LidarOdometry>(core_config_);
-    RCLCPP_INFO(this->get_logger(), "Core LiDAR odometry initialized");
-  }
-  catch (const std::exception& e)
-  {
-    RCLCPP_ERROR(this->get_logger(), "Failed to initialize core: %s", e.what());
-    throw;
-  }
+  // Initialize ICP instances
+  icp_corners_ = std::make_unique<vineslam_core::ICP<vineslam_core::Corner>>();
+  icp_corners_->setMaxIterations(config_.max_icp_iterations_);
+  icp_corners_->setTolerance(config_.icp_tolerance_);
+  icp_corners_->setThreshold(config_.icp_distance_threshold_);
+  icp_corners_->setRejectOutliersFlag(config_.reject_outliers_);
+
+  icp_planars_ = std::make_unique<vineslam_core::ICP<vineslam_core::Planar>>();
+  icp_planars_->setMaxIterations(config_.max_icp_iterations_);
+  icp_planars_->setTolerance(config_.icp_tolerance_);
+  icp_planars_->setThreshold(config_.icp_distance_threshold_);
+  icp_planars_->setRejectOutliersFlag(config_.reject_outliers_);
+
+  // Initialize occupancy maps for feature storage
+  vineslam_core::Parameters map_params;
+  map_params.gridmap_origin_x_ = -25.0f;
+  map_params.gridmap_origin_y_ = -25.0f;
+  map_params.gridmap_origin_z_ = -1.0f;
+  map_params.gridmap_resolution_ = 0.25f;
+  map_params.gridmap_width_ = 25.0f;
+  map_params.gridmap_lenght_ = 25.0f;
+  map_params.gridmap_height_ = 5.0f;
+
+  corner_map_ = std::make_unique<vineslam_core::OccupancyMap>(map_params, vineslam_core::Pose(), 1, 1, 1);
+  planar_map_ = std::make_unique<vineslam_core::OccupancyMap>(map_params, vineslam_core::Pose(), 1, 1, 1);
+
+  // Initialize pose at identity
+  accumulated_pose_ = vineslam_core::Pose();
+  previous_pose_ = vineslam_core::Pose();
+  velocity_ = vineslam_core::Pose();
+
+  RCLCPP_INFO(this->get_logger(), "ICP odometry core initialized");
 }
 
-void VineSLAMLidarOdometry::initializeRosInterface()
+void VineSLAMLidarOdometryICP::initializeRosInterface()
 {
   // Create subscribers
-  corners_sub_ = this->create_subscription<sensor_msgs::msg::PointCloud2>("vineslam/features/corners", config_.queue_size_, std::bind(&VineSLAMLidarOdometry::cornersCallback, this, std::placeholders::_1));
-  planars_sub_ = this->create_subscription<sensor_msgs::msg::PointCloud2>("vineslam/features/planars", config_.queue_size_, std::bind(&VineSLAMLidarOdometry::planarsCallback, this, std::placeholders::_1));
+  corners_sub_ = this->create_subscription<sensor_msgs::msg::PointCloud2>("vineslam/features/corners", 10, std::bind(&VineSLAMLidarOdometryICP::cornersCallback, this, std::placeholders::_1));
+
+  planars_sub_ = this->create_subscription<sensor_msgs::msg::PointCloud2>("vineslam/features/ground_plane", 10, std::bind(&VineSLAMLidarOdometryICP::planarsCallback, this, std::placeholders::_1));
 
   // Create publishers
-  odom_pub_ = this->create_publisher<nav_msgs::msg::Odometry>("vineslam/lidar_odom", config_.queue_size_);
-  pose_pub_ = this->create_publisher<geometry_msgs::msg::PoseStamped>("vineslam/lidar_odom/pose", config_.queue_size_);
-  stats_pub_ = this->create_publisher<std_msgs::msg::String>("vineslam/lidar_odom/stats", config_.queue_size_);
+  odom_pub_ = this->create_publisher<nav_msgs::msg::Odometry>("vineslam/lidar_odom", 10);
+  pose_pub_ = this->create_publisher<geometry_msgs::msg::PoseStamped>("vineslam/lidar_odom/pose", 10);
+  stats_pub_ = this->create_publisher<std_msgs::msg::String>("vineslam/lidar_odom/stats", 10);
 
   // Create TF broadcaster
-  if (config_.publish_tf_)
+  if (publish_tf_)
   {
     tf_broadcaster_ = std::make_unique<tf2_ros::TransformBroadcaster>(*this);
   }
 
   RCLCPP_INFO(this->get_logger(), "ROS2 interface initialized");
-  RCLCPP_INFO(this->get_logger(), "  Subscribed to: vineslam/features/corners");
-  RCLCPP_INFO(this->get_logger(), "  Subscribed to: vineslam/features/planars");
-  RCLCPP_INFO(this->get_logger(), "  Publishing to: vineslam/lidar_odom");
-  RCLCPP_INFO(this->get_logger(), "  TF publishing: %s", config_.publish_tf_ ? "enabled" : "disabled");
 }
 
 // ============================================================================
 // Callback Methods
 // ============================================================================
 
-void VineSLAMLidarOdometry::cornersCallback(const sensor_msgs::msg::PointCloud2::SharedPtr msg)
+void VineSLAMLidarOdometryICP::cornersCallback(const sensor_msgs::msg::PointCloud2::SharedPtr msg)
 {
-  if (!pointCloudToCorners(msg, latest_corners_))
+  if (!pointCloudToCorners(msg, current_corners_))
   {
     RCLCPP_WARN(this->get_logger(), "Failed to convert corners point cloud");
     return;
@@ -165,24 +155,12 @@ void VineSLAMLidarOdometry::cornersCallback(const sensor_msgs::msg::PointCloud2:
   latest_corners_time_ = msg->header.stamp;
   has_corners_ = true;
 
-  // Try to process if both features available and synchronized
-  if (has_corners_ && has_planars_)
-  {
-    double time_diff = std::abs((latest_corners_time_ - latest_planars_time_).seconds());
-    if (time_diff < config_.max_feature_time_diff_)
-    {
-      processOdometry();
-    }
-    else
-    {
-      RCLCPP_WARN_THROTTLE(this->get_logger(), *this->get_clock(), 1000, "Feature timestamps not synchronized: %.3fs difference", time_diff);
-    }
-  }
+  tryProcessOdometry();
 }
 
-void VineSLAMLidarOdometry::planarsCallback(const sensor_msgs::msg::PointCloud2::SharedPtr msg)
+void VineSLAMLidarOdometryICP::planarsCallback(const sensor_msgs::msg::PointCloud2::SharedPtr msg)
 {
-  if (!pointCloudToPlanars(msg, latest_planars_))
+  if (!pointCloudToPlanars(msg, current_planars_))
   {
     RCLCPP_WARN(this->get_logger(), "Failed to convert planars point cloud");
     return;
@@ -191,70 +169,213 @@ void VineSLAMLidarOdometry::planarsCallback(const sensor_msgs::msg::PointCloud2:
   latest_planars_time_ = msg->header.stamp;
   has_planars_ = true;
 
-  // Try to process if both features available and synchronized
-  if (has_corners_ && has_planars_)
-  {
-    double time_diff = std::abs((latest_corners_time_ - latest_planars_time_).seconds());
-    if (time_diff < config_.max_feature_time_diff_)
-    {
-      processOdometry();
-    }
-    else
-    {
-      RCLCPP_WARN_THROTTLE(this->get_logger(), *this->get_clock(), 1000, "Feature timestamps not synchronized: %.3fs difference", time_diff);
-    }
-  }
+  tryProcessOdometry();
 }
 
 // ============================================================================
 // Processing Methods
 // ============================================================================
 
-void VineSLAMLidarOdometry::processOdometry()
+void VineSLAMLidarOdometryICP::tryProcessOdometry()
+{
+  // Check if we have the required features
+  bool ready = false;
+  if (config_.use_corners_ && config_.use_planars_)
+  {
+    ready = has_corners_ && has_planars_;
+  }
+  else if (config_.use_corners_)
+  {
+    ready = has_corners_;
+  }
+  else if (config_.use_planars_)
+  {
+    ready = has_planars_;
+  }
+
+  if (!ready)
+    return;
+
+  // Check timestamp synchronization if using both
+  if (config_.use_corners_ && config_.use_planars_)
+  {
+    double time_diff = std::abs((latest_corners_time_ - latest_planars_time_).seconds());
+    if (time_diff > 0.05)  // 50ms threshold
+    {
+      RCLCPP_WARN_THROTTLE(this->get_logger(), *this->get_clock(), 1000, "Feature timestamps not synchronized: %.3fs difference", time_diff);
+      return;
+    }
+  }
+
+  processOdometry();
+}
+
+void VineSLAMLidarOdometryICP::processOdometry()
 {
   auto start_time = std::chrono::high_resolution_clock::now();
 
-  // Compute odometry
-  vineslam_core::LidarOdometryResult result;
-  bool success = lidar_odometry_->computeOdometry(latest_corners_, latest_planars_, result);
+  // Get timestamp (use the most recent)
+  rclcpp::Time timestamp = (latest_corners_time_ > latest_planars_time_) ? latest_corners_time_ : latest_planars_time_;
+
+  total_frames_++;
+
+  if (first_frame_)
+  {
+    // Store first frame features as target
+    updateTargetMaps();
+
+    // Reset flags
+    has_corners_ = false;
+    has_planars_ = false;
+
+    RCLCPP_INFO(this->get_logger(), "First frame stored (%zu corners, %zu planars)", current_corners_.size(), current_planars_.size());
+    return;
+  }
+
+  // Predict initial transformation using constant velocity model
+  vineslam_core::Tf initial_guess;
+  if (config_.use_constant_velocity_ && total_frames_ > 2)
+  {
+    // Use velocity estimate
+    std::array<float, 9> R_vel;
+    velocity_.toRotMatrix(R_vel);
+    std::array<float, 3> t_vel = { velocity_.x_, velocity_.y_, velocity_.z_ };
+    initial_guess = vineslam_core::Tf(R_vel, t_vel);
+  }
+  else
+  {
+    // Identity transformation
+    std::array<float, 9> R_id = { 1, 0, 0, 0, 1, 0, 0, 0, 1 };
+    std::array<float, 3> t_id = { 0, 0, 0 };
+    initial_guess = vineslam_core::Tf(R_id, t_id);
+  }
+
+  // Run ICP alignment
+  vineslam_core::Tf combined_transform;
+  float total_rms = 0.0f;
+  int num_alignments = 0;
+  bool success = false;
+
+  // Align corners
+  if (config_.use_corners_ && !current_corners_.empty() && !previous_corners_.empty())
+  {
+    icp_corners_->setInputTarget(corner_map_.get());
+    icp_corners_->setInputSource(current_corners_);
+
+    float corner_rms;
+    std::vector<vineslam_core::Corner> aligned_corners;
+
+    if (icp_corners_->align(initial_guess, corner_rms, aligned_corners))
+    {
+      vineslam_core::Tf corner_tf;
+      icp_corners_->getTransform(corner_tf);
+      combined_transform = corner_tf;
+      total_rms += corner_rms;
+      num_alignments++;
+      success = true;
+
+      RCLCPP_DEBUG(this->get_logger(), "Corner ICP: RMS=%.4f", corner_rms);
+    }
+    else
+    {
+      RCLCPP_WARN(this->get_logger(), "Corner ICP failed");
+    }
+  }
+
+  // Align planars
+  if (config_.use_planars_ && !current_planars_.empty() && !previous_planars_.empty())
+  {
+    icp_planars_->setInputTarget(planar_map_.get());
+    icp_planars_->setInputSource(current_planars_);
+
+    // Use corner result as initial guess if available
+    vineslam_core::Tf planar_guess = (num_alignments > 0) ? combined_transform : initial_guess;
+
+    float planar_rms;
+    std::vector<vineslam_core::Planar> aligned_planars;
+
+    if (icp_planars_->align(planar_guess, planar_rms, aligned_planars))
+    {
+      vineslam_core::Tf planar_tf;
+      icp_planars_->getTransform(planar_tf);
+
+      if (num_alignments > 0)
+      {
+        // Average the transformations (simple approach)
+        // In practice, you might want a more sophisticated fusion
+        combined_transform = planar_tf;  // For now, use planar result
+      }
+      else
+      {
+        combined_transform = planar_tf;
+      }
+
+      total_rms += planar_rms;
+      num_alignments++;
+      success = true;
+
+      RCLCPP_DEBUG(this->get_logger(), "Planar ICP: RMS=%.4f", planar_rms);
+    }
+    else
+    {
+      RCLCPP_WARN(this->get_logger(), "Planar ICP failed");
+    }
+  }
+
+  // Compute average RMS
+  float avg_rms = (num_alignments > 0) ? (total_rms / num_alignments) : 0.0f;
 
   // Update timing
   auto end_time = std::chrono::high_resolution_clock::now();
   auto duration = std::chrono::duration_cast<std::chrono::microseconds>(end_time - start_time);
   double processing_time = duration.count() / 1000.0;
-  updateProcessingStats(processing_time);
 
-  if (!success)
+  if (success)
   {
-    RCLCPP_WARN_THROTTLE(this->get_logger(), *this->get_clock(), 1000, "Odometry computation failed: insufficient correspondences");
+    // Extract incremental pose
+    vineslam_core::Pose incremental_pose(combined_transform.R_array_, combined_transform.t_array_);
 
-    // Reset flags
-    has_corners_ = false;
-    has_planars_ = false;
-    return;
-  }
+    // Update accumulated pose (compose transformations)
+    std::array<float, 9> R_acc;
+    accumulated_pose_.toRotMatrix(R_acc);
+    std::array<float, 3> t_acc = { accumulated_pose_.x_, accumulated_pose_.y_, accumulated_pose_.z_ };
+    vineslam_core::Tf tf_acc(R_acc, t_acc);
 
-  // Use the most recent timestamp
-  rclcpp::Time timestamp = (latest_corners_time_ > latest_planars_time_) ? latest_corners_time_ : latest_planars_time_;
+    vineslam_core::Tf new_accumulated = tf_acc * combined_transform;
+    accumulated_pose_ = vineslam_core::Pose(new_accumulated.R_array_, new_accumulated.t_array_);
 
-  // Publish results
-  if (shouldPublish())
-  {
-    publishOdometry(result, timestamp);
-    publishPose(result, timestamp);
+    // Update velocity estimate
+    velocity_ = incremental_pose;
 
-    if (config_.publish_tf_)
+    // Update statistics
+    successful_frames_++;
+    double alpha = (successful_frames_ > 100) ? 0.01 : (1.0 / successful_frames_);
+    avg_rms_error_ = (1.0 - alpha) * avg_rms_error_ + alpha * avg_rms;
+    avg_processing_time_ms_ = (1.0 - alpha) * avg_processing_time_ms_ + alpha * processing_time;
+
+    // Publish results
+    publishOdometry(accumulated_pose_, timestamp);
+    publishPose(accumulated_pose_, timestamp);
+
+    if (publish_tf_)
     {
-      publishTransform(result.accumulated_pose_, timestamp);
+      publishTransform(accumulated_pose_, timestamp);
     }
 
-    last_publish_time_ = this->now();
-  }
+    // Publish stats periodically
+    if (total_frames_ % 10 == 0)
+    {
+      publishStats();
+    }
 
-  // Publish stats periodically
-  if (config_.publish_stats_ && processed_frames_ % 10 == 0)
+    // Update target maps with current features
+    updateTargetMaps();
+
+    RCLCPP_INFO(this->get_logger(), "Frame %zu: dx=%.3f, dy=%.3f, dyaw=%.2f° | RMS=%.4f | Time=%.1fms", total_frames_, incremental_pose.x_, incremental_pose.y_, incremental_pose.Y_ * 180.0 / M_PI, avg_rms, processing_time);
+  }
+  else
   {
-    publishStats();
+    RCLCPP_WARN(this->get_logger(), "Odometry computation failed for frame %zu", total_frames_);
   }
 
   // Reset feature flags
@@ -262,36 +383,47 @@ void VineSLAMLidarOdometry::processOdometry()
   has_planars_ = false;
 }
 
+void VineSLAMLidarOdometryICP::updateTargetMaps()
+{
+  // Clear existing maps (fast - reuses allocated memory)
+  corner_map_->clear();
+  planar_map_->clear();
+
+  // Insert current features into maps using directInsert for speed
+  for (const auto& corner : current_corners_)
+  {
+    corner_map_->directInsert(corner);
+  }
+
+  for (const auto& planar : current_planars_)
+  {
+    planar_map_->directInsert(planar);
+  }
+
+  // Store as previous features
+  previous_corners_ = current_corners_;
+  previous_planars_ = current_planars_;
+
+  first_frame_ = false;
+}
+
 // ============================================================================
 // Publishing Methods
 // ============================================================================
 
-void VineSLAMLidarOdometry::publishOdometry(const vineslam_core::LidarOdometryResult& result, const rclcpp::Time& timestamp)
+void VineSLAMLidarOdometryICP::publishOdometry(const vineslam_core::Pose& pose, const rclcpp::Time& timestamp)
 {
   nav_msgs::msg::Odometry odom_msg;
 
   odom_msg.header.stamp = timestamp;
-  odom_msg.header.frame_id = config_.odom_frame_id_;
-  odom_msg.child_frame_id = config_.base_frame_id_;
+  odom_msg.header.frame_id = odom_frame_id_;
+  odom_msg.child_frame_id = base_frame_id_;
 
-  // Set pose
-  odom_msg.pose.pose = poseToGeometryMsg(result.accumulated_pose_);
+  odom_msg.pose.pose = poseToGeometryMsg(pose);
 
-  // Set covariance (simplified - based on correspondences and degeneracy)
-  float pos_var = 0.01f;   // 10cm standard deviation
-  float rot_var = 0.001f;  // ~1.8 degrees standard deviation
-
-  if (result.is_degenerate_)
-  {
-    pos_var *= 10.0f;  // Increase uncertainty for degenerate cases
-    rot_var *= 10.0f;
-  }
-
-  // Scale by correspondence quality
-  float correspondence_quality = static_cast<float>(result.corner_correspondences_ + result.planar_correspondences_) / (core_config_.min_corner_correspondences_ + core_config_.min_planar_correspondences_);
-  correspondence_quality = std::max(0.1f, std::min(1.0f, correspondence_quality));
-  pos_var /= correspondence_quality;
-  rot_var /= correspondence_quality;
+  // Simple covariance based on RMS error
+  float pos_var = std::max(0.01f, static_cast<float>(avg_rms_error_ * avg_rms_error_));
+  float rot_var = pos_var * 0.1f;
 
   odom_msg.pose.covariance[0] = pos_var;   // x
   odom_msg.pose.covariance[7] = pos_var;   // y
@@ -303,24 +435,24 @@ void VineSLAMLidarOdometry::publishOdometry(const vineslam_core::LidarOdometryRe
   odom_pub_->publish(odom_msg);
 }
 
-void VineSLAMLidarOdometry::publishPose(const vineslam_core::LidarOdometryResult& result, const rclcpp::Time& timestamp)
+void VineSLAMLidarOdometryICP::publishPose(const vineslam_core::Pose& pose, const rclcpp::Time& timestamp)
 {
   geometry_msgs::msg::PoseStamped pose_msg;
 
   pose_msg.header.stamp = timestamp;
-  pose_msg.header.frame_id = config_.odom_frame_id_;
-  pose_msg.pose = poseToGeometryMsg(result.accumulated_pose_);
+  pose_msg.header.frame_id = odom_frame_id_;
+  pose_msg.pose = poseToGeometryMsg(pose);
 
   pose_pub_->publish(pose_msg);
 }
 
-void VineSLAMLidarOdometry::publishTransform(const vineslam_core::Pose& pose, const rclcpp::Time& timestamp)
+void VineSLAMLidarOdometryICP::publishTransform(const vineslam_core::Pose& pose, const rclcpp::Time& timestamp)
 {
   geometry_msgs::msg::TransformStamped transform_msg;
 
   transform_msg.header.stamp = timestamp;
-  transform_msg.header.frame_id = config_.base_frame_id_;
-  transform_msg.child_frame_id = config_.odom_frame_id_;
+  transform_msg.header.frame_id = base_frame_id_;
+  transform_msg.child_frame_id = odom_frame_id_;
 
   // Create inverse transform (base_link -> odom)
   std::array<float, 9> rotation_matrix;
@@ -340,10 +472,23 @@ void VineSLAMLidarOdometry::publishTransform(const vineslam_core::Pose& pose, co
   tf_broadcaster_->sendTransform(transform_msg);
 }
 
-void VineSLAMLidarOdometry::publishStats()
+void VineSLAMLidarOdometryICP::publishStats()
 {
+  std::ostringstream json;
+  json << std::fixed << std::setprecision(3);
+  json << "{";
+  json << "\"total_frames\":" << total_frames_ << ",";
+  json << "\"successful_frames\":" << successful_frames_ << ",";
+  json << "\"failed_frames\":" << (total_frames_ - successful_frames_) << ",";
+  json << "\"success_rate\":" << (total_frames_ > 0 ? (double)successful_frames_ / total_frames_ : 0.0) << ",";
+  json << "\"avg_rms_error\":" << avg_rms_error_ << ",";
+  json << "\"avg_processing_time_ms\":" << avg_processing_time_ms_ << ",";
+  json << "\"current_corners\":" << current_corners_.size() << ",";
+  json << "\"current_planars\":" << current_planars_.size();
+  json << "}";
+
   std_msgs::msg::String stats_msg;
-  stats_msg.data = generateStatsJson();
+  stats_msg.data = json.str();
   stats_pub_->publish(stats_msg);
 }
 
@@ -351,19 +496,7 @@ void VineSLAMLidarOdometry::publishStats()
 // Utility Methods
 // ============================================================================
 
-bool VineSLAMLidarOdometry::shouldPublish() const
-{
-  if (last_publish_time_.nanoseconds() == 0)
-  {
-    return true;  // First publication
-  }
-
-  rclcpp::Time current_time = this->now();
-  double elapsed_seconds = (current_time - last_publish_time_).seconds();
-  return elapsed_seconds >= (1.0 / config_.max_publish_rate_);
-}
-
-bool VineSLAMLidarOdometry::pointCloudToCorners(const sensor_msgs::msg::PointCloud2::SharedPtr msg, std::vector<vineslam_core::Corner>& corners)
+bool VineSLAMLidarOdometryICP::pointCloudToCorners(const sensor_msgs::msg::PointCloud2::SharedPtr msg, std::vector<vineslam_core::Corner>& corners)
 {
   try
   {
@@ -393,7 +526,7 @@ bool VineSLAMLidarOdometry::pointCloudToCorners(const sensor_msgs::msg::PointClo
   }
 }
 
-bool VineSLAMLidarOdometry::pointCloudToPlanars(const sensor_msgs::msg::PointCloud2::SharedPtr msg, std::vector<vineslam_core::Planar>& planars)
+bool VineSLAMLidarOdometryICP::pointCloudToPlanars(const sensor_msgs::msg::PointCloud2::SharedPtr msg, std::vector<vineslam_core::Planar>& planars)
 {
   try
   {
@@ -402,14 +535,13 @@ bool VineSLAMLidarOdometry::pointCloudToPlanars(const sensor_msgs::msg::PointClo
     sensor_msgs::PointCloud2Iterator<float> iter_x(*msg, "x");
     sensor_msgs::PointCloud2Iterator<float> iter_y(*msg, "y");
     sensor_msgs::PointCloud2Iterator<float> iter_z(*msg, "z");
-    sensor_msgs::PointCloud2Iterator<float> iter_intensity(*msg, "intensity");
 
     int planar_id = 0;
-    for (; iter_x != iter_x.end(); ++iter_x, ++iter_y, ++iter_z, ++iter_intensity, ++planar_id)
+    for (; iter_x != iter_x.end(); ++iter_x, ++iter_y, ++iter_z, ++planar_id)
     {
       if (std::isfinite(*iter_x) && std::isfinite(*iter_y) && std::isfinite(*iter_z))
       {
-        vineslam_core::Point point(*iter_x, *iter_y, *iter_z, *iter_intensity);
+        vineslam_core::Point point(*iter_x, *iter_y, *iter_z);
         planars.emplace_back(point, 0, planar_id);
       }
     }
@@ -423,63 +555,19 @@ bool VineSLAMLidarOdometry::pointCloudToPlanars(const sensor_msgs::msg::PointClo
   }
 }
 
-geometry_msgs::msg::Pose VineSLAMLidarOdometry::poseToGeometryMsg(const vineslam_core::Pose& pose)
+geometry_msgs::msg::Pose VineSLAMLidarOdometryICP::poseToGeometryMsg(const vineslam_core::Pose& pose)
 {
   geometry_msgs::msg::Pose pose_msg;
 
-  // Set position
   pose_msg.position.x = pose.x_;
   pose_msg.position.y = pose.y_;
   pose_msg.position.z = pose.z_;
 
-  // Convert RPY to quaternion
   tf2::Quaternion quat;
   quat.setRPY(pose.R_, pose.P_, pose.Y_);
   pose_msg.orientation = tf2::toMsg(quat);
 
   return pose_msg;
-}
-
-std::string VineSLAMLidarOdometry::generateStatsJson() const
-{
-  auto stats = lidar_odometry_->getStats();
-
-  std::ostringstream json;
-  json << std::fixed << std::setprecision(3);
-  json << "{";
-  json << "\"total_frames\":" << stats.total_frames_processed_ << ",";
-  json << "\"successful_frames\":" << stats.successful_frames_ << ",";
-  json << "\"failed_frames\":" << stats.failed_frames_ << ",";
-  json << "\"success_rate\":" << (stats.total_frames_processed_ > 0 ? (double)stats.successful_frames_ / stats.total_frames_processed_ : 0.0) << ",";
-  json << "\"avg_corner_correspondences\":" << stats.avg_corner_correspondences_ << ",";
-  json << "\"avg_planar_correspondences\":" << stats.avg_planar_correspondences_ << ",";
-  json << "\"avg_optimization_time_ms\":" << stats.avg_optimization_time_ms_ << ",";
-  json << "\"avg_total_time_ms\":" << stats.avg_total_time_ms_ << ",";
-  json << "\"degenerate_frames\":" << stats.degenerate_frames_ << ",";
-  json << "\"ros_processing_time_ms\":" << avg_processing_time_ms_;
-  json << "}";
-
-  return json.str();
-}
-
-void VineSLAMLidarOdometry::updateProcessingStats(double processing_time)
-{
-  processed_frames_++;
-
-  double alpha = (processed_frames_ > 100) ? 0.01 : (1.0 / processed_frames_);
-  avg_processing_time_ms_ = (1.0 - alpha) * avg_processing_time_ms_ + alpha * processing_time;
-}
-
-void VineSLAMLidarOdometry::logProcessingInfo(const vineslam_core::LidarOdometryResult& result)
-{
-  auto stats = lidar_odometry_->getStats();
-
-  RCLCPP_INFO(this->get_logger(), "========================================");
-  RCLCPP_INFO(this->get_logger(), "Frames: %zu | Success: %.1f%%", stats.total_frames_processed_, (stats.total_frames_processed_ > 0 ? 100.0 * stats.successful_frames_ / stats.total_frames_processed_ : 0.0));
-  RCLCPP_INFO(this->get_logger(), "Correspondences: %.0f corners, %.0f planars", stats.avg_corner_correspondences_, stats.avg_planar_correspondences_);
-  RCLCPP_INFO(this->get_logger(), "Latest increment: dx=%.3f, dy=%.3f, dyaw=%.3f°%s", result.incremental_pose_.x_, result.incremental_pose_.y_, result.incremental_pose_.Y_ * 180.0 / M_PI, result.is_degenerate_ ? " [DEGENERATE]" : "");
-  RCLCPP_INFO(this->get_logger(), "Timing: opt=%.1fms, total=%.1fms", stats.avg_optimization_time_ms_, avg_processing_time_ms_);
-  RCLCPP_INFO(this->get_logger(), "========================================");
 }
 
 }  // namespace vineslam_ros
@@ -494,12 +582,12 @@ int main(int argc, char** argv)
 
   try
   {
-    auto node = std::make_shared<vineslam_ros::VineSLAMLidarOdometry>();
+    auto node = std::make_shared<vineslam_ros::VineSLAMLidarOdometryICP>();
     rclcpp::spin(node);
   }
   catch (const std::exception& e)
   {
-    RCLCPP_ERROR(rclcpp::get_logger("vineslam_lidar_odometry"), "Fatal exception: %s", e.what());
+    RCLCPP_ERROR(rclcpp::get_logger("vineslam_lidar_odometry_icp"), "Fatal exception: %s", e.what());
     return 1;
   }
 
