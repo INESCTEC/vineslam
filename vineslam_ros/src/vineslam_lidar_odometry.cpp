@@ -34,8 +34,8 @@ void VineSLAMLidarOdometryICP::loadParameters()
   RCLCPP_INFO(this->get_logger(), "Loading ICP odometry parameters...");
 
   // Frame IDs
-  this->declare_parameter("odom_frame_id", odom_frame_id_);
-  this->get_parameter("odom_frame_id", odom_frame_id_);
+  this->declare_parameter("lidar_odom_frame_id", odom_frame_id_);
+  this->get_parameter("lidar_odom_frame_id", odom_frame_id_);
 
   this->declare_parameter("base_frame_id", base_frame_id_);
   this->get_parameter("base_frame_id", base_frame_id_);
@@ -251,7 +251,7 @@ void VineSLAMLidarOdometryICP::processOdometry()
   }
 
   // Run ICP alignment
-  vineslam_core::Tf combined_transform;
+  vineslam_core::Tf combined_transform = initial_guess;
   float total_rms = 0.0f;
   int num_alignments = 0;
   bool success = false;
@@ -283,44 +283,30 @@ void VineSLAMLidarOdometryICP::processOdometry()
   }
 
   // Align planars
-  if (config_.use_planars_ && !current_planars_.empty() && !previous_planars_.empty())
-  {
-    icp_planars_->setInputTarget(planar_map_.get());
-    icp_planars_->setInputSource(current_planars_);
-
-    // Use corner result as initial guess if available
-    vineslam_core::Tf planar_guess = (num_alignments > 0) ? combined_transform : initial_guess;
-
-    float planar_rms;
-    std::vector<vineslam_core::Planar> aligned_planars;
-
-    if (icp_planars_->align(planar_guess, planar_rms, aligned_planars))
-    {
-      vineslam_core::Tf planar_tf;
-      icp_planars_->getTransform(planar_tf);
-
-      if (num_alignments > 0)
-      {
-        // Average the transformations (simple approach)
-        // In practice, you might want a more sophisticated fusion
-        combined_transform = planar_tf;  // For now, use planar result
-      }
-      else
-      {
-        combined_transform = planar_tf;
-      }
-
-      total_rms += planar_rms;
-      num_alignments++;
-      success = true;
-
-      RCLCPP_DEBUG(this->get_logger(), "Planar ICP: RMS=%.4f", planar_rms);
-    }
-    else
-    {
-      RCLCPP_WARN(this->get_logger(), "Planar ICP failed");
-    }
-  }
+  // if (config_.use_planars_ && !current_planars_.empty() && !previous_planars_.empty())
+  // {
+  //   icp_planars_->setInputTarget(planar_map_.get());
+  //   icp_planars_->setInputSource(current_planars_);
+  //
+  //   float planar_rms;
+  //   std::vector<vineslam_core::Planar> aligned_planars;
+  //
+  //   if (icp_planars_->align(initial_guess, planar_rms, aligned_planars))
+  //   {
+  //     vineslam_core::Tf planar_tf;
+  //     icp_planars_->getTransform(planar_tf);
+  //     combined_transform = planar_tf;
+  //     total_rms += planar_rms;
+  //     num_alignments++;
+  //     success = true;
+  //
+  //     RCLCPP_DEBUG(this->get_logger(), "Planar ICP: RMS=%.4f", planar_rms);
+  //   }
+  //   else
+  //   {
+  //     RCLCPP_WARN(this->get_logger(), "Planar ICP failed");
+  //   }
+  // }
 
   // Compute average RMS
   float avg_rms = (num_alignments > 0) ? (total_rms / num_alignments) : 0.0f;
@@ -360,12 +346,6 @@ void VineSLAMLidarOdometryICP::processOdometry()
     if (publish_tf_)
     {
       publishTransform(accumulated_pose_, timestamp);
-    }
-
-    // Publish stats periodically
-    if (total_frames_ % 10 == 0)
-    {
-      publishStats();
     }
 
     // Update target maps with current features

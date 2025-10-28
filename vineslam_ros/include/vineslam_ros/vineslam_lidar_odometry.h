@@ -37,8 +37,8 @@ namespace vineslam_ros
 struct ICPOdometryConfig
 {
   // ICP parameters
-  int max_icp_iterations_ = 50;         ///< Maximum iterations for ICP
-  float icp_tolerance_ = 1e-2;          ///< Convergence tolerance
+  int max_icp_iterations_ = 100;        ///< Maximum iterations for ICP
+  float icp_tolerance_ = 1e-3;          ///< Convergence tolerance
   float icp_distance_threshold_ = 0.5;  ///< Maximum correspondence distance
   bool reject_outliers_ = true;         ///< Enable outlier rejection
 
@@ -51,7 +51,7 @@ struct ICPOdometryConfig
   float map_max_range_ = 50.0f;  ///< Maximum range for features
 
   // Motion model
-  bool use_constant_velocity_ = true;  ///< Enable velocity prediction
+  bool use_constant_velocity_ = false;  ///< Enable velocity prediction
 };
 
 /**

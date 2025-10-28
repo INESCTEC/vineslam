@@ -100,16 +100,15 @@ public:
     Tf tf_res(R_array_, t_array_);
     Tf tf_delta = tf.inverse() * tf_res;
     Pose delta_p(tf_delta.R_array_, tf_delta.t_array_);
-    //    if (std::fabs(delta_p.x_) > 0.5 || std::fabs(delta_p.y_) > 0.5 || std::fabs(delta_p.z_) > 0.5 ||
-    //        std::fabs(delta_p.R_) > 0.85 || std::fabs(delta_p.P_) > 0.85 || std::fabs(delta_p.Y_) > 0.85)
-    //    {
-    //#if VERBOSE == 1
-    //      std::cout << "WARNING ICP::align: Huge jump detected on ICP - considering "
-    //                   "iteration as invalid..."
-    //                << std::endl;
-    //#endif
-    //      return false;
-    //    }
+    if (std::fabs(delta_p.x_) > 0.5 || std::fabs(delta_p.y_) > 0.5 || std::fabs(delta_p.z_) > 0.5 || std::fabs(delta_p.R_) > 0.85 || std::fabs(delta_p.P_) > 0.85 || std::fabs(delta_p.Y_) > 0.85)
+    {
+      //#if VERBOSE == 1
+      std::cout << "WARNING ICP::align: Huge jump detected on ICP - considering "
+                   "iteration as invalid..."
+                << std::endl;
+      //#endif
+      return false;
+    }
 
     // Compute aligned point cloud
     aligned.resize(source_vec_.size());
@@ -219,7 +218,6 @@ private:
     // Arrays to all the correspondences errors
     error_vec_.clear();  // clear error array
 
-    std::cout << "[DEBUG] - Target " << target_->getPlanars().size() << ", " << target_->getCorners().size() << "\n" << std::flush;
     for (const auto& m_feature : source_vec_)
     {
       // Convert feature into the target reference frame using current [R|t] solution
