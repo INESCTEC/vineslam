@@ -98,6 +98,7 @@ bool OccupancyMapParser::parseFile(OccupancyMap* grid_map)
   int landmark_id;
   Corner corner;
   Planar planar;
+  Point ground_pt;
   // ImageFeature surf_feature;
   SemiPlane semi_plane;
   Point pt;
@@ -174,7 +175,7 @@ bool OccupancyMapParser::parseFile(OccupancyMap* grid_map)
           state = 7;
         }
         else if (tag == closeTag(PLANARF))
-          state = 0;
+          state = 8;
         break;
       case 7:  // read a new planar
         if (tag == openTag(X_COORDINATE))
@@ -197,6 +198,34 @@ bool OccupancyMapParser::parseFile(OccupancyMap* grid_map)
         {
           (*grid_map).directInsert(planar);
           state = 6;
+        }
+        break;
+      case 8:  // check if we're going to read or not a new ground point
+        if (tag == openTag(GTAG))
+        {
+          ground_pt = Point();
+          state = 9;
+        }
+        else if (tag == closeTag(GROUNDF))
+          state = 0;
+        break;
+      case 9:  // read a new ground point
+        if (tag == openTag(X_COORDINATE))
+        {
+          ground_pt.x_ = getFloat(line);
+        }
+        else if (tag == openTag(Y_COORDINATE))
+        {
+          ground_pt.y_ = getFloat(line);
+        }
+        else if (tag == openTag(Z_COORDINATE))
+        {
+          ground_pt.z_ = getFloat(line);
+        }
+        else if (tag == closeTag(GTAG))
+        {
+          (*grid_map).directInsert(ground_pt);
+          state = 8;
         }
         break;
       case 11:  // we will start to read a plane

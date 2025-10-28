@@ -52,6 +52,9 @@
 // Planars
 #define PLANARF "planar_features"
 #define PTAG "p"
+// Planars
+#define GROUNDF "ground_features"
+#define GTAG "g"
 // SURF features
 #define SURFF "surf_features"
 #define STAG "s"

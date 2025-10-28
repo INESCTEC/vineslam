@@ -163,9 +163,62 @@ void VineSLAMLocalization::loadParameters()
   this->declare_parameter("localization.initialization_type", 0);
   this->get_parameter("localization.initialization_type", core_params_.initialization_type_);
 
-  RCLCPP_INFO(this->get_logger(), "Parameters loaded successfully");
-  RCLCPP_INFO(this->get_logger(), "LiDAR localization: %s", lidar_config_.use_lidar_ ? "ENABLED" : "DISABLED");
-  RCLCPP_INFO(this->get_logger(), "Feature mapping: %s", config_.enable_mapping_ ? "ENABLED" : "DISABLED");
+  // Frame IDs
+  RCLCPP_INFO(this->get_logger(), "world_frame_id: %s", core_params_.world_frame_id_.c_str());
+  RCLCPP_INFO(this->get_logger(), "base_frame_id: %s", core_params_.base_frame_id_.c_str());
+  RCLCPP_INFO(this->get_logger(), "imu_frame_id: %s", core_params_.imu_frame_id_.c_str());
+  RCLCPP_INFO(this->get_logger(), "gps_frame_id: %s", core_params_.gps_frame_id_.c_str());
+
+  // Particle Filter Configuration
+  RCLCPP_INFO(this->get_logger(), "num_particles: %zu", pf_config_.num_particles_);
+  RCLCPP_INFO(this->get_logger(), "min_translation_update: %f", pf_config_.min_translation_update_);
+  RCLCPP_INFO(this->get_logger(), "min_rotation_update: %f", pf_config_.min_rotation_update_);
+
+  // Motion Model Noise Parameters
+  RCLCPP_INFO(this->get_logger(), "motion_model.sigma_xx: %f", pf_config_.motion_2d_config_.sigma_xx_);
+  RCLCPP_INFO(this->get_logger(), "motion_model.sigma_yy: %f", pf_config_.motion_2d_config_.sigma_yy_);
+  RCLCPP_INFO(this->get_logger(), "motion_model.sigma_zz: %f", pf_config_.motion_2d_config_.sigma_zz_);
+  RCLCPP_INFO(this->get_logger(), "motion_model.sigma_xy: %f", pf_config_.motion_2d_config_.sigma_xy_);
+  RCLCPP_INFO(this->get_logger(), "motion_model.sigma_yaw_yaw: %f", pf_config_.motion_2d_config_.sigma_yaw_yaw_);
+  RCLCPP_INFO(this->get_logger(), "motion_model.sigma_yaw_trans: %f", pf_config_.motion_2d_config_.sigma_yaw_trans_);
+  RCLCPP_INFO(this->get_logger(), "motion_model.sigma_roll: %f", pf_config_.motion_2d_config_.sigma_roll_);
+  RCLCPP_INFO(this->get_logger(), "motion_model.sigma_pitch: %f", pf_config_.motion_2d_config_.sigma_pitch_);
+
+  // GNSS Configuration
+  RCLCPP_INFO(this->get_logger(), "gnss.datum_latitude: %f", gnss_config_.datum_latitude_);
+  RCLCPP_INFO(this->get_logger(), "gnss.datum_longitude: %f", gnss_config_.datum_longitude_);
+  RCLCPP_INFO(this->get_logger(), "gnss.datum_altitude: %f", gnss_config_.datum_altitude_);
+  RCLCPP_INFO(this->get_logger(), "gnss.use_gnss: %s", gnss_config_.use_gnss_ ? "true" : "false");
+  RCLCPP_INFO(this->get_logger(), "gnss.use_heading: %s", gnss_config_.use_heading_ ? "true" : "false");
+  RCLCPP_INFO(this->get_logger(), "gnss.heading_offset: %f", gnss_config_.heading_offset_);
+
+  // IMU Configuration
+  RCLCPP_INFO(this->get_logger(), "imu.use_gyro: %s", imu_config_.use_gyro_ ? "true" : "false");
+  RCLCPP_INFO(this->get_logger(), "imu.use_imu: %s", imu_config_.use_imu_ ? "true" : "false");
+
+  // LiDAR Measurement Model Configuration
+  RCLCPP_INFO(this->get_logger(), "lidar.use_lidar: %s", lidar_config_.use_lidar_ ? "true" : "false");
+  RCLCPP_INFO(this->get_logger(), "lidar.use_gpu: %s", lidar_config_.use_gpu_ ? "true" : "false");
+
+  // Topological Map Parameters
+  RCLCPP_INFO(this->get_logger(), "topological_map.folder: %s", core_params_.topological_map_folder_.c_str());
+  RCLCPP_INFO(this->get_logger(), "topological_map.dimensions.x: %f", core_params_.topological_map_dim_x_);
+  RCLCPP_INFO(this->get_logger(), "topological_map.dimensions.y: %f", core_params_.topological_map_dim_y_);
+  RCLCPP_INFO(this->get_logger(), "topological_map.dimensions.square_size: %f", core_params_.topological_map_dim_square_size_);
+  RCLCPP_INFO(this->get_logger(), "grid_map.origin.z: %f", core_params_.gridmap_origin_z_);
+  RCLCPP_INFO(this->get_logger(), "grid_map.height: %f", core_params_.gridmap_height_);
+  RCLCPP_INFO(this->get_logger(), "grid_map.resolution: %f", core_params_.gridmap_resolution_);
+
+  // Derived paths
+  RCLCPP_INFO(this->get_logger(), "topological_map.input_file: %s", core_params_.topological_map_input_file_.c_str());
+  RCLCPP_INFO(this->get_logger(), "map.output_folder: %s", core_params_.map_output_folder_.c_str());
+  RCLCPP_INFO(this->get_logger(), "grid_map.files_folder: %s", core_params_.grid_map_files_folder_.c_str());
+
+  // Feature Mapper Configuration
+  RCLCPP_INFO(this->get_logger(), "mapping.enable_mapping: %s", config_.enable_mapping_ ? "true" : "false");
+
+  // Localization-only Mode Configuration
+  RCLCPP_INFO(this->get_logger(), "localization.initialization_type: %d", core_params_.initialization_type_);
 }
 
 VineSLAMLocalization::~VineSLAMLocalization()
@@ -294,8 +347,8 @@ void VineSLAMLocalization::loadTopologicalMap()
 
       // Initialize topological map
       map_->polar2Enu(geodetic_converter_.get());
-      map_->init_function_called_ = true;
       map_->init(0.0, map_interface_.get(), true);
+      map_->init_function_called_ = true;
 
       // Get indexes of nodes saved into files
       std::ifstream infile(core_params_.grid_map_files_folder_ + "saved_nodes.txt");
@@ -759,12 +812,17 @@ void VineSLAMLocalization::odomCallback(const nav_msgs::msg::Odometry::SharedPtr
     // Delete topological nodes far away to the robot
     std::vector<vineslam_core::vertex_t> nodes_to_delete;
     map_->deactivateNodes(particle_filter_->getEstimatedPose(), nodes_to_delete);
-    map_->deallocateNodes(nodes_to_delete, true);
+    std::thread deallocate_nodes_th(&vineslam_core::TopologicalMap::deallocateNodes, map_.get(), nodes_to_delete, true);
+    deallocate_nodes_th.detach();
 
-    // Update timing statistics
+    // Update and publish timing statistics
     auto end_time = std::chrono::high_resolution_clock::now();
     auto duration = std::chrono::duration_cast<std::chrono::microseconds>(end_time - start_time);
     last_processing_time_ = duration.count() / 1000.0;
+    if (config_.publish_stats_)
+    {
+      publishStats();
+    }
   }
   else
   {
@@ -1005,11 +1063,6 @@ void VineSLAMLocalization::performLocalizationUpdate(vineslam_core::Pose current
   if (config_.publish_particles_)
   {
     publishParticles(timestamp);
-  }
-
-  if (config_.publish_stats_)
-  {
-    publishStats();
   }
 
   // Update state

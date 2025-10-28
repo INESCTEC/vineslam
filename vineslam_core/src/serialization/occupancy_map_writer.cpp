@@ -74,6 +74,7 @@ void OccupancyMapWriter::writeToFile(OccupancyMap* grid_map, const Parameters& p
 
         std::vector<Corner>* l_corners = layer.second(i, j).data->corner_features_;
         std::vector<Planar>* l_planars = layer.second(i, j).data->planar_features_;
+        std::vector<Point>* l_ground_points = layer.second(i, j).data->ground_plane_features_;
 
         // Check if cell is empty: we have to check first is the pointers to the arrays are valid :-)
         bool is_empty = true;
@@ -87,6 +88,13 @@ void OccupancyMapWriter::writeToFile(OccupancyMap* grid_map, const Parameters& p
         if (l_planars != nullptr)
         {
           if (!l_planars->empty())
+          {
+            is_empty = false;
+          }
+        }
+        if (l_ground_points != nullptr)
+        {
+          if (!l_ground_points->empty())
           {
             is_empty = false;
           }
@@ -164,6 +172,24 @@ void OccupancyMapWriter::writeToFile(OccupancyMap* grid_map, const Parameters& p
           }
         }
         xmlfile << TAB << TAB << close(PLANARF) << ENDL;
+
+        // Ground plane points
+        xmlfile << TAB << TAB << open(GROUNDF) << ENDL;
+        if (l_ground_points == nullptr)
+        {
+        }
+        else
+        {
+          for (const auto& ground_pt : *l_ground_points)
+          {
+            xmlfile << TAB << TAB << TAB << open(GTAG) << ENDL;
+            xmlfile << TAB << TAB << TAB << TAB << open(X_COORDINATE) << ground_pt.x_ << close(X_COORDINATE) << ENDL;
+            xmlfile << TAB << TAB << TAB << TAB << open(Y_COORDINATE) << ground_pt.y_ << close(Y_COORDINATE) << ENDL;
+            xmlfile << TAB << TAB << TAB << TAB << open(Z_COORDINATE) << ground_pt.z_ << close(Z_COORDINATE) << ENDL;
+            xmlfile << TAB << TAB << TAB << close(GTAG) << ENDL;
+          }
+        }
+        xmlfile << TAB << TAB << close(GROUNDF) << ENDL;
 
         // Low level image features
         // xmlfile << TAB << TAB << open(SURFF) << ENDL;
