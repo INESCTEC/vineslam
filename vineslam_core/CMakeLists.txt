@@ -11,29 +11,11 @@ if(CMAKE_COMPILER_IS_GNUCXX OR CMAKE_CXX_COMPILER_ID MATCHES "Clang")
   add_compile_options(-Wall -Wextra -Wpedantic)
 endif()
 
-# Check for CUDA support
-include(CheckLanguage)
-check_language(CUDA)
-
 # General packages
 find_package(ament_cmake REQUIRED)
 find_package(Eigen3 REQUIRED)
 find_package(Boost REQUIRED COMPONENTS system filesystem)
 find_package(OpenCV REQUIRED)
-
-# CUDA packages (optional)
-set(USE_CUDA FALSE)
-if(CMAKE_CUDA_COMPILER)
-  enable_language(CUDA)
-  find_package(CUDAToolkit REQUIRED)
-  set(CMAKE_CUDA_STANDARD 17)
-  set(CMAKE_CUDA_STANDARD_REQUIRED ON)
-  set(USE_CUDA TRUE)
-  add_definitions(-DUSE_CUDA)
-  message(STATUS "CUDA support enabled")
-else()
-  message(STATUS "CUDA not found - building without GPU acceleration")
-endif()
 
 # Include directories
 include_directories(include)
@@ -95,12 +77,6 @@ set(VINESLAM_CORE_SOURCES
   src/utils/timer.cpp
 )
 
-# CUDA source files (optional)
-set(VINESLAM_CUDA_SOURCES
-  src/kernels/particle_filter.cu
-  src/kernels/ransac.cu
-)
-
 # Create main library
 add_library(${PROJECT_NAME} ${VINESLAM_CORE_SOURCES})
 
@@ -117,47 +93,6 @@ target_link_libraries(${PROJECT_NAME}
   ${OpenCV_LIBS}
   Boost::system
   Boost::filesystem
-)
-
-# Add CUDA library if available
-if(USE_CUDA)
-  # Create CUDA library
-  add_library(${PROJECT_NAME}_cuda STATIC ${VINESLAM_CUDA_SOURCES})
-  
-  # Set CUDA properties
-  set_target_properties(${PROJECT_NAME}_cuda PROPERTIES
-    CUDA_SEPARABLE_COMPILATION ON
-    CUDA_ARCHITECTURES "50;60;61;70;75;80;86"
-  )
-  
-  # Link CUDA library to main library - using plain syntax
-  target_link_libraries(${PROJECT_NAME}
-    ${PROJECT_NAME}_cuda
-    CUDA::cudart
-    CUDA::cublas
-  )
-  
-  # Export CUDA library
-  ament_export_targets(export_${PROJECT_NAME}_cuda HAS_LIBRARY_TARGET)
-  
-  # Install CUDA library
-  install(TARGETS ${PROJECT_NAME}_cuda
-    EXPORT export_${PROJECT_NAME}_cuda
-    ARCHIVE DESTINATION lib
-    LIBRARY DESTINATION lib
-    RUNTIME DESTINATION bin
-  )
-  
-  # Add GPU-specific source if CUDA available
-  target_sources(${PROJECT_NAME} PRIVATE
-    src/algorithms/filters/ransac_gpu.cpp
-  )
-endif()
-
-# Compiler definitions
-target_compile_definitions(${PROJECT_NAME}
-  PRIVATE
-    $<$<BOOL:${USE_CUDA}>:USE_CUDA>
 )
 
 # Set target properties for main library
