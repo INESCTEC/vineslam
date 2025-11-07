@@ -442,6 +442,134 @@ void VineSLAMLocalization::publishLocalizationState() const
   vineslam_state_publisher_->publish(state_msg);
 }
 
+std_msgs::msg::ColorRGBA VineSLAMLocalization::getCorrespondenceColor(float distance) const
+{
+  std_msgs::msg::ColorRGBA color;
+  color.a = 1.0;
+
+  if (distance < 0.1f)
+  {
+    // Green - good correspondence
+    color.r = 0.0f;
+    color.g = 1.0f;
+    color.b = 0.0f;
+  }
+  else if (distance < 0.3f)
+  {
+    // Yellow - medium
+    color.r = 1.0f;
+    color.g = 1.0f;
+    color.b = 0.0f;
+  }
+  else
+  {
+    // Red - bad/outlier
+    color.r = 1.0f;
+    color.g = 0.0f;
+    color.b = 0.0f;
+  }
+
+  return color;
+}
+
+void VineSLAMLocalization::publishCorrespondences(const rclcpp::Time& timestamp)
+{
+  try
+  {
+    // Get best particle
+    vineslam_core::Pose best_particle = particle_filter_->getBestParticlePose();
+    // vineslam_core::Pose best_particle = particle_filter_->getEstimatedPose();
+
+    // Create marker array for correspondences
+    visualization_msgs::msg::MarkerArray marker_array;
+
+    // First, delete all previous markers
+    visualization_msgs::msg::Marker delete_marker;
+    delete_marker.header.stamp = timestamp;
+    delete_marker.header.frame_id = core_params_.world_frame_id_;
+    delete_marker.ns = "correspondences";
+    delete_marker.id = 0;
+    delete_marker.action = visualization_msgs::msg::Marker::DELETEALL;
+    marker_array.markers.push_back(delete_marker);
+
+    // Process each corner to find correspondences (same logic as particle filter)
+    int marker_id = 0;
+    int n_corr = 0;
+    float total_dist = 0.0f;
+
+    for (const auto& corner : latest_corners_)
+    {
+      // Transform feature to map reference frame
+      vineslam_core::Point X = corner.pos_ * best_particle.toTf();
+
+      // Get neighbor features from map
+      std::vector<vineslam_core::Corner> map_corners = map_->getCorners(X.x_, X.y_, X.z_);
+
+      // Find best correspondence
+      float max_dist = 4.0;
+      float best_dist_sq = max_dist * max_dist;
+      bool found = false;
+      vineslam_core::Point best_map_point;
+
+      for (const auto& map_corner : map_corners)
+      {
+        float dx = X.x_ - map_corner.pos_.x_;
+        float dy = X.y_ - map_corner.pos_.y_;
+        float dz = X.z_ - map_corner.pos_.z_;
+        float dist_sq = dx * dx + dy * dy + dz * dz;
+
+        if (dist_sq < best_dist_sq)
+        {
+          best_dist_sq = dist_sq;
+          found = true;
+          best_map_point = map_corner.pos_;
+        }
+      }
+
+      // If correspondence found, create visualization marker
+      if (found)
+      {
+        float distance = std::sqrt(best_dist_sq);
+
+        // Create sphere marker at observed corner position (transformed)
+        visualization_msgs::msg::Marker sphere;
+        sphere.header.stamp = timestamp;
+        sphere.header.frame_id = core_params_.world_frame_id_;
+        sphere.ns = "correspondences";
+        sphere.id = marker_id++;
+        sphere.type = visualization_msgs::msg::Marker::SPHERE;
+        sphere.action = visualization_msgs::msg::Marker::ADD;
+
+        sphere.pose.position.x = X.x_;
+        sphere.pose.position.y = X.y_;
+        sphere.pose.position.z = X.z_;
+        sphere.pose.orientation.w = 1.0;
+
+        sphere.scale.x = 0.15;  // 15cm diameter
+        sphere.scale.y = 0.15;
+        sphere.scale.z = 0.15;
+
+        sphere.color = getCorrespondenceColor(distance);
+
+        marker_array.markers.push_back(sphere);
+
+        n_corr++;
+        total_dist += best_dist_sq;
+      }
+    }
+
+    // Publish markers
+    correspondences_publisher_->publish(marker_array);
+
+    // Log statistics (same as particle filter)
+    RCLCPP_DEBUG(this->get_logger(), "Best particle correspondences: (%zu corners, %d matched, avg_dist: %.3f)", latest_corners_.size(), n_corr, n_corr > 0 ? std::sqrt(total_dist / n_corr) : 0.0f);
+  }
+  catch (const std::exception& e)
+  {
+    RCLCPP_ERROR(this->get_logger(), "Error publishing correspondences: %s", e.what());
+  }
+}
+
 // ============================================================================
 // INTERACTIVE MARKERS
 // ============================================================================

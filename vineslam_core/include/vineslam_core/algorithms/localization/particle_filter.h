@@ -188,6 +188,13 @@ public:
   Pose getEstimatedPose() const;
 
   /**
+   * @brief Get current pose estimate (best of particles)
+   *
+   * @return Estimated robot pose using best particle
+   */
+  Pose getBestParticlePose() const;
+
+  /**
    * @brief Get pose estimate with uncertainty
    *
    * @param pose Output: estimated pose

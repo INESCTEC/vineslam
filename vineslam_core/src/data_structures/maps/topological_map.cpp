@@ -1439,6 +1439,11 @@ bool TopologicalMap::findNearest(const Corner& input, Corner& nearest, float& sd
   Point center(map_[node].center_.x_, map_[node].center_.y_, 0);
   double angle = map_[node].rectangle_orientation_;
 
+  if (map_[node].grid_map_ == nullptr)
+  {
+    return false;
+  }
+
   // Check if the node is active
   if (!get_node)
   {
@@ -1477,6 +1482,11 @@ bool TopologicalMap::findNearest(const Point& input, Point& nearest, float& sdis
 
   Point center(map_[node].center_.x_, map_[node].center_.y_, 0);
   double angle = map_[node].rectangle_orientation_;
+
+  if (map_[node].grid_map_ == nullptr)
+  {
+    return false;
+  }
 
   // Check if the node is active
   if (!get_node)

@@ -255,6 +255,12 @@ void LiDARMeasurementModel::calculateCornerWeightDistance(const Particle& partic
       }
     }
 
+    /*
+    Corner nearest_corner;
+    float best_dist_sq;
+    bool found = topological_map_->findNearest(transformed_corner, nearest_corner, best_dist_sq);
+    */
+
     // Add weight contribution if correspondence found
     if (found)
     {

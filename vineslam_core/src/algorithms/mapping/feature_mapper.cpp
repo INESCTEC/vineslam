@@ -83,29 +83,29 @@ bool FeatureMapper::passesQualityFilter(float intensity) const
 // Main Mapping Methods
 // ============================================================================
 
-bool FeatureMapper::mapFeatures(const Pose& robot_pose, const std::vector<Corner>& corners, const std::vector<Planar>& planars, const std::vector<Point>& ground_points, TopologicalMap& topological_map)
+bool FeatureMapper::mapFeatures(const Pose& robot_pose, const std::vector<Corner>& corners, const std::vector<Planar>& planars, const std::vector<Point>& ground_points, TopologicalMap& topological_map, bool direct_insert)
 {
   bool success = true;
 
   if (!corners.empty())
   {
-    success &= mapCorners(robot_pose, corners, topological_map);
+    success &= mapCorners(robot_pose, corners, topological_map, direct_insert);
   }
 
   if (!planars.empty())
   {
-    success &= mapPlanars(robot_pose, planars, topological_map);
+    success &= mapPlanars(robot_pose, planars, topological_map, direct_insert);
   }
 
   if (!ground_points.empty())
   {
-    success &= mapGroundPoints(robot_pose, ground_points, topological_map);
+    success &= mapGroundPoints(robot_pose, ground_points, topological_map, direct_insert);
   }
 
   return success;
 }
 
-bool FeatureMapper::mapCorners(const Pose& robot_pose, const std::vector<Corner>& corners, TopologicalMap& topological_map)
+bool FeatureMapper::mapCorners(const Pose& robot_pose, const std::vector<Corner>& corners, TopologicalMap& topological_map, bool direct_insert)
 {
   if (corners.empty())
   {
@@ -152,7 +152,17 @@ bool FeatureMapper::mapCorners(const Pose& robot_pose, const std::vector<Corner>
   // Batch insert new corners
   for (const auto& corner : new_corners_)
   {
-    if (topological_map.insert(corner))
+    bool success = false;
+    if (direct_insert)
+    {
+      topological_map.directInsert(corner);
+    }
+    else
+    {
+      topological_map.insert(corner);
+    }
+
+    if (success)
     {
       if (config_.enable_statistics_)
       {
@@ -175,7 +185,7 @@ bool FeatureMapper::mapCorners(const Pose& robot_pose, const std::vector<Corner>
   return true;
 }
 
-bool FeatureMapper::mapPlanars(const Pose& robot_pose, const std::vector<Planar>& planars, TopologicalMap& topological_map)
+bool FeatureMapper::mapPlanars(const Pose& robot_pose, const std::vector<Planar>& planars, TopologicalMap& topological_map, bool direct_insert)
 {
   if (planars.empty())
   {
@@ -222,7 +232,17 @@ bool FeatureMapper::mapPlanars(const Pose& robot_pose, const std::vector<Planar>
   // Batch insert new planars
   for (const auto& planar : new_planars_)
   {
-    if (topological_map.insert(planar))
+    bool success = false;
+    if (direct_insert)
+    {
+      topological_map.directInsert(planar);
+    }
+    else
+    {
+      topological_map.insert(planar);
+    }
+
+    if (success)
     {
       if (config_.enable_statistics_)
       {
@@ -245,7 +265,7 @@ bool FeatureMapper::mapPlanars(const Pose& robot_pose, const std::vector<Planar>
   return true;
 }
 
-bool FeatureMapper::mapGroundPoints(const Pose& robot_pose, const std::vector<Point>& ground_points, TopologicalMap& topological_map)
+bool FeatureMapper::mapGroundPoints(const Pose& robot_pose, const std::vector<Point>& ground_points, TopologicalMap& topological_map, bool direct_insert)
 {
   if (ground_points.empty())
   {
@@ -282,7 +302,17 @@ bool FeatureMapper::mapGroundPoints(const Pose& robot_pose, const std::vector<Po
   // Batch insert new ground points
   for (const auto& ground_point : new_ground_points_)
   {
-    if (topological_map.insert(ground_point))
+    bool success = false;
+    if (direct_insert)
+    {
+      topological_map.directInsert(ground_point);
+    }
+    else
+    {
+      topological_map.insert(ground_point);
+    }
+
+    if (success)
     {
       if (config_.enable_statistics_)
       {

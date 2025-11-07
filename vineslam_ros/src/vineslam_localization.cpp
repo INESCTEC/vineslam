@@ -198,7 +198,9 @@ void VineSLAMLocalization::loadParameters()
 
   // LiDAR Measurement Model Configuration
   RCLCPP_INFO(this->get_logger(), "lidar.use_lidar: %s", lidar_config_.use_lidar_ ? "true" : "false");
-  RCLCPP_INFO(this->get_logger(), "lidar.use_gpu: %s", lidar_config_.use_gpu_ ? "true" : "false");
+  lidar_config_.use_ground_plane_ = lidar_config_.use_lidar_;
+  lidar_config_.use_corners_ = lidar_config_.use_lidar_;
+  lidar_config_.use_planars_ = lidar_config_.use_lidar_;
 
   // Topological Map Parameters
   RCLCPP_INFO(this->get_logger(), "topological_map.folder: %s", core_params_.topological_map_folder_.c_str());
@@ -298,6 +300,7 @@ void VineSLAMLocalization::initializeRosInterface()
   ground_map_publisher_ = this->create_publisher<sensor_msgs::msg::PointCloud2>("vineslam/mapping/ground", config_.queue_size_);
   topological_map_publisher_ = this->create_publisher<visualization_msgs::msg::MarkerArray>("vineslam/mapping/topological", config_.queue_size_);
   vineslam_state_publisher_ = this->create_publisher<std_msgs::msg::String>("vineslam/localization/current_state", config_.queue_size_);
+  correspondences_publisher_ = this->create_publisher<visualization_msgs::msg::MarkerArray>("vineslam/localization/correspondences", config_.queue_size_);
 
   // Mapping statistics publisher
   if (config_.enable_mapping_)
@@ -793,17 +796,19 @@ void VineSLAMLocalization::odomCallback(const nav_msgs::msg::Odometry::SharedPtr
     vineslam_core::Pose current_odom_raw = odomMsgToPose(msg);
     vineslam_core::Pose current_odom = transformOdomToMapFrame(current_odom_raw);
 
+    // Transform odom to lidar frame id
+    std::array<float, 9> identity_rotation = { 1, 0, 0, 0, 1, 0, 0, 0, 1 };
+    vineslam_core::Tf base_to_lidar_transform_(identity_rotation, { 0.3, 0.0, 0.0 });
+    vineslam_core::Tf lidar_to_base_transform_ = base_to_lidar_transform_.inverse();
+    vineslam_core::Tf current_odom_tf = current_odom.toTf();
+    vineslam_core::Tf base_odom_tf = current_odom_tf * base_to_lidar_transform_;
+    vineslam_core::Pose base_odom_pose(base_odom_tf.R_array_, base_odom_tf.t_array_);
+
     // Perform localization update
-    performLocalizationUpdate(current_odom, msg->header.stamp);
+    performLocalizationUpdate(base_odom_pose, msg->header.stamp);
 
-    // Perform mapping if enabled
-    if (config_.enable_mapping_ && has_lidar_features_)
-    {
-      performMapping();
-    }
-
-    // Publish odometry for visualization
-    nav_msgs::msg::Odometry odom_msg = poseToOdometryMsg(current_odom);
+    // Publish odom input tf
+    nav_msgs::msg::Odometry odom_msg = poseToOdometryMsg(base_odom_pose);
     odom_msg.header.stamp = this->now();
     odom_msg.header.frame_id = core_params_.world_frame_id_;
     odom_msg.child_frame_id = core_params_.base_frame_id_;
@@ -1048,13 +1053,30 @@ void VineSLAMLocalization::performLocalizationUpdate(vineslam_core::Pose current
       particle_filter_->addMeasurementModel(lidar_model_);
       has_new_lidar_features_ = false;
 
-      RCLCPP_DEBUG(this->get_logger(), "LiDAR measurement model added (corners: %zu, planars: %zu)", latest_corners_.size(), latest_planars_.size());
+      RCLCPP_DEBUG(this->get_logger(), "LiDAR measurement model added (corners: %zu, planars: %zu, ground: %zu)", latest_corners_.size(), latest_planars_.size(), latest_ground_plane_.points_.size());
     }
   }
 
   // ===== UPDATE STEP =====
   bool updated = particle_filter_->update();
   successful_updates_ += updated;
+
+  // Only update map when the PF is updated
+  if (updated)
+  {
+    // Perform mapping if enabled
+    if (config_.enable_mapping_ && has_lidar_features_)
+    {
+      performMapping();
+    }
+    publishCorrespondences(timestamp);
+  }
+  // Initialize map before localization
+  if (config_.enable_mapping_ && map_is_empty_ && has_lidar_features_)
+  {
+    performMapping(true);
+    map_is_empty_ = false;
+  }
 
   // Publish results
   publishPose(timestamp);
@@ -1075,7 +1097,7 @@ void VineSLAMLocalization::performLocalizationUpdate(vineslam_core::Pose current
 // FEATURE MAPPING
 // ============================================================================
 
-void VineSLAMLocalization::performMapping()
+void VineSLAMLocalization::performMapping(bool direct_insert)
 {
   if (!config_.enable_mapping_ || !feature_mapper_ || !map_)
   {
@@ -1093,7 +1115,7 @@ void VineSLAMLocalization::performMapping()
     vineslam_core::Pose estimated_pose = particle_filter_->getEstimatedPose();
 
     // Map features into global map
-    bool success = feature_mapper_->mapFeatures(estimated_pose, latest_corners_, latest_planars_, latest_ground_plane_.points_, *map_);
+    bool success = feature_mapper_->mapFeatures(estimated_pose, latest_corners_, latest_planars_, latest_ground_plane_.points_, *map_, direct_insert);
 
     if (!success)
     {

@@ -17,8 +17,8 @@ def generate_launch_description():
             {
                 'lidar_type': 'Velodyne',
                 'world_frame_id': 'map_nn2',
-                'base_frame_id': 'base_footprint',
-                'lidar_frame_id': 'rslidar',
+                'base_frame_id': 'base_link',
+                'lidar_frame_id': 'velodyne',
                 'robot_dimensions.x': 1.0,
                 'robot_dimensions.y': 1.0,
                 'robot_dimensions.z': 1.0,
@@ -26,6 +26,7 @@ def generate_launch_description():
         ],
         remappings=[
             ('lidar_points', '/velodyne_points'),
+            #('lidar_points', '/robot/velodyne_points'),
         ]
     )
 

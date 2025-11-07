@@ -69,7 +69,7 @@ bool ParticleFilter::update(bool force_update)
   Pose current_pose = getEstimatedPose();
 
   // Check if update should be triggered
-  bool should_update = force_update || shouldTriggerUpdate(current_pose) || (config_.force_update_interval_ > 0 && motion_step_count_ % config_.force_update_interval_ == 0);
+  bool should_update = force_update || shouldTriggerUpdate(current_pose);  // || (config_.force_update_interval_ > 0 && motion_step_count_ % config_.force_update_interval_ == 0);
 
   if (!should_update)
   {
@@ -131,6 +131,27 @@ Pose ParticleFilter::getEstimatedPose() const
   Pose pose;
   Pose uncertainty;
   calculatePoseEstimate(pose, uncertainty);
+  return pose;
+}
+
+Pose ParticleFilter::getBestParticlePose() const
+{
+  if (!initialized_ || particles_.empty())
+  {
+    return Pose();
+  }
+
+  Pose pose;
+  double best_weight = 0;
+  for (const auto& particle : particles_)
+  {
+    if (particle.weight_ > best_weight)
+    {
+      best_weight = particle.weight_;
+      pose = particle.pose_;
+    }
+  }
+
   return pose;
 }
 

@@ -107,7 +107,7 @@ public:
    * @param topological_map Global map to insert features into
    * @return True if mapping was successful
    */
-  bool mapCorners(const Pose& robot_pose, const std::vector<Corner>& corners, TopologicalMap& topological_map);
+  bool mapCorners(const Pose& robot_pose, const std::vector<Corner>& corners, TopologicalMap& topological_map, bool direct_insert = false);
 
   /**
    * @brief Map planar features into global map
@@ -116,7 +116,7 @@ public:
    * @param topological_map Global map to insert features into
    * @return True if mapping was successful
    */
-  bool mapPlanars(const Pose& robot_pose, const std::vector<Planar>& planars, TopologicalMap& topological_map);
+  bool mapPlanars(const Pose& robot_pose, const std::vector<Planar>& planars, TopologicalMap& topological_map, bool direct_insert = false);
 
   /**
    * @brief Map ground plane features into global map
@@ -125,7 +125,7 @@ public:
    * @param topological_map Global map to insert features into
    * @return True if mapping was successful
    */
-  bool mapGroundPoints(const Pose& robot_pose, const std::vector<Point>& ground_points, TopologicalMap& topological_map);
+  bool mapGroundPoints(const Pose& robot_pose, const std::vector<Point>& ground_points, TopologicalMap& topological_map, bool direct_insert = false);
 
   /**
    * @brief Map both corner and planar features
@@ -135,7 +135,7 @@ public:
    * @param topological_map Global map to insert features into
    * @return True if mapping was successful
    */
-  bool mapFeatures(const Pose& robot_pose, const std::vector<Corner>& corners, const std::vector<Planar>& planars, const std::vector<Point>& ground_points, TopologicalMap& topological_map);
+  bool mapFeatures(const Pose& robot_pose, const std::vector<Corner>& corners, const std::vector<Planar>& planars, const std::vector<Point>& ground_points, TopologicalMap& topological_map, bool direct_insert = false);
 
   /**
    * @brief Get current configuration

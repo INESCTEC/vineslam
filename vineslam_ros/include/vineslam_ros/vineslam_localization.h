@@ -37,6 +37,8 @@
 #include <interactive_markers/interactive_marker_server.hpp>
 #include <interactive_markers/menu_handler.hpp>
 #include <std_msgs/msg/string.hpp>
+#include <sensor_msgs/msg/point_cloud2.hpp>
+#include <sensor_msgs/point_cloud2_iterator.hpp>
 
 // TF2
 #include <tf2_ros/transform_broadcaster.h>
@@ -221,6 +223,7 @@ private:
   rclcpp::Publisher<sensor_msgs::msg::PointCloud2>::SharedPtr ground_map_publisher_;              ///< Pointcloud global map of ground features publisher
   rclcpp::Publisher<visualization_msgs::msg::MarkerArray>::SharedPtr topological_map_publisher_;  ///< Topological map visualization publisher
   rclcpp::Publisher<std_msgs::msg::String>::SharedPtr vineslam_state_publisher_;                  ///< Localization state publisher based on particles uncertainty - VINESLAM_OK, VINESLAM_ERROR
+  rclcpp::Publisher<visualization_msgs::msg::MarkerArray>::SharedPtr correspondences_publisher_;
 
   // ============================================================================
   // INTERACTIVE MARKERS
@@ -242,6 +245,7 @@ private:
 
   bool initialized_ = false;                ///< Whether particle filter has been initialized
   bool init_odom_ = true;                   ///< Whether waiting for first odometry message
+  bool map_is_empty_ = true;                ///< Whether waiting for first lidar message to initialize the map
   bool has_new_imu_data_ = false;           ///< Flag indicating new IMU data available
   bool has_new_gnss_data_ = false;          ///< Flag indicating new GNSS data available
   bool has_new_gnss_heading_data_ = false;  ///< Flag indicating new GNSS heading available
@@ -527,7 +531,7 @@ private:
    * @brief Perform feature mapping into global map
    * @param robot_pose Current robot pose estimate
    */
-  void performMapping();
+  void performMapping(bool direct_insert = false);
 
   /**
    * @brief Publish mapping statistics
@@ -607,6 +611,9 @@ private:
    * - "VINESLAM_ERROR": Uncertainty exceeds configured thresholds, localization may be lost
    */
   void publishLocalizationState() const;
+
+  std_msgs::msg::ColorRGBA getCorrespondenceColor(float distance) const;
+  void publishCorrespondences(const rclcpp::Time& timestamp);
 
   // ============================================================================
   // INTERACTIVE MARKERS
