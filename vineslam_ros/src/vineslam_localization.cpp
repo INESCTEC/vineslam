@@ -1003,42 +1003,34 @@ void VineSLAMLocalization::performLocalizationUpdate(vineslam_core::Pose current
   vineslam_core::Tf p_odom_tf = last_odom_pose_.toTf();
   vineslam_core::Tf c_odom_tf = current_odom_transformed.toTf();
   vineslam_core::Tf odom_inc_tf = p_odom_tf.inverse() * c_odom_tf;
-
   vineslam_core::Pose odom_increment(odom_inc_tf.R_array_, odom_inc_tf.t_array_);
   odom_increment.normalize();
-
   if (imu_config_.use_gyro_ && has_last_imu_)
   {
     odom_increment.Y_ = accumulated_gyro_yaw_;
     accumulated_gyro_yaw_ = 0.0f;
   }
-
   // ===== PREDICT STEP =====
   particle_filter_->predict(odom_increment);
-
   // ===== CLEAR AND ADD MEASUREMENT MODELS =====
   particle_filter_->clearMeasurementModels();
-
   // Add IMU measurement model
   if (imu_config_.use_imu_ && imu_model_->hasValidData() && has_new_imu_data_)
   {
     particle_filter_->addMeasurementModel(imu_model_);
     has_new_imu_data_ = false;
   }
-
   // Add GNSS measurement model
   if (gnss_model_->hasValidData() && has_new_gnss_data_)
   {
     particle_filter_->addMeasurementModel(gnss_model_);
     has_new_gnss_data_ = false;
   }
-
   // ===== ADD LIDAR MEASUREMENT MODEL =====
   if (lidar_config_.use_lidar_ && lidar_model_ && has_new_lidar_features_ && map_->is_initialized_)
   {
     // Update features in the LiDAR model
     lidar_model_->updateFeatures(latest_corners_, latest_planars_, latest_ground_plane_.points_);
-
     // Prepara topological_map for localization STEP
     vineslam_core::Pose estimated_pose = particle_filter_->getEstimatedPose();
     map_->getActiveNodes(estimated_pose);
@@ -1046,21 +1038,17 @@ void VineSLAMLocalization::performLocalizationUpdate(vineslam_core::Pose current
     {
       map_->allocateNodes(estimated_pose, latest_planars_);
     }
-
     // Add to particle filter
     if (lidar_model_->hasValidData())
     {
       particle_filter_->addMeasurementModel(lidar_model_);
       has_new_lidar_features_ = false;
-
       RCLCPP_DEBUG(this->get_logger(), "LiDAR measurement model added (corners: %zu, planars: %zu, ground: %zu)", latest_corners_.size(), latest_planars_.size(), latest_ground_plane_.points_.size());
     }
   }
-
   // ===== UPDATE STEP =====
   bool updated = particle_filter_->update();
   successful_updates_ += updated;
-
   // Only update map when the PF is updated
   if (updated)
   {
@@ -1077,16 +1065,13 @@ void VineSLAMLocalization::performLocalizationUpdate(vineslam_core::Pose current
     performMapping(true);
     map_is_empty_ = false;
   }
-
   // Publish results
   publishPose(timestamp);
-  publishPath(timestamp);
-
+  // publishPath(timestamp);  // NOTE (André Aguiar): this is commented because, as the path grows, the publish time increases. Not good for real-time!
   if (config_.publish_particles_)
   {
     publishParticles(timestamp);
   }
-
   // Update state
   last_odom_pose_ = current_odom_transformed;
   last_update_time_ = timestamp;

@@ -78,7 +78,6 @@ void LiDARMeasurementModel::applyMeasurementModel(std::vector<Particle>& particl
   {
     return;
   }
-
   // Choose between GPU and CPU implementation
   if (config_.use_gpu_ && gpu_initialized_)
   {
@@ -92,7 +91,6 @@ void LiDARMeasurementModel::applyMeasurementModel(std::vector<Particle>& particl
       float corner_weight = 1.0f;
       float planar_weight = 1.0f;
       float ground_plane_weight = 1.0f;
-
       // Calculate corner-based weight
       if (config_.use_corners_ && !current_corners_.empty())
       {
@@ -105,7 +103,6 @@ void LiDARMeasurementModel::applyMeasurementModel(std::vector<Particle>& particl
           calculateCornerWeightDistance(particle, corner_weight);
         }
       }
-
       // Calculate planar-based weight
       if (config_.use_planars_ && !current_planars_.empty())
       {
@@ -118,13 +115,11 @@ void LiDARMeasurementModel::applyMeasurementModel(std::vector<Particle>& particl
           calculatePlanarWeightDistance(particle, planar_weight);
         }
       }
-
       // Calculate planar-based weight
       if (config_.use_ground_plane_ && !current_ground_points_.empty())
       {
         calculateGroundPointsWeight(particle, ground_plane_weight);
       }
-
       // Combine weights
       particle.weight_ *= corner_weight * planar_weight * ground_plane_weight;
     }
