@@ -1,0 +1,1299 @@
+#include <vineslam_ros/vineslam_localization.h>
+
+#include <sensor_msgs/point_cloud2_iterator.hpp>
+#include <tf2/exceptions.h>
+#include <tf2_geometry_msgs/tf2_geometry_msgs.hpp>
+#include <tf2/LinearMath/Quaternion.h>
+#include <tf2/LinearMath/Transform.h>
+
+#include <chrono>
+#include <sstream>
+#include <iomanip>
+
+namespace vineslam_ros
+{
+
+// ============================================================================
+// CONSTRUCTOR & INITIALIZATION
+// ============================================================================
+
+VineSLAMLocalization::VineSLAMLocalization(const rclcpp::NodeOptions& node_options) : rclcpp::Node("vineslam_localization", node_options)
+{
+  RCLCPP_INFO(this->get_logger(), "Initializing VineSLAM Localization Component...");
+
+  loadParameters();
+  initializeTransforms();
+  initializeCore();
+  initializeRosInterface();
+
+  if (!config_.enable_mapping_)
+  {
+    initializeLocalizationOnlyMode();
+  }
+
+  RCLCPP_INFO(this->get_logger(), "VineSLAM Localization Component initialized successfully");
+  RCLCPP_INFO(this->get_logger(), "Waiting for odometry to initialize particle filter...");
+}
+
+void VineSLAMLocalization::loadParameters()
+{
+  // Frame IDs
+  this->declare_parameter("world_frame_id", core_params_.world_frame_id_);
+  this->get_parameter("world_frame_id", core_params_.world_frame_id_);
+
+  this->declare_parameter("base_frame_id", core_params_.base_frame_id_);
+  this->get_parameter("base_frame_id", core_params_.base_frame_id_);
+
+  this->declare_parameter("imu_frame_id", core_params_.imu_frame_id_);
+  this->get_parameter("imu_frame_id", core_params_.imu_frame_id_);
+
+  this->declare_parameter("gps_frame_id", core_params_.gps_frame_id_);
+  this->get_parameter("gps_frame_id", core_params_.gps_frame_id_);
+
+  // Particle filter configuration
+  this->declare_parameter("num_particles", static_cast<int>(pf_config_.num_particles_));
+  this->get_parameter("num_particles", pf_config_.num_particles_);
+
+  this->declare_parameter("min_translation_update", pf_config_.min_translation_update_);
+  this->get_parameter("min_translation_update", pf_config_.min_translation_update_);
+
+  this->declare_parameter("min_rotation_update", pf_config_.min_rotation_update_);
+  this->get_parameter("min_rotation_update", pf_config_.min_rotation_update_);
+
+  // Motion model noise parameters
+  this->declare_parameter("motion_model.sigma_xx", pf_config_.motion_2d_config_.sigma_xx_);
+  this->get_parameter("motion_model.sigma_xx", pf_config_.motion_2d_config_.sigma_xx_);
+
+  this->declare_parameter("motion_model.sigma_yy", pf_config_.motion_2d_config_.sigma_yy_);
+  this->get_parameter("motion_model.sigma_yy", pf_config_.motion_2d_config_.sigma_yy_);
+
+  this->declare_parameter("motion_model.sigma_zz", pf_config_.motion_2d_config_.sigma_zz_);
+  this->get_parameter("motion_model.sigma_zz", pf_config_.motion_2d_config_.sigma_zz_);
+
+  this->declare_parameter("motion_model.sigma_xy", pf_config_.motion_2d_config_.sigma_xy_);
+  this->get_parameter("motion_model.sigma_xy", pf_config_.motion_2d_config_.sigma_xy_);
+
+  this->declare_parameter("motion_model.sigma_yaw_yaw", pf_config_.motion_2d_config_.sigma_yaw_yaw_);
+  this->get_parameter("motion_model.sigma_yaw_yaw", pf_config_.motion_2d_config_.sigma_yaw_yaw_);
+
+  this->declare_parameter("motion_model.sigma_yaw_trans", pf_config_.motion_2d_config_.sigma_yaw_trans_);
+  this->get_parameter("motion_model.sigma_yaw_trans", pf_config_.motion_2d_config_.sigma_yaw_trans_);
+
+  this->declare_parameter("motion_model.sigma_roll", pf_config_.motion_2d_config_.sigma_roll_);
+  this->get_parameter("motion_model.sigma_roll", pf_config_.motion_2d_config_.sigma_roll_);
+
+  this->declare_parameter("motion_model.sigma_pitch", pf_config_.motion_2d_config_.sigma_pitch_);
+  this->get_parameter("motion_model.sigma_pitch", pf_config_.motion_2d_config_.sigma_pitch_);
+
+  // GNSS configuration
+  this->declare_parameter("gnss.datum_latitude", gnss_config_.datum_latitude_);
+  this->get_parameter("gnss.datum_latitude", gnss_config_.datum_latitude_);
+
+  this->declare_parameter("gnss.datum_longitude", gnss_config_.datum_longitude_);
+  this->get_parameter("gnss.datum_longitude", gnss_config_.datum_longitude_);
+
+  this->declare_parameter("gnss.datum_altitude", gnss_config_.datum_altitude_);
+  this->get_parameter("gnss.datum_altitude", gnss_config_.datum_altitude_);
+
+  this->declare_parameter("gnss.use_gnss", gnss_config_.use_gnss_);
+  this->get_parameter("gnss.use_gnss", gnss_config_.use_gnss_);
+
+  this->declare_parameter("gnss.use_heading", gnss_config_.use_heading_);
+  this->get_parameter("gnss.use_heading", gnss_config_.use_heading_);
+
+  this->declare_parameter("gnss.heading_offset", gnss_config_.heading_offset_);
+  this->get_parameter("gnss.heading_offset", gnss_config_.heading_offset_);
+
+  // Initialize geodetic converter
+  geodetic_converter_ = std::make_unique<vineslam_core::Geodetic>(gnss_config_.datum_latitude_, gnss_config_.datum_longitude_, gnss_config_.datum_altitude_);
+
+  // IMU configuration
+  this->declare_parameter("imu.use_gyro", imu_config_.use_gyro_);
+  this->get_parameter("imu.use_gyro", imu_config_.use_gyro_);
+
+  this->declare_parameter("imu.use_imu", imu_config_.use_imu_);
+  this->get_parameter("imu.use_imu", imu_config_.use_imu_);
+
+  // ========================================================================
+  // LiDAR Measurement Model Configuration
+  // ========================================================================
+  this->declare_parameter("lidar.use_lidar", lidar_config_.use_lidar_);  // Reuse as enable flag
+  this->get_parameter("lidar.use_lidar", lidar_config_.use_lidar_);
+
+  this->declare_parameter("lidar.use_gpu", lidar_config_.use_gpu_);
+  this->get_parameter("lidar.use_gpu", lidar_config_.use_gpu_);
+
+  // ========================================================================
+  // TopologicalMap Parameters
+  // ========================================================================
+  this->declare_parameter("topological_map.folder", std::string(""));
+  this->get_parameter("topological_map.folder", core_params_.topological_map_folder_);
+
+  this->declare_parameter("topological_map.dimensions.x", 50.0);
+  this->get_parameter("topological_map.dimensions.x", core_params_.topological_map_dim_x_);
+
+  this->declare_parameter("topological_map.dimensions.y", 50.0);
+  this->get_parameter("topological_map.dimensions.y", core_params_.topological_map_dim_y_);
+
+  this->declare_parameter("topological_map.dimensions.square_size", 5.0);
+  this->get_parameter("topological_map.dimensions.square_size", core_params_.topological_map_dim_square_size_);
+
+  this->declare_parameter("grid_map.origin.z", 0.0);
+  this->get_parameter("grid_map.origin.z", core_params_.gridmap_origin_z_);
+
+  this->declare_parameter("grid_map.height", 10.0);
+  this->get_parameter("grid_map.height", core_params_.gridmap_height_);
+
+  this->declare_parameter("grid_map.resolution", 10.0);
+  this->get_parameter("grid_map.resolution", core_params_.gridmap_resolution_);
+
+  core_params_.topological_map_input_file_ = core_params_.topological_map_folder_ + "map.xml";
+  core_params_.map_output_folder_ = core_params_.topological_map_folder_ + "output_map/";
+  core_params_.grid_map_files_folder_ = core_params_.topological_map_folder_ + "nodes/";
+
+  // ========================================================================
+  // Feature Mapper Configuration (for online mapping)
+  // ========================================================================
+  this->declare_parameter("mapping.enable_mapping", false);
+  this->get_parameter("mapping.enable_mapping", config_.enable_mapping_);
+
+  // ========================================================================
+  // Localiation-only mode Configuration
+  // ========================================================================
+  this->declare_parameter("localization.initialization_type", 0);
+  this->get_parameter("localization.initialization_type", core_params_.initialization_type_);
+
+  // Frame IDs
+  RCLCPP_INFO(this->get_logger(), "world_frame_id: %s", core_params_.world_frame_id_.c_str());
+  RCLCPP_INFO(this->get_logger(), "base_frame_id: %s", core_params_.base_frame_id_.c_str());
+  RCLCPP_INFO(this->get_logger(), "imu_frame_id: %s", core_params_.imu_frame_id_.c_str());
+  RCLCPP_INFO(this->get_logger(), "gps_frame_id: %s", core_params_.gps_frame_id_.c_str());
+
+  // Particle Filter Configuration
+  RCLCPP_INFO(this->get_logger(), "num_particles: %zu", pf_config_.num_particles_);
+  RCLCPP_INFO(this->get_logger(), "min_translation_update: %f", pf_config_.min_translation_update_);
+  RCLCPP_INFO(this->get_logger(), "min_rotation_update: %f", pf_config_.min_rotation_update_);
+
+  // Motion Model Noise Parameters
+  RCLCPP_INFO(this->get_logger(), "motion_model.sigma_xx: %f", pf_config_.motion_2d_config_.sigma_xx_);
+  RCLCPP_INFO(this->get_logger(), "motion_model.sigma_yy: %f", pf_config_.motion_2d_config_.sigma_yy_);
+  RCLCPP_INFO(this->get_logger(), "motion_model.sigma_zz: %f", pf_config_.motion_2d_config_.sigma_zz_);
+  RCLCPP_INFO(this->get_logger(), "motion_model.sigma_xy: %f", pf_config_.motion_2d_config_.sigma_xy_);
+  RCLCPP_INFO(this->get_logger(), "motion_model.sigma_yaw_yaw: %f", pf_config_.motion_2d_config_.sigma_yaw_yaw_);
+  RCLCPP_INFO(this->get_logger(), "motion_model.sigma_yaw_trans: %f", pf_config_.motion_2d_config_.sigma_yaw_trans_);
+  RCLCPP_INFO(this->get_logger(), "motion_model.sigma_roll: %f", pf_config_.motion_2d_config_.sigma_roll_);
+  RCLCPP_INFO(this->get_logger(), "motion_model.sigma_pitch: %f", pf_config_.motion_2d_config_.sigma_pitch_);
+
+  // GNSS Configuration
+  RCLCPP_INFO(this->get_logger(), "gnss.datum_latitude: %f", gnss_config_.datum_latitude_);
+  RCLCPP_INFO(this->get_logger(), "gnss.datum_longitude: %f", gnss_config_.datum_longitude_);
+  RCLCPP_INFO(this->get_logger(), "gnss.datum_altitude: %f", gnss_config_.datum_altitude_);
+  RCLCPP_INFO(this->get_logger(), "gnss.use_gnss: %s", gnss_config_.use_gnss_ ? "true" : "false");
+  RCLCPP_INFO(this->get_logger(), "gnss.use_heading: %s", gnss_config_.use_heading_ ? "true" : "false");
+  RCLCPP_INFO(this->get_logger(), "gnss.heading_offset: %f", gnss_config_.heading_offset_);
+
+  // IMU Configuration
+  RCLCPP_INFO(this->get_logger(), "imu.use_gyro: %s", imu_config_.use_gyro_ ? "true" : "false");
+  RCLCPP_INFO(this->get_logger(), "imu.use_imu: %s", imu_config_.use_imu_ ? "true" : "false");
+
+  // LiDAR Measurement Model Configuration
+  RCLCPP_INFO(this->get_logger(), "lidar.use_lidar: %s", lidar_config_.use_lidar_ ? "true" : "false");
+  lidar_config_.use_ground_plane_ = lidar_config_.use_lidar_;
+  lidar_config_.use_corners_ = lidar_config_.use_lidar_;
+  lidar_config_.use_planars_ = lidar_config_.use_lidar_;
+
+  // Topological Map Parameters
+  RCLCPP_INFO(this->get_logger(), "topological_map.folder: %s", core_params_.topological_map_folder_.c_str());
+  RCLCPP_INFO(this->get_logger(), "topological_map.dimensions.x: %f", core_params_.topological_map_dim_x_);
+  RCLCPP_INFO(this->get_logger(), "topological_map.dimensions.y: %f", core_params_.topological_map_dim_y_);
+  RCLCPP_INFO(this->get_logger(), "topological_map.dimensions.square_size: %f", core_params_.topological_map_dim_square_size_);
+  RCLCPP_INFO(this->get_logger(), "grid_map.origin.z: %f", core_params_.gridmap_origin_z_);
+  RCLCPP_INFO(this->get_logger(), "grid_map.height: %f", core_params_.gridmap_height_);
+  RCLCPP_INFO(this->get_logger(), "grid_map.resolution: %f", core_params_.gridmap_resolution_);
+
+  // Derived paths
+  RCLCPP_INFO(this->get_logger(), "topological_map.input_file: %s", core_params_.topological_map_input_file_.c_str());
+  RCLCPP_INFO(this->get_logger(), "map.output_folder: %s", core_params_.map_output_folder_.c_str());
+  RCLCPP_INFO(this->get_logger(), "grid_map.files_folder: %s", core_params_.grid_map_files_folder_.c_str());
+
+  // Feature Mapper Configuration
+  RCLCPP_INFO(this->get_logger(), "mapping.enable_mapping: %s", config_.enable_mapping_ ? "true" : "false");
+
+  // Localization-only Mode Configuration
+  RCLCPP_INFO(this->get_logger(), "localization.initialization_type: %d", core_params_.initialization_type_);
+}
+
+VineSLAMLocalization::~VineSLAMLocalization()
+{
+  if (map_ && config_.enable_mapping_)
+  {
+    saveMapFiles();
+  }
+  else if (!config_.enable_mapping_)
+  {
+    vineslam_core::Pose robot_pose = particle_filter_->getEstimatedPose();
+
+    std::ofstream file;
+    std::string path = core_params_.topological_map_folder_ + "/vineslam_last_pose.txt";
+    file.open(path);
+    file << robot_pose.x_ << "," << robot_pose.y_ << "," << robot_pose.z_ << "," << robot_pose.R_ << "," << robot_pose.P_ << "," << robot_pose.Y_ << ",\n";
+    file.close();
+  }
+}
+
+void VineSLAMLocalization::initializeTransforms()
+{
+  tf_buffer_ = std::make_unique<tf2_ros::Buffer>(this->get_clock());
+  tf_listener_ = std::make_unique<tf2_ros::TransformListener>(*tf_buffer_);
+  tf_broadcaster_ = std::make_unique<tf2_ros::TransformBroadcaster>(*this);
+
+  RCLCPP_INFO(this->get_logger(), "Transform system initialized");
+}
+
+void VineSLAMLocalization::initializeCore()
+{
+  try
+  {
+    // Initialize measurement models
+    gnss_model_ = std::make_shared<vineslam_core::GNSSMeasurementModel>(gnss_config_);
+    imu_model_ = std::make_shared<vineslam_core::IMUMeasurementModel>(imu_config_);
+
+    // Load localization map if enabled
+    loadTopologicalMap();
+
+    // Initialize feature mapper if enabled
+    if (config_.enable_mapping_)
+    {
+      initializeFeatureMapper();
+    }
+
+    RCLCPP_INFO(this->get_logger(), "Core components initialized");
+  }
+  catch (const std::exception& e)
+  {
+    RCLCPP_ERROR(this->get_logger(), "Failed to initialize core components: %s", e.what());
+    throw;
+  }
+}
+
+void VineSLAMLocalization::initializeRosInterface()
+{
+  // Subscribers
+  corners_subscriber_ = this->create_subscription<sensor_msgs::msg::PointCloud2>("vineslam/features/corners", config_.queue_size_, std::bind(&VineSLAMLocalization::cornersCallback, this, std::placeholders::_1));
+  planars_subscriber_ = this->create_subscription<sensor_msgs::msg::PointCloud2>("vineslam/features/planars", config_.queue_size_, std::bind(&VineSLAMLocalization::planarsCallback, this, std::placeholders::_1));
+  planars_less_flat_subscriber_ = this->create_subscription<sensor_msgs::msg::PointCloud2>("vineslam/features/planars_less_flat", config_.queue_size_, std::bind(&VineSLAMLocalization::planarsLessFlatCallback, this, std::placeholders::_1));
+  ground_plane_subscriber_ = this->create_subscription<sensor_msgs::msg::PointCloud2>("vineslam/features/ground_plane", config_.queue_size_, std::bind(&VineSLAMLocalization::groundPlaneCallback, this, std::placeholders::_1));
+  imu_subscriber_ = this->create_subscription<sensor_msgs::msg::Imu>("imu/data", config_.queue_size_, std::bind(&VineSLAMLocalization::imuCallback, this, std::placeholders::_1));
+  gps_subscriber_ = this->create_subscription<sensor_msgs::msg::NavSatFix>("gps/fix", config_.queue_size_, std::bind(&VineSLAMLocalization::gpsCallback, this, std::placeholders::_1));
+  gps_heading_subscriber_ = this->create_subscription<geometry_msgs::msg::Vector3Stamped>("gps/heading", config_.queue_size_, std::bind(&VineSLAMLocalization::gpsHeadingCallback, this, std::placeholders::_1));
+  odom_subscriber_ = this->create_subscription<nav_msgs::msg::Odometry>("odom", config_.queue_size_, std::bind(&VineSLAMLocalization::odomCallback, this, std::placeholders::_1));
+
+  // Publishers
+  pose_publisher_ = this->create_publisher<geometry_msgs::msg::PoseWithCovarianceStamped>("vineslam/localization/pose", config_.queue_size_);
+  particles_publisher_ = this->create_publisher<geometry_msgs::msg::PoseArray>("vineslam/localization/particles", config_.queue_size_);
+  path_publisher_ = this->create_publisher<nav_msgs::msg::Path>("vineslam/path", config_.queue_size_);
+  gps_publisher_ = this->create_publisher<geometry_msgs::msg::PoseStamped>("vineslam/input/gps", config_.queue_size_);
+  odom_publisher_ = this->create_publisher<nav_msgs::msg::Odometry>("vineslam/input/odom", config_.queue_size_);
+  stats_publisher_ = this->create_publisher<std_msgs::msg::String>("vineslam/localization/stats", config_.queue_size_);
+  corners_map_publisher_ = this->create_publisher<sensor_msgs::msg::PointCloud2>("vineslam/mapping/corners", config_.queue_size_);
+  planars_map_publisher_ = this->create_publisher<sensor_msgs::msg::PointCloud2>("vineslam/mapping/planars", config_.queue_size_);
+  ground_map_publisher_ = this->create_publisher<sensor_msgs::msg::PointCloud2>("vineslam/mapping/ground", config_.queue_size_);
+  topological_map_publisher_ = this->create_publisher<visualization_msgs::msg::MarkerArray>("vineslam/mapping/topological", config_.queue_size_);
+  vineslam_state_publisher_ = this->create_publisher<std_msgs::msg::String>("vineslam/localization/current_state", config_.queue_size_);
+  correspondences_publisher_ = this->create_publisher<visualization_msgs::msg::MarkerArray>("vineslam/localization/correspondences", config_.queue_size_);
+
+  // Mapping statistics publisher
+  if (config_.enable_mapping_)
+  {
+    // Timer for periodic mapping stats
+    mapping_stats_publisher_ = this->create_publisher<std_msgs::msg::String>("vineslam/mapping/stats", config_.queue_size_);
+    mapping_stats_timer_ = this->create_wall_timer(std::chrono::seconds(5), std::bind(&VineSLAMLocalization::publishMappingStats, this));
+  }
+
+  // Timer for periodic map visualization
+  map_publish_timer_ = this->create_wall_timer(std::chrono::milliseconds(500), [this]() { publishMaps(this->now()); });
+
+  RCLCPP_INFO(this->get_logger(), "ROS interface initialized");
+}
+
+void VineSLAMLocalization::loadTopologicalMap()
+{
+  try
+  {
+    RCLCPP_INFO(this->get_logger(), "Loading localization map from: %s", core_params_.topological_map_input_file_.c_str());
+
+    map_ = std::make_unique<vineslam_core::TopologicalMap>(core_params_);
+
+    if (config_.enable_mapping_)
+    {
+      createTopologicalMap();
+
+      // Allocate memory for the localization and mapping interface structure
+      map_interface_ = std::make_unique<vineslam_core::LocalizationMappingInterface>(map_->graph_vertexes_.size());
+
+      // Initialize topological time. NOTE: This could take some time
+      RCLCPP_INFO(this->get_logger(), "Initializing topologicalm map");
+      map_->polar2Enu(geodetic_converter_.get());
+      map_->init(0.0, map_interface_.get(), false);
+      map_->init_function_called_ = true;
+      RCLCPP_INFO(this->get_logger(), "DONE! Topological map is ready");
+    }
+    else
+    {
+      // Load topological map
+      vineslam_core::TopologicalMapParser topological_map_parser(core_params_);
+      topological_map_parser.parseFile(map_.get());
+      map_->active_nodes_ref_.resize(map_->graph_vertexes_.size());
+
+      // Allocate memory for the localization and mapping interface structure
+      map_interface_ = std::make_unique<vineslam_core::LocalizationMappingInterface>(map_->graph_vertexes_.size());
+
+      // Initialize topological map
+      map_->polar2Enu(geodetic_converter_.get());
+      map_->init(0.0, map_interface_.get(), true);
+      map_->init_function_called_ = true;
+
+      // Get indexes of nodes saved into files
+      std::ifstream infile(core_params_.grid_map_files_folder_ + "saved_nodes.txt");
+      uint32_t idx;
+      std::vector<uint32_t> idxs;
+      while (infile >> idx)
+      {
+        idxs.push_back(idx);
+      }
+      for (const auto& node : map_->graph_vertexes_)
+      {
+        int idx = map_->map_[node].index_;
+        if (std::find(idxs.begin(), idxs.end(), idx) != idxs.end())
+        {
+          map_->map_[node].has_file_ = true;
+        }
+      }
+    }
+
+    // Initialize LiDAR measurement model
+    if (map_)
+    {
+      lidar_model_ = std::make_shared<vineslam_core::LiDARMeasurementModel>(lidar_config_, map_.get());
+      RCLCPP_INFO(this->get_logger(), "LiDAR measurement model initialized (GPU: %s, Simple weights: %s)", lidar_config_.use_gpu_ ? "ON" : "OFF", lidar_config_.use_simple_weights_ ? "ON" : "OFF");
+    }
+    else
+    {
+      RCLCPP_WARN(this->get_logger(), "Failed to load map, LiDAR localization disabled");
+      lidar_config_.use_lidar_ = false;
+    }
+  }
+  catch (const std::exception& e)
+  {
+    RCLCPP_ERROR(this->get_logger(), "Error loading localization map: %s", e.what());
+    lidar_config_.use_lidar_ = false;
+  }
+}
+
+void VineSLAMLocalization::createTopologicalMap()
+{
+  double orig_x, orig_y;
+  std::string datum_utm_zone;
+  vineslam_core::Geodetic::polar2utm(gnss_config_.datum_latitude_, gnss_config_.datum_longitude_, orig_x, orig_y, datum_utm_zone);
+
+  std::vector<vineslam_core::Node> vertexes;
+  int i = 0;
+  for (float xx = -core_params_.topological_map_dim_x_ / 2.; xx < core_params_.topological_map_dim_x_ / 2.;)
+  {
+    for (float yy = -core_params_.topological_map_dim_y_ / 2.; yy < core_params_.topological_map_dim_y_ / 2.;)
+    {
+      // Find square vertexes
+      double square_lat1, square_lon1;
+      double x1 = orig_x + (xx + 0.);
+      double y1 = orig_y - (yy + 0.);
+      vineslam_core::Geodetic::utm2polar(x1, y1, datum_utm_zone, square_lat1, square_lon1);
+
+      double square_lat2, square_lon2;
+      double x2 = orig_x + (xx + 0.);
+      double y2 = orig_y - (yy + core_params_.topological_map_dim_square_size_);
+      vineslam_core::Geodetic::utm2polar(x2, y2, datum_utm_zone, square_lat2, square_lon2);
+
+      double square_lat3, square_lon3;
+      double x3 = orig_x + (xx + core_params_.topological_map_dim_square_size_);
+      double y3 = orig_y - (yy + core_params_.topological_map_dim_square_size_);
+      vineslam_core::Geodetic::utm2polar(x3, y3, datum_utm_zone, square_lat3, square_lon3);
+
+      double square_lat4, square_lon4;
+      double x4 = orig_x + (xx + core_params_.topological_map_dim_square_size_);
+      double y4 = orig_y - (yy + 0.);
+      vineslam_core::Geodetic::utm2polar(x4, y4, datum_utm_zone, square_lat4, square_lon4);
+
+      double center_lat, center_lon;
+      double x5 = orig_x + (xx + core_params_.topological_map_dim_square_size_ / 2.);
+      double y5 = orig_y - (yy + core_params_.topological_map_dim_square_size_ / 2.);
+      vineslam_core::Geodetic::utm2polar(x5, y5, datum_utm_zone, center_lat, center_lon);
+
+      vineslam_core::Node v;
+      v.aligned_rectangle_.resize(2);
+      v.rectangle_.resize(4);
+      v.index_ = i++;
+      v.center_.x_ = x1 + core_params_.topological_map_dim_square_size_ / 2.;
+      v.center_.y_ = y1 + core_params_.topological_map_dim_square_size_ / 2.;
+      v.center_.lat_ = center_lat;
+      v.center_.lon_ = center_lon;
+      v.aligned_rectangle_[0].x_ = 0;
+      v.aligned_rectangle_[0].y_ = 0;
+      v.aligned_rectangle_[1].x_ = 0;
+      v.aligned_rectangle_[1].y_ = 0;
+      v.aligned_rectangle_[0].lat_ = 0;
+      v.aligned_rectangle_[0].lon_ = 0;
+      v.aligned_rectangle_[1].lat_ = 0;
+      v.aligned_rectangle_[1].lon_ = 0;
+      v.rectangle_[0].x_ = 0;
+      v.rectangle_[0].y_ = 0;
+      v.rectangle_[1].x_ = 0;
+      v.rectangle_[1].y_ = 0;
+      v.rectangle_[2].x_ = 0;
+      v.rectangle_[2].y_ = 0;
+      v.rectangle_[3].x_ = 0;
+      v.rectangle_[3].y_ = 0;
+      v.rectangle_[0].lat_ = square_lat1;
+      v.rectangle_[0].lon_ = square_lon1;
+      v.rectangle_[1].lat_ = square_lat2;
+      v.rectangle_[1].lon_ = square_lon2;
+      v.rectangle_[2].lat_ = square_lat3;
+      v.rectangle_[2].lon_ = square_lon3;
+      v.rectangle_[3].lat_ = square_lat4;
+      v.rectangle_[3].lon_ = square_lon4;
+      v.rectangle_orientation_ = 0.;
+
+      vertexes.push_back(v);
+
+      yy += core_params_.topological_map_dim_square_size_;
+    }
+    xx += core_params_.topological_map_dim_square_size_;
+  }
+
+  // Insert vertexes into the graph
+  for (const auto& v : vertexes)
+  {
+    vineslam_core::vertex_t u = boost::add_vertex(v, map_->map_);
+    map_->graph_vertexes_.push_back(u);
+  }
+  map_->active_nodes_ref_.resize(map_->graph_vertexes_.size());
+
+  // Create directories for map saving
+  std::experimental::filesystem::create_directories(core_params_.grid_map_files_folder_);
+  std::experimental::filesystem::create_directories(core_params_.map_output_folder_);
+
+  // Write topological map to file
+  vineslam_core::TopologicalMapWriter topological_map_writer(core_params_);
+  topological_map_writer.write(core_params_, map_.get());
+}
+
+void VineSLAMLocalization::saveMapFiles()
+{
+  std::time_t timestamp = std::time(nullptr);
+
+  // ----------------------------------------------------
+  // ------ Export maps on xml file format
+  // ----------------------------------------------------
+  // Nodes
+  for (size_t i = 0; i < map_->graph_vertexes_.size(); i++)
+  {
+    if (map_->map_[map_->graph_vertexes_[i]].grid_map_ != nullptr)
+    {
+      vineslam_core::Parameters gridmap_params = core_params_;
+      gridmap_params.gridmap_width_ = map_->map_[map_->graph_vertexes_[i]].grid_map_->width_;
+      gridmap_params.gridmap_lenght_ = map_->map_[map_->graph_vertexes_[i]].grid_map_->lenght_;
+      gridmap_params.gridmap_origin_x_ = map_->map_[map_->graph_vertexes_[i]].grid_map_->origin_.x_;
+      gridmap_params.gridmap_origin_y_ = map_->map_[map_->graph_vertexes_[i]].grid_map_->origin_.y_;
+      vineslam_core::OccupancyMapWriter mw(gridmap_params, map_->map_[map_->graph_vertexes_[i]].index_);
+      mw.writeToFile(map_->map_[map_->graph_vertexes_[i]].grid_map_, gridmap_params);
+
+      if (std::find(map_->saved_nodes_.begin(), map_->saved_nodes_.end(), map_->map_[map_->graph_vertexes_[i]].index_) == map_->saved_nodes_.end())
+      {
+        map_->saved_nodes_.push_back(map_->map_[map_->graph_vertexes_[i]].index_);
+      }
+    }
+  }
+
+  // Planes
+  vineslam_core::Parameters gridmap_params;
+  vineslam_core::OccupancyMap grid_map_for_planes(gridmap_params, vineslam_core::Pose(0, 0, 0, 0, 0, 0), 0, 0, 0);
+  grid_map_for_planes.planes_ = map_->planes_;
+  vineslam_core::OccupancyMapWriter mw(gridmap_params, core_params_.grid_map_files_folder_ + "planes.xml");
+  mw.writeToFile(&grid_map_for_planes, gridmap_params);
+
+  // ----------------------------------------------------
+  // ------ Export map information to xml file
+  // ----------------------------------------------------
+  std::ofstream xmlfile;
+  xmlfile.open(core_params_.map_output_folder_ + "info_" + std::to_string(timestamp) + ".xml");
+
+  // -- XML header
+  xmlfile << HEADER << ENDL << ENDL;
+
+  // -- Grid map details
+  xmlfile << mw.open(INFO) << ENDL;
+  xmlfile << TAB << mw.open(DATUM) << ENDL;
+  xmlfile << TAB << TAB << mw.open(LATITUDE) << core_params_.map_datum_lat_ << mw.close(LATITUDE) << ENDL;
+  xmlfile << TAB << TAB << mw.open(LONGITUDE) << core_params_.map_datum_long_ << mw.close(LONGITUDE) << ENDL;
+  xmlfile << TAB << TAB << mw.open(ALTITUDE) << core_params_.map_datum_alt_ << mw.close(ALTITUDE) << ENDL;
+  xmlfile << TAB << mw.close(DATUM) << ENDL;
+  xmlfile << TAB << mw.open(ORIGIN) << ENDL;
+  xmlfile << TAB << TAB << mw.open(Z_COORDINATE) << core_params_.gridmap_origin_z_ << mw.close(Z_COORDINATE) << ENDL;
+  xmlfile << TAB << mw.close(ORIGIN) << ENDL;
+  xmlfile << TAB << mw.open(HEIGHT) << core_params_.gridmap_height_ << mw.close(HEIGHT) << ENDL;
+  xmlfile << TAB << mw.open(RESOLUTION) << core_params_.gridmap_resolution_ << mw.close(RESOLUTION) << ENDL;
+  xmlfile << mw.close(INFO) << ENDL << ENDL;
+  xmlfile.close();
+
+  // ----------------------------------------------------
+  // ------ Export saved nodes to a txt file
+  // ----------------------------------------------------
+  std::ofstream txtfile;
+  txtfile.open(core_params_.grid_map_files_folder_ + "saved_nodes.txt");
+  for (const auto& idx : map_->saved_nodes_)
+  {
+    txtfile << idx << std::endl;
+  }
+  txtfile.close();
+
+  // ----------------------------------------------------
+  // ------ Export point cloud map to ply
+  // ----------------------------------------------------
+  auto cloud = pcl::PointCloud<pcl::PointXYZ>::Ptr(new pcl::PointCloud<pcl::PointXYZ>);
+  for (const auto& node : map_->saved_nodes_)
+  {
+    map_->map_[node].has_file_ = true;
+    map_->allocateNodeMapFromFile(node);
+    map_->active_nodes_vertexes_.push_back(node);
+  }
+
+  std::vector<vineslam_core::Planar> all_planars = map_->getPlanars();
+  for (const auto& p : all_planars)
+  {
+    pcl::PointXYZ pt;
+    pt.x = p.pos_.x_;
+    pt.y = p.pos_.y_;
+    pt.z = p.pos_.z_;
+
+    cloud->push_back(pt);
+  }
+
+  // Save current cloud to file
+  std::string ply_path = core_params_.topological_map_folder_ + "/output_map/map_vineslam.ply";
+  pcl::io::savePLYFile(ply_path, *cloud);
+}
+
+void VineSLAMLocalization::initializeFeatureMapper()
+{
+  try
+  {
+    // Create global map for mapping
+    if (map_)
+    {
+      feature_mapper_ = std::make_unique<vineslam_core::FeatureMapper>(mapper_config_);
+      RCLCPP_INFO(this->get_logger(), "Feature mapper initialized (Corner threshold: %.3f, Planar threshold: %.3f)", mapper_config_.corner_correspondence_threshold_, mapper_config_.planar_correspondence_threshold_);
+    }
+    else
+    {
+      RCLCPP_WARN(this->get_logger(), "Failed to create global map, feature mapping disabled");
+      config_.enable_mapping_ = false;
+    }
+  }
+  catch (const std::exception& e)
+  {
+    RCLCPP_ERROR(this->get_logger(), "Error initializing feature mapper: %s", e.what());
+    config_.enable_mapping_ = false;
+  }
+}
+
+// ============================================================================
+// SENSOR CALLBACKS
+// ============================================================================
+
+void VineSLAMLocalization::imuCallback(const sensor_msgs::msg::Imu::SharedPtr msg)
+{
+  // Extract roll and pitch from quaternion
+  tf2::Quaternion quat;
+  tf2::fromMsg(msg->orientation, quat);
+
+  double roll, pitch, yaw;
+  tf2::Matrix3x3(quat).getRPY(roll, pitch, yaw);
+
+  if (!initialized_)
+  {
+    first_imu_roll_ = roll;
+    first_imu_pitch_ = pitch;
+    return;
+  }
+
+  // Transform IMU msg
+  sensor_msgs::msg::Imu imu_msg_enu = *msg;
+  transformIMUNedToEnu(imu_msg_enu);
+
+  // Extract angular velocities from gyro
+  float wx = static_cast<float>(imu_msg_enu.angular_velocity.x);
+  float wy = static_cast<float>(imu_msg_enu.angular_velocity.y);
+  float wz = static_cast<float>(imu_msg_enu.angular_velocity.z);
+
+  if (!has_last_imu_)
+  {
+    last_imu_time_ = rclcpp::Time(imu_msg_enu.header.stamp);
+    has_last_imu_ = true;
+  }
+  else
+  {
+    rclcpp::Time current_imu_time(imu_msg_enu.header.stamp);
+    double dt_imu = (current_imu_time - last_imu_time_).seconds();
+
+    if (dt_imu > 0.0 && dt_imu < 0.1)
+    {
+      float roll_increment = wx * static_cast<float>(dt_imu);
+      float pitch_increment = wy * static_cast<float>(dt_imu);
+      float yaw_increment = wz * static_cast<float>(dt_imu);
+      accumulated_gyro_roll_ += roll_increment;
+      accumulated_gyro_pitch_ += pitch_increment;
+      accumulated_gyro_yaw_ += yaw_increment;
+    }
+    else
+    {
+      RCLCPP_WARN(this->get_logger(), "Invalid IMU dt: %.6f s", dt_imu);
+    }
+
+    last_imu_time_ = current_imu_time;
+  }
+
+  // Create and set IMU measurement
+  vineslam_core::IMUMeasurement imu_measurement(static_cast<float>(0), static_cast<float>(-pitch), imu_msg_enu.header.stamp.sec + imu_msg_enu.header.stamp.nanosec * 1e-9);
+  imu_model_->setMeasurement(imu_measurement);
+  has_new_imu_data_ = true;
+
+  // Publish imu transform for visualization
+  vineslam_core::Pose robot_pose = particle_filter_->getEstimatedPose();
+  geometry_msgs::msg::TransformStamped imu_transform;
+  imu_transform.header.stamp = imu_msg_enu.header.stamp;
+  imu_transform.header.frame_id = core_params_.world_frame_id_;
+  imu_transform.child_frame_id = "imu_vineslam_frame";
+  imu_transform.transform.translation.x = robot_pose.x_;
+  imu_transform.transform.translation.y = robot_pose.y_;
+  imu_transform.transform.translation.z = robot_pose.z_;
+  tf2::Quaternion quat_combined;
+  quat_combined.setRPY(roll, pitch, 0);
+  imu_transform.transform.rotation = tf2::toMsg(quat_combined);
+  tf_broadcaster_->sendTransform(imu_transform);
+}
+
+void VineSLAMLocalization::gpsCallback(const sensor_msgs::msg::NavSatFix::SharedPtr msg)
+{
+  if (!gnss_config_.use_gnss_ || init_odom_)
+  {
+    return;
+  }
+
+  if (!has_new_gnss_heading_data_ && gnss_config_.use_heading_)
+  {
+    RCLCPP_DEBUG(this->get_logger(), "Waiting for GNSS heading data");
+    return;
+  }
+
+  try
+  {
+    // Convert geodetic coordinates to local NED frame
+    double e, n, d;
+    geodetic_converter_->geodetic2ned(msg->latitude, msg->longitude, msg->altitude, n, e, d);
+
+    // Establish GNSS origin on first valid message
+    if (!has_gnss_origin_)
+    {
+      init_gnss_pose_ = vineslam_core::Pose(static_cast<float>(e), static_cast<float>(n), static_cast<float>(-d), 0.0f, 0.0f, static_cast<float>(heading_data_));
+      has_gnss_origin_ = true;
+
+      if (config_.enable_mapping_)
+      {
+        initializeParticleFilterUsingGNSS();
+      }
+      return;
+    }
+
+    if (!initialized_)
+    {
+      return;
+    }
+
+    // Create GNSS pose in ENU frame
+    vineslam_core::Pose gps_position_enu(static_cast<float>(e), static_cast<float>(n), static_cast<float>(-d), 0.0f, 0.0f, static_cast<float>(heading_data_));
+
+    // Extract accuracy from message
+    float accuracy = 1.0f;
+    if (msg->position_covariance_type == sensor_msgs::msg::NavSatFix::COVARIANCE_TYPE_DIAGONAL_KNOWN || msg->position_covariance_type == sensor_msgs::msg::NavSatFix::COVARIANCE_TYPE_APPROXIMATED)
+    {
+      accuracy = std::sqrt(std::max({ msg->position_covariance[0], msg->position_covariance[4], msg->position_covariance[8] }));
+    }
+
+    // Create GNSS measurement
+    vineslam_core::GNSSMeasurement gnss_measurement;
+    gnss_measurement.position_ = gps_position_enu;
+    gnss_measurement.heading_ = heading_data_;
+    gnss_measurement.accuracy_ = accuracy;
+    gnss_measurement.valid_ = true;
+    gnss_measurement.has_heading_ = gnss_config_.use_heading_;
+    gnss_measurement.position_covariance_.x_ = accuracy;
+    gnss_measurement.position_covariance_.y_ = accuracy;
+    gnss_measurement.position_covariance_.z_ = accuracy * 2.0f;
+
+    gnss_model_->setMeasurement(gnss_measurement);
+    has_new_gnss_data_ = true;
+
+    // Publish GNSS pose for visualization
+    geometry_msgs::msg::PoseStamped gnss_pose;
+    gnss_pose.pose = poseToGeometryMsg(gps_position_enu);
+    gnss_pose.header.stamp = this->now();
+    gnss_pose.header.frame_id = core_params_.world_frame_id_;
+    gps_publisher_->publish(gnss_pose);
+
+    has_new_gnss_heading_data_ = false;
+  }
+  catch (const std::exception& e)
+  {
+    RCLCPP_ERROR(this->get_logger(), "Error processing GPS data: %s", e.what());
+  }
+}
+
+void VineSLAMLocalization::gpsHeadingCallback(const geometry_msgs::msg::Vector3Stamped::SharedPtr msg)
+{
+  double offset = gnss_config_.heading_offset_ * M_PI / 180.0;
+
+  if (initial_heading_offset_ == -1.0)
+  {
+    initial_heading_offset_ = msg->vector.z * M_PI / 180.0 + offset;
+  }
+
+  has_new_gnss_heading_data_ = true;
+  heading_data_ = msg->vector.z * M_PI / 180.0 + offset;
+}
+
+void VineSLAMLocalization::odomCallback(const nav_msgs::msg::Odometry::SharedPtr msg)
+{
+  auto start_time = std::chrono::high_resolution_clock::now();
+
+  // Initialize odometry origin on first message
+  if (init_odom_)
+  {
+    init_odom_pose_ = odomMsgToPose(msg);
+    init_odom_ = false;
+
+    RCLCPP_INFO(this->get_logger(), "Odometry origin set: x=%.2f, y=%.2f, yaw=%.2f", init_odom_pose_.x_, init_odom_pose_.y_, init_odom_pose_.Y_);
+
+    // If not using GNSS, initialize at odometry origin
+    if (!gnss_config_.use_gnss_ && config_.enable_mapping_)
+    {
+      initializeParticleFilterAtOrigin();
+    }
+    return;
+  }
+
+  if (initialized_)
+  {
+    // Transform odometry to map frame
+    vineslam_core::Pose current_odom_raw = odomMsgToPose(msg);
+    vineslam_core::Pose current_odom = transformOdomToMapFrame(current_odom_raw);
+
+    // Transform odom to lidar frame id
+    std::array<float, 9> identity_rotation = { 1, 0, 0, 0, 1, 0, 0, 0, 1 };
+    vineslam_core::Tf base_to_lidar_transform_(identity_rotation, { 0.3, 0.0, 0.0 });
+    vineslam_core::Tf lidar_to_base_transform_ = base_to_lidar_transform_.inverse();
+    vineslam_core::Tf current_odom_tf = current_odom.toTf();
+    vineslam_core::Tf base_odom_tf = current_odom_tf * base_to_lidar_transform_;
+    vineslam_core::Pose base_odom_pose(base_odom_tf.R_array_, base_odom_tf.t_array_);
+
+    // Perform localization update
+    performLocalizationUpdate(base_odom_pose, msg->header.stamp);
+
+    // Publish odom input tf
+    nav_msgs::msg::Odometry odom_msg = poseToOdometryMsg(base_odom_pose);
+    odom_msg.header.stamp = this->now();
+    odom_msg.header.frame_id = core_params_.world_frame_id_;
+    odom_msg.child_frame_id = core_params_.base_frame_id_;
+    odom_publisher_->publish(odom_msg);
+
+    // Delete topological nodes far away to the robot
+    std::vector<vineslam_core::vertex_t> nodes_to_delete;
+    map_->deactivateNodes(particle_filter_->getEstimatedPose(), nodes_to_delete);
+    std::thread deallocate_nodes_th(&vineslam_core::TopologicalMap::deallocateNodes, map_.get(), nodes_to_delete, true);
+    deallocate_nodes_th.detach();
+
+    // Update and publish timing statistics
+    auto end_time = std::chrono::high_resolution_clock::now();
+    auto duration = std::chrono::duration_cast<std::chrono::microseconds>(end_time - start_time);
+    last_processing_time_ = duration.count() / 1000.0;
+    if (config_.publish_stats_)
+    {
+      publishStats();
+    }
+  }
+  else
+  {
+    // Save last odom pose for initialization purposes
+    vineslam_core::Pose current_odom_raw = odomMsgToPose(msg);
+    vineslam_core::Pose current_odom = transformOdomToMapFrame(current_odom_raw);
+    last_odom_pose_ = current_odom;
+  }
+
+  // Publish VineSLAM state so that it can be used in the navigation stack
+  publishLocalizationState();
+}
+
+// ============================================================================
+// FEATURE CALLBACKS
+// ============================================================================
+
+void VineSLAMLocalization::cornersCallback(const sensor_msgs::msg::PointCloud2::SharedPtr msg)
+{
+  if (!pointCloudToCorners(msg, latest_corners_))
+  {
+    RCLCPP_WARN(this->get_logger(), "Failed to convert corners point cloud");
+    return;
+  }
+  has_lidar_features_ = true;
+  has_new_lidar_features_ = true;
+}
+
+void VineSLAMLocalization::planarsCallback(const sensor_msgs::msg::PointCloud2::SharedPtr msg)
+{
+  if (!pointCloudToPlanars(msg, latest_planars_))
+  {
+    RCLCPP_WARN(this->get_logger(), "Failed to convert planars point cloud");
+    return;
+  }
+  has_lidar_features_ = true;
+  has_new_lidar_features_ = true;
+}
+
+void VineSLAMLocalization::planarsLessFlatCallback(const sensor_msgs::msg::PointCloud2::SharedPtr msg)
+{
+  if (!pointCloudToPlanars(msg, latest_planars_less_flat_))
+  {
+    RCLCPP_WARN(this->get_logger(), "Failed to convert planars_less_flat point cloud");
+    return;
+  }
+  has_lidar_features_ = true;
+  has_new_lidar_features_ = true;
+}
+
+void VineSLAMLocalization::groundPlaneCallback(const sensor_msgs::msg::PointCloud2::SharedPtr msg)
+{
+  if (!pointCloudToGroundPlane(msg, latest_ground_plane_))
+  {
+    RCLCPP_WARN(this->get_logger(), "Failed to convert ground plane point cloud");
+    return;
+  }
+  has_lidar_features_ = true;
+}
+
+// ============================================================================
+// PARTICLE FILTER INITIALIZATION
+// ============================================================================
+
+void VineSLAMLocalization::initializeParticleFilterAtOrigin()
+{
+  vineslam_core::Pose initial_pose(0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f);
+
+  particle_filter_ = std::make_unique<vineslam_core::ParticleFilter>(pf_config_);
+  particle_filter_->initialize(initial_pose);
+
+  last_odom_pose_ = initial_pose;
+  initialized_ = true;
+
+  RCLCPP_INFO(this->get_logger(), "Particle filter initialized at odometry origin [0, 0]");
+}
+
+void VineSLAMLocalization::initializeParticleFilterUsingGNSS()
+{
+  particle_filter_ = std::make_unique<vineslam_core::ParticleFilter>(pf_config_);
+  particle_filter_->initialize(init_gnss_pose_);
+
+  initialized_ = true;
+
+  RCLCPP_INFO(this->get_logger(), "Particle filter initialized using GNSS [%.2f, %.2f, %.2f]", init_gnss_pose_.x_, init_gnss_pose_.y_, init_gnss_pose_.z_);
+}
+
+void VineSLAMLocalization::initializeParticleFilterFromFile(const std::string& path)
+{
+  vineslam_core::Pose initial_pose;
+  std::ifstream file(path);
+  if (file.is_open())
+  {
+    float n;
+    int i = 0;
+    char c;
+    while (file >> n >> c && c == ',')
+    {
+      if (i == 0)
+      {
+        initial_pose.x_ = n;
+      }
+      else if (i == 1)
+      {
+        initial_pose.y_ = n;
+      }
+      else if (i == 2)
+      {
+        initial_pose.z_ = n;
+      }
+      else if (i == 3)
+      {
+        initial_pose.R_ = n;
+      }
+      else if (i == 4)
+      {
+        initial_pose.P_ = n;
+      }
+      else if (i == 5)
+      {
+        initial_pose.Y_ = n;
+      }
+      i++;
+    }
+    file.close();
+  }
+  else
+  {
+    RCLCPP_WARN(this->get_logger(), "Initialization file not found");
+  }
+
+  particle_filter_ = std::make_unique<vineslam_core::ParticleFilter>(pf_config_);
+  particle_filter_->initialize(initial_pose);
+  initialized_ = true;
+
+  RCLCPP_INFO(this->get_logger(), "Particle filter initialized using file [%.2f, %.2f, %.2f]", initial_pose.x_, initial_pose.y_, initial_pose.z_);
+}
+
+void VineSLAMLocalization::initializeLocalizationOnlyMode()
+{
+  if (core_params_.initialization_type_ == 0)  // interactive marker
+  {
+    initialized_ = false;
+    setupInitializationMarker();
+  }
+  else if (core_params_.initialization_type_ == 1)  // vineslam last pose
+  {
+    initialized_ = false;
+    std::string path = core_params_.topological_map_folder_ + "/vineslam_last_pose.txt";
+    RCLCPP_INFO(this->get_logger(), "Path: %s", path.c_str());
+    initializeParticleFilterFromFile(path);
+  }
+  else if (core_params_.initialization_type_ == 2)  // fixed pose
+  {
+    initialized_ = false;
+    std::string path = core_params_.topological_map_folder_ + "/vineslam_fixed_pose.txt";
+    RCLCPP_INFO(this->get_logger(), "Path: %s", path.c_str());
+    initializeParticleFilterFromFile(path);
+  }
+  else
+  {
+    RCLCPP_WARN(this->get_logger(), "Initialization type choosen is wrong. Valid values are 0, 1, or 2. Please fix this and reinitialize vineslam");
+  }
+}
+
+// ============================================================================
+// LOCALIZATION UPDATE
+// ============================================================================
+
+void VineSLAMLocalization::performLocalizationUpdate(vineslam_core::Pose current_odom_transformed, const rclcpp::Time& timestamp)
+{
+  // Calculate odometry increment in map frame
+  vineslam_core::Tf p_odom_tf = last_odom_pose_.toTf();
+  vineslam_core::Tf c_odom_tf = current_odom_transformed.toTf();
+  vineslam_core::Tf odom_inc_tf = p_odom_tf.inverse() * c_odom_tf;
+  vineslam_core::Pose odom_increment(odom_inc_tf.R_array_, odom_inc_tf.t_array_);
+  odom_increment.normalize();
+  if (imu_config_.use_gyro_ && has_last_imu_)
+  {
+    odom_increment.Y_ = accumulated_gyro_yaw_;
+    accumulated_gyro_yaw_ = 0.0f;
+  }
+  // ===== PREDICT STEP =====
+  particle_filter_->predict(odom_increment);
+  // ===== CLEAR AND ADD MEASUREMENT MODELS =====
+  particle_filter_->clearMeasurementModels();
+  // Add IMU measurement model
+  if (imu_config_.use_imu_ && imu_model_->hasValidData() && has_new_imu_data_)
+  {
+    particle_filter_->addMeasurementModel(imu_model_);
+    has_new_imu_data_ = false;
+  }
+  // Add GNSS measurement model
+  if (gnss_model_->hasValidData() && has_new_gnss_data_)
+  {
+    particle_filter_->addMeasurementModel(gnss_model_);
+    has_new_gnss_data_ = false;
+  }
+  // ===== ADD LIDAR MEASUREMENT MODEL =====
+  if (lidar_config_.use_lidar_ && lidar_model_ && has_new_lidar_features_ && map_->is_initialized_)
+  {
+    // Update features in the LiDAR model
+    lidar_model_->updateFeatures(latest_corners_, latest_planars_, latest_ground_plane_.points_);
+    // Prepara topological_map for localization STEP
+    vineslam_core::Pose estimated_pose = particle_filter_->getEstimatedPose();
+    map_->getActiveNodes(estimated_pose);
+    if (!config_.enable_mapping_)
+    {
+      map_->allocateNodes(estimated_pose, latest_planars_);
+    }
+    // Add to particle filter
+    if (lidar_model_->hasValidData())
+    {
+      particle_filter_->addMeasurementModel(lidar_model_);
+      has_new_lidar_features_ = false;
+      RCLCPP_DEBUG(this->get_logger(), "LiDAR measurement model added (corners: %zu, planars: %zu, ground: %zu)", latest_corners_.size(), latest_planars_.size(), latest_ground_plane_.points_.size());
+    }
+  }
+  // ===== UPDATE STEP =====
+  bool updated = particle_filter_->update();
+  successful_updates_ += updated;
+  // Only update map when the PF is updated
+  if (updated)
+  {
+    // Perform mapping if enabled
+    if (config_.enable_mapping_ && has_lidar_features_)
+    {
+      performMapping();
+    }
+    publishCorrespondences(timestamp);
+  }
+  // Initialize map before localization
+  if (config_.enable_mapping_ && map_is_empty_ && has_lidar_features_)
+  {
+    performMapping(true);
+    map_is_empty_ = false;
+  }
+  // Publish results
+  publishPose(timestamp);
+  // publishPath(timestamp);  // NOTE (André Aguiar): this is commented because, as the path grows, the publish time increases. Not good for real-time!
+  if (config_.publish_particles_)
+  {
+    publishParticles(timestamp);
+  }
+  // Update state
+  last_odom_pose_ = current_odom_transformed;
+  last_update_time_ = timestamp;
+  processed_updates_++;
+}
+
+// ============================================================================
+// FEATURE MAPPING
+// ============================================================================
+
+void VineSLAMLocalization::performMapping(bool direct_insert)
+{
+  if (!config_.enable_mapping_ || !feature_mapper_ || !map_)
+  {
+    return;
+  }
+
+  if (!has_lidar_features_)
+  {
+    return;
+  }
+
+  try
+  {
+    // Use estimated pose instead of odometry for more accurate mapping
+    vineslam_core::Pose estimated_pose = particle_filter_->getEstimatedPose();
+
+    // Map features into global map
+    bool success = feature_mapper_->mapFeatures(estimated_pose, latest_corners_, latest_planars_, latest_ground_plane_.points_, *map_, direct_insert);
+
+    if (!success)
+    {
+      RCLCPP_WARN_THROTTLE(this->get_logger(), *this->get_clock(), 5000, "Feature mapping failed");
+    }
+    else
+    {
+      RCLCPP_DEBUG(this->get_logger(), "Mapped %zu corners, %zu planars, and %zu ground points", latest_corners_.size(), latest_planars_.size(), latest_ground_plane_.points_.size());
+    }
+
+    // Clear features after mapping (they're already used for localization)
+    has_lidar_features_ = false;
+  }
+  catch (const std::exception& e)
+  {
+    RCLCPP_ERROR(this->get_logger(), "Error during feature mapping: %s", e.what());
+  }
+}
+
+void VineSLAMLocalization::publishMappingStats()
+{
+  if (!feature_mapper_ || !mapping_stats_publisher_)
+  {
+    return;
+  }
+
+  const auto& stats = feature_mapper_->getStats();
+
+  // Create JSON string
+  std::ostringstream json;
+  json << std::fixed << std::setprecision(0);
+  json << "{";
+  json << "\"corners\":{";
+  json << "\"processed\":" << stats.corners_processed_ << ",";
+  json << "\"inserted\":" << stats.corners_inserted_ << ",";
+  json << "\"updated\":" << stats.corners_updated_ << ",";
+  json << "\"rejected\":" << stats.corners_rejected_;
+  json << "},";
+  json << "\"planars\":{";
+  json << "\"processed\":" << stats.planars_processed_ << ",";
+  json << "\"inserted\":" << stats.planars_inserted_ << ",";
+  json << "\"updated\":" << stats.planars_updated_ << ",";
+  json << "\"rejected\":" << stats.planars_rejected_;
+  json << "},";
+  json << "\"map_queries\":{";
+  json << "\"total\":" << stats.total_map_queries_ << ",";
+  json << "\"failed\":" << stats.failed_map_queries_;
+  json << "}";
+  json << "}";
+
+  std_msgs::msg::String msg;
+  msg.data = json.str();
+  mapping_stats_publisher_->publish(msg);
+}
+
+// ============================================================================
+// COORDINATE TRANSFORMATIONS
+// ============================================================================
+
+vineslam_core::Pose VineSLAMLocalization::transformOdomToMapFrame(const vineslam_core::Pose& odom_pose)
+{
+  // Create transform from odometry origin to map frame
+  tf2::Quaternion o2m_q;
+  o2m_q.setRPY(init_odom_pose_.R_, init_odom_pose_.P_, init_odom_pose_.Y_);
+  tf2::Transform odom2map(o2m_q, tf2::Vector3(init_odom_pose_.x_, init_odom_pose_.y_, init_odom_pose_.z_));
+
+  // Create current odometry transform
+  tf2::Quaternion odom_q;
+  odom_q.setRPY(odom_pose.R_, odom_pose.P_, odom_pose.Y_);
+  tf2::Transform odom_tf(odom_q, tf2::Vector3(odom_pose.x_, odom_pose.y_, odom_pose.z_));
+
+  // Transform to map frame: T_map = T_odom2map^-1 * T_odom
+  odom_tf = odom2map.inverseTimes(odom_tf);
+
+  tf2::Vector3 trans = odom_tf.getOrigin();
+  tf2::Quaternion rot = odom_tf.getRotation();
+
+  vineslam_core::Pose relative_pose(trans.x(), trans.y(), 0.0f, 0.0f, 0.0f, static_cast<float>(tf2::getYaw(rot)));
+  relative_pose.normalize();
+
+  return relative_pose;
+}
+
+bool VineSLAMLocalization::getTransform(const std::string& source_frame, const std::string& target_frame, const rclcpp::Time& timestamp, geometry_msgs::msg::TransformStamped& transform)
+{
+  try
+  {
+    transform = tf_buffer_->lookupTransform(target_frame, source_frame, timestamp, rclcpp::Duration::from_seconds(config_.transform_timeout_));
+    return true;
+  }
+  catch (const tf2::TransformException& e)
+  {
+    RCLCPP_WARN(this->get_logger(), "Could not get transform from %s to %s: %s", source_frame.c_str(), target_frame.c_str(), e.what());
+    return false;
+  }
+}
+
+void VineSLAMLocalization::transformIMUNedToEnu(sensor_msgs::msg::Imu& imu_msg)
+{
+  double qx = imu_msg.orientation.x;
+  double qy = imu_msg.orientation.y;
+  double qz = imu_msg.orientation.z;
+  double qw = imu_msg.orientation.w;
+
+  imu_msg.orientation.x = qy;
+  imu_msg.orientation.y = qx;
+  imu_msg.orientation.z = -qz;
+  imu_msg.orientation.w = qw;
+
+  double ax = imu_msg.linear_acceleration.x;
+  double ay = imu_msg.linear_acceleration.y;
+  double az = imu_msg.linear_acceleration.z;
+  imu_msg.linear_acceleration.x = ay;
+  imu_msg.linear_acceleration.y = ax;
+  imu_msg.linear_acceleration.z = -az;
+
+  double gx = imu_msg.angular_velocity.x;
+  double gy = imu_msg.angular_velocity.y;
+  double gz = imu_msg.angular_velocity.z;
+  imu_msg.angular_velocity.x = gy;
+  imu_msg.angular_velocity.y = gx;
+  imu_msg.angular_velocity.z = -gz;
+}
+
+// ============================================================================
+// STATISTICS & MONITORING
+// ============================================================================
+
+void VineSLAMLocalization::updateProcessingStats(double processing_time)
+{
+  double alpha = (processed_updates_ > 100) ? 0.01 : (1.0 / processed_updates_);
+  last_processing_time_ = (1.0 - alpha) * last_processing_time_ + alpha * processing_time;
+}
+
+std::string VineSLAMLocalization::generateStatsJson() const
+{
+  auto pf_stats = particle_filter_->getStats();
+
+  std::ostringstream json;
+  json << std::fixed << std::setprecision(3);
+  json << "{";
+  json << "\"processed_updates\":" << processed_updates_ << ",";
+  json << "\"successful_updates\":" << successful_updates_ << ",";
+  json << "\"success_rate\":" << (processed_updates_ > 0 ? (double)successful_updates_ / processed_updates_ : 0.0) << ",";
+  json << "\"last_processing_time_ms\":" << last_processing_time_ << ",";
+  json << "\"pose_uncertainty\":{";
+  json << "\"x\":" << pf_stats.pose_uncertainty_.x_ << ",";
+  json << "\"y\":" << pf_stats.pose_uncertainty_.y_ << ",";
+  json << "\"yaw\":" << pf_stats.pose_uncertainty_.Y_;
+  json << "},";
+  json << "\"weight_stats\":{";
+  json << "\"min\":" << pf_stats.min_weight_ << ",";
+  json << "\"max\":" << pf_stats.max_weight_ << ",";
+  json << "\"variance\":" << pf_stats.weight_variance_;
+  json << "}";
+  json << "}";
+
+  return json.str();
+}
+
+bool VineSLAMLocalization::shouldPublishUpdate() const
+{
+  if (last_publish_time_.nanoseconds() == 0)
+  {
+    return true;
+  }
+
+  rclcpp::Time current_time = this->now();
+  double elapsed_seconds = (current_time - last_publish_time_).seconds();
+  return elapsed_seconds >= (1.0 / config_.max_publish_rate_);
+}
+
+}  // namespace vineslam_ros
+
+// ============================================================================
+// MAIN
+// ============================================================================
+
+int main(int argc, char** argv)
+{
+  rclcpp::init(argc, argv);
+
+  try
+  {
+    auto node = std::make_shared<vineslam_ros::VineSLAMLocalization>();
+    rclcpp::spin(node);
+  }
+  catch (const std::exception& e)
+  {
+    RCLCPP_ERROR(rclcpp::get_logger("vineslam_localization"), "Exception: %s", e.what());
+    return 1;
+  }
+
+  rclcpp::shutdown();
+  return 0;
+}

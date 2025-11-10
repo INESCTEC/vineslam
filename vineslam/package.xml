@@ -1,20 +1,18 @@
 <?xml version="1.0"?>
 <package format="3">
     <name>vineslam</name>
-    <version>0.0.0</version>
-    <description>The vineslam package</description>
+    <version>0.0.1</version>
+    <description>Metapackage for vineslam project (core, components, interfaces)</description>
 
     <maintainer email="andre.s.aguiar@inesctec.pt">André Aguiar</maintainer>
-
-    <license>TODO</license>
+    <license>GNU GPL v3.0</license>
 
     <buildtool_depend>ament_cmake</buildtool_depend>
 
-    <depend>rclcpp</depend>
-    <depend>std_msgs</depend>
+    <exec_depend>vineslam_core</exec_depend>
+    <exec_depend>vineslam_ros</exec_depend>
 
     <export>
-        <build_type>ament_cmake</build_type>
+        <metapackage/>
     </export>
-
 </package>

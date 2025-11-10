@@ -1,0 +1,805 @@
+/**
+ * @file vineslam_localization.h
+ * @brief Particle filter-based localization node for the VineSLAM system
+ *
+ * This header defines the VineSLAMLocalization ROS2 node which implements real-time
+ * robot localization using a particle filter that fuses multiple sensor modalities:
+ * - Wheel odometry for motion prediction
+ * - GNSS position and heading for global constraints
+ * - IMU attitude (roll/pitch) for orientation constraints
+ * - LiDAR features (corners, planars, ground plane) for geometric constraints
+ *
+ * The node supports two initialization modes:
+ * 1. Odometry-based: Initializes at the odometry origin [0,0]
+ * 2. GNSS-based: Initializes at the first valid GNSS position
+ *
+ * @author VineSLAM Development Team
+ * @date 2025
+ */
+
+#pragma once
+
+// ROS2 Core
+#include <rclcpp/rclcpp.hpp>
+
+// ROS2 Messages
+#include <sensor_msgs/msg/point_cloud2.hpp>
+#include <sensor_msgs/msg/imu.hpp>
+#include <sensor_msgs/msg/nav_sat_fix.hpp>
+#include <nav_msgs/msg/odometry.hpp>
+#include <nav_msgs/msg/path.hpp>
+#include <geometry_msgs/msg/pose_stamped.hpp>
+#include <geometry_msgs/msg/pose_with_covariance_stamped.hpp>
+#include <geometry_msgs/msg/pose_array.hpp>
+#include <geometry_msgs/msg/vector3_stamped.hpp>
+#include <visualization_msgs/msg/marker.hpp>
+#include <visualization_msgs/msg/marker_array.hpp>
+#include <interactive_markers/interactive_marker_server.hpp>
+#include <interactive_markers/menu_handler.hpp>
+#include <std_msgs/msg/string.hpp>
+#include <sensor_msgs/msg/point_cloud2.hpp>
+#include <sensor_msgs/point_cloud2_iterator.hpp>
+
+// TF2
+#include <tf2_ros/transform_broadcaster.h>
+#include <tf2_ros/buffer.h>
+#include <tf2_ros/transform_listener.h>
+#include <tf2/utils.h>
+
+// PCL
+#include <pcl/point_types.h>
+#include <pcl/io/ply_io.h>
+#include <pcl/point_cloud.h>
+
+// VineSLAM Core
+#include <vineslam_core/algorithms/localization/particle_filter.h>
+#include <vineslam_core/algorithms/localization/measurement_models/gnss_measurement_model.h>
+#include <vineslam_core/algorithms/localization/measurement_models/imu_measurement_model.h>
+#include <vineslam_core/algorithms/localization/measurement_models/lidar_measurement_model.h>
+#include <vineslam_core/algorithms/localization/map_interface.h>
+#include <vineslam_core/algorithms/mapping/feature_mapper.h>
+#include <vineslam_core/serialization/topological_map_writer.h>
+#include <vineslam_core/serialization/topological_map_parser.h>
+#include <vineslam_core/data_structures/features/feature.h>
+#include <vineslam_core/utils/geodetic.h>
+#include <vineslam_core/params.h>
+
+// Standard Library
+#include <memory>
+#include <string>
+#include <chrono>
+#include <thread>
+#include <experimental/filesystem>
+
+namespace vineslam_ros
+{
+
+/**
+ * @brief Configuration parameters for VineSLAM Localization Node
+ *
+ * This struct contains all configurable parameters for the localization node,
+ * organized into logical groups for easy management and parameter loading.
+ */
+struct VineSLAMLocalizationConfig
+{
+  // ROS Communication Settings
+  int queue_size_ = 10;             ///< Subscriber/publisher queue size
+  double transform_timeout_ = 0.1;  ///< TF lookup timeout (seconds)
+  double max_transform_age_ = 1.0;  ///< Maximum acceptable transform age (seconds)
+
+  // SLAM Settings
+  bool enable_mapping_;  ///> Boolean - SLAM or Localization-only
+
+  // Publishing Settings
+  bool publish_particles_ = true;   ///< Whether to publish particle cloud for visualization
+  bool publish_tf_ = true;          ///< Whether to publish map->base_link transform
+  bool publish_stats_ = true;       ///< Whether to publish filter statistics
+  double max_publish_rate_ = 10.0;  ///< Maximum publishing rate (Hz)
+
+  double max_pose_uncertainty_xyz_ = 0.5;                  ///< Maximum uncertainty value for estimated position
+  double max_pose_uncertainty_yaw_ = 20.0 * M_PI / 180.0;  ///< Maximum uncertainty value for estimated orientation
+};
+
+/**
+ * @brief Particle filter-based localization node
+ *
+ * VineSLAMLocalization implements a robust multi-sensor fusion localization system
+ * using a particle filter framework. The node processes sensor data asynchronously
+ * and performs fusion updates when sufficient motion has occurred.
+ *
+ * ## Coordinate Frame Convention
+ * - **Map Frame**: Global reference frame, either at odometry origin or first GNSS position
+ * - **Base Frame**: Robot base_link frame
+ * - **Sensor Frames**: Individual sensor frames (IMU, GPS, LiDAR)
+ *
+ * ## Initialization Sequence
+ * 1. Load parameters and create sensor models
+ * 2. Wait for first odometry message to establish origin
+ * 3. If GNSS enabled: wait for first valid GNSS+heading to initialize position
+ * 4. If GNSS disabled: initialize at odometry origin [0,0,0]
+ * 5. Begin localization updates
+ *
+ * ## Update Cycle
+ * 1. **Prediction**: Apply odometry-based motion model to all particles
+ * 2. **Measurement**: Evaluate particle weights using available sensor models
+ * 3. **Resampling**: Resample particles based on weights (adaptive)
+ * 4. **Estimation**: Compute weighted mean pose and uncertainty
+ * 5. **Publishing**: Publish pose estimate, particles, path, and statistics
+ *
+ * ## Sensor Integration
+ * - **Odometry**: Primary motion model (required)
+ * - **GNSS**: Global position constraint (optional, configurable)
+ * - **IMU**: Roll/pitch attitude constraint (optional, configurable)
+ * - **LiDAR**: Geometric feature constraints (future work)
+ *
+ * @note Currently implements GNSS+IMU fusion. LiDAR feature matching is planned.
+ */
+class VineSLAMLocalization : public rclcpp::Node
+{
+public:
+  /**
+   * @brief Construct a new VineSLAMLocalization node
+   *
+   * Initializes the localization node by loading parameters, setting up ROS
+   * communication, and preparing core localization components. The particle
+   * filter itself is initialized later when sufficient sensor data is available.
+   *
+   * @param node_options ROS2 node options for configuration
+   */
+  explicit VineSLAMLocalization(const rclcpp::NodeOptions& node_options = rclcpp::NodeOptions());
+
+  /**
+   * @brief Destruct a new VineSLAMLocalization node
+   *
+   * Saves the map files if mapping is enabled
+   */
+  ~VineSLAMLocalization();
+
+private:
+  // ============================================================================
+  // CONFIGURATION
+  // ============================================================================
+
+  VineSLAMLocalizationConfig config_;                        ///< Node configuration parameters
+  vineslam_core::ParticleFilterConfig pf_config_;            ///< Particle filter configuration
+  vineslam_core::GNSSMeasurementConfig gnss_config_;         ///< GNSS measurement model configuration
+  vineslam_core::IMUMeasurementConfig imu_config_;           ///< IMU measurement model configuration
+  vineslam_core::LiDARMeasurementModelConfig lidar_config_;  ///< LiDAR measurement model configuration
+  vineslam_core::FeatureMapperConfig mapper_config_;         ///< Feature Mapper configuration
+
+  // ============================================================================
+  // CORE COMPONENTS
+  // ============================================================================
+
+  std::unique_ptr<vineslam_core::ParticleFilter> particle_filter_;     ///< Main particle filter instance
+  std::shared_ptr<vineslam_core::GNSSMeasurementModel> gnss_model_;    ///< GNSS measurement model
+  std::shared_ptr<vineslam_core::IMUMeasurementModel> imu_model_;      ///< IMU measurement model
+  std::shared_ptr<vineslam_core::LiDARMeasurementModel> lidar_model_;  ///< LiDAR measurement model
+  std::unique_ptr<vineslam_core::Geodetic> geodetic_converter_;        ///< Geodetic coordinate converter
+
+  // ============================================================================
+  // MAPPING COMPONENTS
+  // ============================================================================
+
+  std::unique_ptr<vineslam_core::TopologicalMap> map_;                          ///< Topological map (can be pre-loaded or built online)
+  std::unique_ptr<vineslam_core::LocalizationMappingInterface> map_interface_;  ///< Interface structure to transform topolgoical map in a lookup table
+  std::unique_ptr<vineslam_core::FeatureMapper> feature_mapper_;                ///< Feature Mapping handler for global map registration
+
+  // ============================================================================
+  // ROS INFRASTRUCTURE
+  // ============================================================================
+
+  std::unique_ptr<tf2_ros::Buffer> tf_buffer_;                     ///< TF2 transform buffer
+  std::unique_ptr<tf2_ros::TransformListener> tf_listener_;        ///< TF2 transform listener
+  std::unique_ptr<tf2_ros::TransformBroadcaster> tf_broadcaster_;  ///< TF2 transform broadcaster
+  nav_msgs::msg::Path path_msg_;                                   ///< Accumulated path for visualization
+
+  // ============================================================================
+  // SUBSCRIBERS
+  // ============================================================================
+
+  rclcpp::Subscription<sensor_msgs::msg::PointCloud2>::SharedPtr corners_subscriber_;            ///< Corner features subscriber
+  rclcpp::Subscription<sensor_msgs::msg::PointCloud2>::SharedPtr planars_subscriber_;            ///< Planar features subscriber
+  rclcpp::Subscription<sensor_msgs::msg::PointCloud2>::SharedPtr planars_less_flat_subscriber_;  ///< Less flat planar features subscriber
+  rclcpp::Subscription<sensor_msgs::msg::PointCloud2>::SharedPtr ground_plane_subscriber_;       ///< Ground plane subscriber
+  rclcpp::Subscription<sensor_msgs::msg::Imu>::SharedPtr imu_subscriber_;                        ///< IMU data subscriber
+  rclcpp::Subscription<sensor_msgs::msg::NavSatFix>::SharedPtr gps_subscriber_;                  ///< GPS position subscriber
+  rclcpp::Subscription<geometry_msgs::msg::Vector3Stamped>::SharedPtr gps_heading_subscriber_;   ///< GPS heading subscriber
+  rclcpp::Subscription<nav_msgs::msg::Odometry>::SharedPtr odom_subscriber_;                     ///< Odometry subscriber
+
+  // ============================================================================
+  // PUBLISHERS
+  // ============================================================================
+
+  rclcpp::Publisher<geometry_msgs::msg::PoseWithCovarianceStamped>::SharedPtr pose_publisher_;    ///< Estimated pose publisher
+  rclcpp::Publisher<geometry_msgs::msg::PoseArray>::SharedPtr particles_publisher_;               ///< Particle cloud publisher
+  rclcpp::Publisher<nav_msgs::msg::Path>::SharedPtr path_publisher_;                              ///< Accumulated path publisher
+  rclcpp::Publisher<geometry_msgs::msg::PoseStamped>::SharedPtr gps_publisher_;                   ///< GPS input visualization publisher
+  rclcpp::Publisher<nav_msgs::msg::Odometry>::SharedPtr odom_publisher_;                          ///< Odometry input visualization publisher
+  rclcpp::Publisher<std_msgs::msg::String>::SharedPtr stats_publisher_;                           ///< Statistics publisher (JSON format)
+  rclcpp::Publisher<std_msgs::msg::String>::SharedPtr mapping_stats_publisher_;                   ///< Mapping statistics publisher (JSON format)
+  rclcpp::Publisher<sensor_msgs::msg::PointCloud2>::SharedPtr corners_map_publisher_;             ///< Pointcloud global map of corner features publisher
+  rclcpp::Publisher<sensor_msgs::msg::PointCloud2>::SharedPtr planars_map_publisher_;             ///< Pointcloud global map of planar features publisher
+  rclcpp::Publisher<sensor_msgs::msg::PointCloud2>::SharedPtr ground_map_publisher_;              ///< Pointcloud global map of ground features publisher
+  rclcpp::Publisher<visualization_msgs::msg::MarkerArray>::SharedPtr topological_map_publisher_;  ///< Topological map visualization publisher
+  rclcpp::Publisher<std_msgs::msg::String>::SharedPtr vineslam_state_publisher_;                  ///< Localization state publisher based on particles uncertainty - VINESLAM_OK, VINESLAM_ERROR
+  rclcpp::Publisher<visualization_msgs::msg::MarkerArray>::SharedPtr correspondences_publisher_;
+
+  // ============================================================================
+  // INTERACTIVE MARKERS
+  // ============================================================================
+
+  interactive_markers::MenuHandler im_menu_handler_;                         ///< Interactive Marker menu for localization localization
+  std::unique_ptr<interactive_markers::InteractiveMarkerServer> im_server_;  ///< Interactive Marker server for localization localization
+
+  // ============================================================================
+  // TIMERS
+  // ============================================================================
+
+  rclcpp::TimerBase::SharedPtr map_publish_timer_;    ///> ROS Timer to publish the global maps
+  rclcpp::TimerBase::SharedPtr mapping_stats_timer_;  ///> ROS Timer to publish the global maps' statistics
+
+  // ============================================================================
+  // STATE MANAGEMENT
+  // ============================================================================
+
+  bool initialized_ = false;                ///< Whether particle filter has been initialized
+  bool init_odom_ = true;                   ///< Whether waiting for first odometry message
+  bool map_is_empty_ = true;                ///< Whether waiting for first lidar message to initialize the map
+  bool has_new_imu_data_ = false;           ///< Flag indicating new IMU data available
+  bool has_new_gnss_data_ = false;          ///< Flag indicating new GNSS data available
+  bool has_new_gnss_heading_data_ = false;  ///< Flag indicating new GNSS heading available
+  bool has_new_lidar_features_ = false;     ///< Flag indicating new LiDAR features available
+  bool has_gnss_origin_ = false;            ///< Whether GNSS origin has been established
+  bool has_lidar_features_ = false;         ///< Whether LiDAR features are available
+
+  double heading_data_ = 0.0;             ///< Latest GNSS heading (radians)
+  double initial_heading_offset_ = -1.0;  ///< Initial heading offset for calibration
+
+  vineslam_core::Pose last_odom_pose_;  ///< Last odometry pose (in map frame)
+  vineslam_core::Pose init_odom_pose_;  ///< Initial odometry pose (establishes odometry origin)
+  vineslam_core::Pose init_gnss_pose_;  ///< Initial GNSS pose (establishes map origin if GNSS-based)
+
+  rclcpp::Time last_update_time_;   ///< Timestamp of last filter update
+  rclcpp::Time last_publish_time_;  ///< Timestamp of last pose publication
+
+  float accumulated_gyro_roll_ = 0.0f;   ///> Accumulated roll from gyro integration between PF predicts [rad]
+  float accumulated_gyro_pitch_ = 0.0f;  ///> Accumulated pitch from gyro integration between PF predicts [rad]
+  float accumulated_gyro_yaw_ = 0.0f;    ///> Accumulated yaw from gyro integration between PF predicts [rad]
+  rclcpp::Time last_predict_time_;       ///> Timestamp of last particle filter predict step
+  rclcpp::Time last_imu_time_;           ///> Timestamp of last IMU message for dt calculation
+  float first_imu_roll_ = 0.0f;          ///> Previous angular velocity (X) for integration [rad/s]
+  float first_imu_pitch_ = 0.0f;         ///> Previous angular velocity (Z) for integration [rad/s]
+  bool has_last_imu_ = false;            ///> Flag indicating first IMU message received
+
+  std::string map_folder_;  ///> Folder where all map files are stored
+
+  vineslam_core::Parameters core_params_;  ///> Core VineSLAM parameters
+
+  // ============================================================================
+  // FEATURE BUFFERS
+  // ============================================================================
+
+  std::vector<vineslam_core::Corner> latest_corners_;            ///< Latest corner features from LiDAR
+  std::vector<vineslam_core::Planar> latest_planars_;            ///< Latest planar features from LiDAR
+  std::vector<vineslam_core::Planar> latest_planars_less_flat_;  ///< Latest less-flat planar features
+  vineslam_core::SemiPlane latest_ground_plane_;                 ///< Latest ground plane from LiDAR
+
+  // ============================================================================
+  // STATISTICS
+  // ============================================================================
+
+  size_t processed_updates_ = 0;       ///< Total number of filter updates processed
+  size_t successful_updates_ = 0;      ///< Number of successful filter updates
+  double last_processing_time_ = 0.0;  ///< Last processing time (ms)
+
+  // ============================================================================
+  // INITIALIZATION METHODS
+  // ============================================================================
+
+  /**
+   * @brief Load ROS parameters and configure all components
+   *
+   * Declares and retrieves all ROS parameters, including frame IDs, particle filter
+   * configuration, sensor model parameters, and GNSS datum coordinates.
+   */
+  void loadParameters();
+
+  /**
+   * @brief Initialize TF2 infrastructure
+   *
+   * Creates TF2 buffer, listener, and broadcaster for coordinate frame management.
+   */
+  void initializeTransforms();
+
+  /**
+   * @brief Initialize core localization components
+   *
+   * Creates GNSS and IMU measurement models with loaded configurations.
+   * The particle filter is created later during initialization sequence.
+   */
+  void initializeCore();
+
+  /**
+   * @brief Save all map-related files before VineSLAM ends
+   */
+  void saveMapFiles();
+
+  /**
+   * @brief Load topological map from file
+   */
+  void loadTopologicalMap();
+
+  /**
+   * @brief Create new topological empty map
+   */
+  void createTopologicalMap();
+
+  /**
+   * @brief Initialize LiDAR measurement model
+   */
+  void initializeLiDARModel();
+
+  /**
+   * @brief Initialize feature mapper for online mapping
+   */
+  void initializeFeatureMapper();
+
+  /**
+   * @brief Initialize ROS publishers and subscribers
+   *
+   * Sets up all ROS communication channels for sensor inputs and localization outputs.
+   */
+  void initializeRosInterface();
+
+  // ============================================================================
+  // SENSOR CALLBACKS
+  // ============================================================================
+
+  /**
+   * @brief IMU data callback
+   *
+   * Extracts roll and pitch angles from IMU orientation quaternion and updates
+   * the IMU measurement model. Only processes data after filter initialization.
+   *
+   * @param msg IMU message containing orientation, angular velocity, and linear acceleration
+   */
+  void imuCallback(const sensor_msgs::msg::Imu::SharedPtr msg);
+
+  /**
+   * @brief GNSS position callback
+   *
+   * Converts geodetic coordinates (lat/lon/alt) to local NED frame, establishes
+   * GNSS origin on first valid message, and creates GNSS measurements for the
+   * particle filter. Requires heading data to be available first.
+   *
+   * @param msg NavSatFix message containing latitude, longitude, altitude, and covariance
+   */
+  void gpsCallback(const sensor_msgs::msg::NavSatFix::SharedPtr msg);
+
+  /**
+   * @brief GNSS heading callback
+   *
+   * Receives GNSS-based heading measurements (e.g., from dual-antenna GPS).
+   * Applies configured heading offset and tracks initial calibration offset.
+   *
+   * @param msg Vector3Stamped message with heading in z component (degrees)
+   */
+  void gpsHeadingCallback(const geometry_msgs::msg::Vector3Stamped::SharedPtr msg);
+
+  /**
+   * @brief Odometry callback (primary sensor input)
+   *
+   * Processes wheel odometry for motion prediction. Establishes odometry origin
+   * on first message. Triggers particle filter initialization when ready.
+   * Transforms odometry to map frame and performs localization updates.
+   *
+   * @param msg Odometry message containing pose and twist in odometry frame
+   */
+  void odomCallback(const nav_msgs::msg::Odometry::SharedPtr msg);
+
+  // ============================================================================
+  // FEATURE CALLBACKS (Placeholder for future LiDAR integration)
+  // ============================================================================
+
+  /**
+   * @brief Corner features callback
+   *
+   * Receives corner features extracted from LiDAR point cloud.
+   * Currently stores for future use; geometric matching not yet implemented.
+   *
+   * @param msg PointCloud2 message containing corner feature points
+   */
+  void cornersCallback(const sensor_msgs::msg::PointCloud2::SharedPtr msg);
+
+  /**
+   * @brief Planar features callback
+   *
+   * Receives planar (flat surface) features from LiDAR.
+   * Currently stores for future use; geometric matching not yet implemented.
+   *
+   * @param msg PointCloud2 message containing planar feature points
+   */
+  void planarsCallback(const sensor_msgs::msg::PointCloud2::SharedPtr msg);
+
+  /**
+   * @brief Less-flat planar features callback
+   *
+   * Receives additional planar features with relaxed flatness criteria.
+   * Currently stores for future use; geometric matching not yet implemented.
+   *
+   * @param msg PointCloud2 message containing less-flat planar feature points
+   */
+  void planarsLessFlatCallback(const sensor_msgs::msg::PointCloud2::SharedPtr msg);
+
+  /**
+   * @brief Ground plane callback
+   *
+   * Receives ground plane points from LiDAR processing.
+   * Currently stores for future use; ground constraint not yet implemented.
+   *
+   * @param msg PointCloud2 message containing ground plane points
+   */
+  void groundPlaneCallback(const sensor_msgs::msg::PointCloud2::SharedPtr msg);
+
+  // ============================================================================
+  // PARTICLE FILTER INITIALIZATION
+  // ============================================================================
+
+  /**
+   * @brief Initialize particle filter at odometry origin
+   *
+   * Called when GNSS is disabled. Initializes the particle filter at pose [0,0,0]
+   * with particles distributed according to initial uncertainty.
+   */
+  void initializeParticleFilterAtOrigin();
+
+  /**
+   * @brief Initialize particle filter using first GNSS measurement
+   *
+   * Called when GNSS is enabled. Initializes the particle filter at the first
+   * valid GNSS position and heading, establishing the map frame origin.
+   */
+  void initializeParticleFilterUsingGNSS();
+
+  /**
+   * @brief Initialize particle filter from a pose stored in a file
+   *
+   * Used in localization-only mode if the user saves the last robot pose
+   * of a fixed pose in a file
+   */
+  void initializeParticleFilterFromFile(const std::string& path);
+
+  /**
+   * @brief Initialize the localization system in localization-only mode
+   *
+   * Configures and initializes the particle filter based on the selected initialization
+   * method. Supports three initialization modes: interactive marker for manual pose
+   * selection, automatic initialization from last saved pose, or fixed pose initialization.
+   *
+   * The initialization type is determined by core_params_.initialization_type_:
+   * - Type 0: Interactive marker - Creates a 6-DOF marker in RViz for manual pose selection
+   *           (requires user interaction, initialized_ = false until pose is set)
+   * - Type 1: Last pose - Automatically loads pose from "vineslam_last_pose.txt"
+   *           (requires user interaction via menu, initialized_ = false until confirmed)
+   * - Type 2: Fixed pose - Automatically loads and initializes from "vineslam_fixed_pose.txt"
+   *           (fully automatic, initialized_ = true immediately)
+   *
+   * @note Type 0 and 1 require subsequent user action to complete initialization
+   * @note Type 2 provides immediate autonomous initialization
+   * @note Invalid initialization types (not 0, 1, or 2) will log a warning and not initialize
+   *
+   * @see setupInitializationMarker() for interactive marker creation
+   * @see initializeParticleFilterFromFile() for file-based initialization
+   */
+  void initializeLocalizationOnlyMode();
+  vineslam_core::Pose initial_imarker_pose_;
+
+  // ============================================================================
+  // LOCALIZATION UPDATE
+  // ============================================================================
+
+  /**
+   * @brief Perform complete localization update cycle
+   *
+   * Executes the full particle filter update:
+   * 1. Compute odometry increment in map frame
+   * 2. Predict particle poses using motion model
+   * 3. Update particle weights using available measurement models (GNSS, IMU)
+   * 4. Resample particles if necessary
+   * 5. Publish pose estimate, particles, path, and statistics
+   *
+   * @param current_odom_transformed Current odometry pose in map frame
+   * @param timestamp ROS timestamp for output messages
+   */
+  void performLocalizationUpdate(vineslam_core::Pose current_odom_transformed, const rclcpp::Time& timestamp);
+
+  /**
+   * @brief Check if pose should be published based on rate limiting
+   *
+   * Prevents excessive publishing by enforcing maximum publish rate.
+   *
+   * @return true if sufficient time has elapsed since last publication
+   */
+  bool shouldPublishUpdate() const;
+
+  // ========================================================================
+  // Feature Mapping
+  // ========================================================================
+
+  /**
+   * @brief Perform feature mapping into global map
+   * @param robot_pose Current robot pose estimate
+   */
+  void performMapping(bool direct_insert = false);
+
+  /**
+   * @brief Publish mapping statistics
+   */
+  void publishMappingStats();
+
+  // ============================================================================
+  // PUBLISHING
+  // ============================================================================
+
+  /**
+   * @brief Publish estimated pose with covariance
+   *
+   * Publishes the weighted mean pose from particle filter with uncertainty
+   * represented as a 6x6 covariance matrix. Also publishes TF transform if enabled.
+   *
+   * @param timestamp ROS timestamp for the pose message
+   */
+  void publishPose(const rclcpp::Time& timestamp);
+
+  /**
+   * @brief Publish accumulated trajectory path
+   *
+   * Publishes the full history of estimated poses as a Path message for
+   * visualization in RViz. Useful for trajectory analysis.
+   *
+   * @param timestamp ROS timestamp for the path message
+   */
+  void publishPath(const rclcpp::Time& timestamp);
+
+  /**
+   * @brief Publish particle cloud for visualization
+   *
+   * Publishes all particle poses as a PoseArray for visualization in RViz.
+   * Useful for debugging particle filter convergence and divergence.
+   *
+   * @param timestamp ROS timestamp for the particle array message
+   */
+  void publishParticles(const rclcpp::Time& timestamp);
+
+  /**
+   * @brief Publish filter statistics in JSON format
+   *
+   * Publishes comprehensive filter statistics including effective sample size,
+   * weight variance, pose uncertainty, update rates, and processing time.
+   */
+  void publishStats();
+
+  /**
+   * @brief Publish TF transform from base_link to map
+   *
+   * Broadcasts the inverse of the estimated pose as a TF transform, allowing
+   * RViz and other tools to visualize the map in the correct position.
+   *
+   * @param pose Estimated robot pose in map frame
+   * @param timestamp ROS timestamp for the transform
+   */
+  void publishTransform(const vineslam_core::Pose& pose, const rclcpp::Time& timestamp);
+
+  /**
+   * @brief Publish 3D and topological maps
+   *
+   * @param timestamp ROS timestamp for the particle array message
+   */
+  void publishMaps(const rclcpp::Time& timestamp);
+
+  /**
+   * @brief Evaluates and publishes the current localization state based on particle uncertainty
+   *
+   * This method assesses the quality of localization by examining the pose uncertainty
+   * from the particle filter statistics. The state is determined by comparing XYZ position
+   * and yaw uncertainties against configured thresholds.
+   *
+   * Published states:
+   * - "VINESLAM_INITIALIZING": System not yet initialized
+   * - "VINESLAM_OK": Localization operating within acceptable uncertainty bounds
+   * - "VINESLAM_ERROR": Uncertainty exceeds configured thresholds, localization may be lost
+   */
+  void publishLocalizationState() const;
+
+  std_msgs::msg::ColorRGBA getCorrespondenceColor(float distance) const;
+  void publishCorrespondences(const rclcpp::Time& timestamp);
+
+  // ============================================================================
+  // INTERACTIVE MARKERS
+  // ============================================================================
+
+  /**
+   * @brief Setup the interactive marker for manual initialization of the robot pose
+   *
+   * Creates a 6-DOF interactive marker that allows the user to manually set the initial
+   * robot pose in RViz. The marker is initialized at the GNSS pose if available, otherwise
+   * at the origin. The marker includes menu entries for setting the pose and republishing
+   * global maps.
+   */
+  void setupInitializationMarker();
+
+  /**
+   * @brief Create a 6-DOF interactive marker for pose manipulation in RViz
+   *
+   * Constructs an interactive marker with 6 degrees of freedom (translation in x, y, z
+   * and rotation around x, y, z axes) that allows users to manually manipulate the robot
+   * pose in RViz. The marker is initialized at the specified pose and includes visual
+   * controls for each axis of movement and rotation.
+   *
+   * @param[out] imarker Reference to the interactive marker message to be populated
+   * @param[in] pose Initial 6-DOF pose (x, y, z, roll, pitch, yaw) for the marker
+   * @param[in] marker_name Unique identifier name for the interactive marker
+   *
+   * @see setupInitializationMarker() for usage example
+   * @see iMarkerCallback() for handling marker pose updates
+   */
+  void make6DofMarker(visualization_msgs::msg::InteractiveMarker& imarker, vineslam_core::Pose pose, std::string marker_name);
+
+  /**
+   * @brief Callback function for interactive marker pose updates
+   *
+   * Called whenever the user moves the interactive marker in RViz. Updates the map's
+   * active nodes based on the new pose, deallocates nodes that are no longer needed,
+   * and publishes the updated transform and maps.
+   *
+   * @param feedback Shared pointer to the interactive marker feedback message containing
+   *                 the updated pose and orientation
+   */
+  void iMarkerCallback(const visualization_msgs::msg::InteractiveMarkerFeedback::ConstSharedPtr& feedback);
+
+  /**
+   * @brief Callback function for interactive marker menu entries
+   *
+   * Handles menu selections from the interactive marker's right-click context menu.
+   *
+   * @param feedback Shared pointer to the interactive marker feedback message containing
+   *                 the menu selection and current marker pose
+   */
+  void iMenuCallback(const visualization_msgs::msg::InteractiveMarkerFeedback::ConstSharedPtr& feedback);
+
+  // ============================================================================
+  // CONVERSION UTILITIES
+  // ============================================================================
+
+  /**
+   * @brief Convert ROS PointCloud2 to internal Corner features
+   *
+   * @param msg Input PointCloud2 message
+   * @param corners Output vector of Corner features
+   * @return true if conversion successful, false on error
+   */
+  bool pointCloudToCorners(const sensor_msgs::msg::PointCloud2::SharedPtr msg, std::vector<vineslam_core::Corner>& corners);
+
+  /**
+   * @brief Convert ROS PointCloud2 to internal Planar features
+   *
+   * @param msg Input PointCloud2 message
+   * @param planars Output vector of Planar features
+   * @return true if conversion successful, false on error
+   */
+  bool pointCloudToPlanars(const sensor_msgs::msg::PointCloud2::SharedPtr msg, std::vector<vineslam_core::Planar>& planars);
+
+  /**
+   * @brief Convert ROS PointCloud2 to internal SemiPlane (ground plane)
+   *
+   * @param msg Input PointCloud2 message
+   * @param ground_plane Output SemiPlane structure
+   * @return true if conversion successful, false on error
+   */
+  bool pointCloudToGroundPlane(const sensor_msgs::msg::PointCloud2::SharedPtr msg, vineslam_core::SemiPlane& ground_plane);
+
+  /**
+   * @brief Convert ROS Odometry message to internal Pose
+   *
+   * Extracts position (x, y, z) and orientation (roll, pitch, yaw) from
+   * the odometry message pose field.
+   *
+   * @param msg Input Odometry message
+   * @return Internal Pose representation
+   */
+  vineslam_core::Pose odomMsgToPose(const nav_msgs::msg::Odometry::SharedPtr msg);
+
+  /**
+   * @brief Convert internal Pose to ROS Pose message
+   *
+   * Converts position and RPY orientation to ROS Pose with quaternion.
+   *
+   * @param pose Input internal Pose
+   * @return ROS Pose message
+   */
+  geometry_msgs::msg::Pose poseToGeometryMsg(const vineslam_core::Pose& pose);
+
+  /**
+   * @brief Convert internal Pose to ROS Odometry message
+   *
+   * Creates an Odometry message with pose field populated from internal Pose.
+   * Twist field is left empty (zeros).
+   *
+   * @param pose Input internal Pose
+   * @return ROS Odometry message
+   */
+  nav_msgs::msg::Odometry poseToOdometryMsg(const vineslam_core::Pose& pose);
+
+  /**
+   * @brief Convert internal Pose uncertainty to ROS covariance matrix
+   *
+   * Creates a 6x6 covariance matrix (as 36-element array) with diagonal
+   * elements set from pose uncertainty. Off-diagonal elements are zero.
+   *
+   * @param uncertainty Internal Pose representing standard deviations
+   * @return 36-element array representing 6x6 covariance matrix (row-major)
+   */
+  std::array<double, 36> covarianceFromPose(const vineslam_core::Pose& uncertainty);
+
+  // ============================================================================
+  // COORDINATE TRANSFORMATIONS
+  // ============================================================================
+
+  /**
+   * @brief Look up coordinate transform using TF2
+   *
+   * @param source_frame Source coordinate frame ID
+   * @param target_frame Target coordinate frame ID
+   * @param timestamp Time at which to get the transform
+   * @param transform Output transform (if successful)
+   * @return true if transform found, false if lookup failed
+   */
+  bool getTransform(const std::string& source_frame, const std::string& target_frame, const rclcpp::Time& timestamp, geometry_msgs::msg::TransformStamped& transform);
+
+  /**
+   * @brief Transform odometry pose from odometry frame to map frame
+   *
+   * Applies the transformation: T_map = T_odom_origin^-1 * T_odom
+   * This transforms the raw odometry measurements into the global map frame
+   * established at initialization (either [0,0] or first GNSS position).
+   *
+   * @param odom_pose Odometry pose in odometry frame
+   * @return Transformed pose in map frame
+   */
+  vineslam_core::Pose transformOdomToMapFrame(const vineslam_core::Pose& odom_pose);
+
+  /**
+   * @brief Transform IMU data (angular velocity, linear accelearion and orientation) from NED to ENU
+   *
+   * @param imu_msg IMU sensor msg to be transformed
+   */
+  void transformIMUNedToEnu(sensor_msgs::msg::Imu& imu_msg);
+
+  // ============================================================================
+  // STATISTICS & MONITORING
+  // ============================================================================
+
+  /**
+   * @brief Update processing time statistics with exponential moving average
+   *
+   * @param processing_time Latest processing time in milliseconds
+   */
+  void updateProcessingStats(double processing_time);
+
+  /**
+   * @brief Generate comprehensive statistics as JSON string
+   *
+   * Creates a JSON-formatted string containing filter statistics including:
+   * - Update counts and success rate
+   * - Processing time statistics
+   * - Effective sample size
+   * - Pose uncertainty
+   * - Particle weight statistics
+   *
+   * @return JSON string with statistics
+   */
+  std::string generateStatsJson() const;
+};
+
+}  // namespace vineslam_ros
