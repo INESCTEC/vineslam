@@ -59,7 +59,6 @@ def generate_launch_description():
                 
                 # LiDAR Configuration
                 'lidar.use_lidar': True,
-                'lidar.use_gpu': False,
                 
                 # IMU Configuration
                 'imu.use_gyro': False,
