@@ -70,9 +70,8 @@ def generate_launch_description():
             ('imu/data', '/imu/data'),
             ('gps/fix', '/base/fix'),
             ('gps/heading', '/heading_vector'),
-            #('odom', '/vineslam/lidar_odom'),
-            ('odom', '/odom'),
-            #('odom', '/robot/platform/odom'),
+            #('odom', '/odom'),
+            ('odom', '/robot/platform/odom'),
         ]
     )
     

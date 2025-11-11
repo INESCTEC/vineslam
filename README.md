@@ -93,22 +93,36 @@ The planned milestones and tasks for the project's development. Completed tasks 
 
 ## Dependencies
 
-- **Software Dependencies**: OpenCV, Boost, Asio, ros-foxy-full, ros-foxy-diagnostic-updater, ros-foxy-vision-msgs, ros-foxy-ublox-msgs
+### System Libraries
+- **Eigen3**: Linear algebra operations
+- **Boost**: System utilities and filesystem operations
+- **OpenCV**: Computer vision algorithms
+- **PCL**: Point cloud processing and spatial queries
 
-To install them, run the following commands:
+### ROS2 Packages
+- **ROS2 Humble**: Base distribution with `rclcpp`, `sensor_msgs`, `geometry_msgs`, `nav_msgs`, `visualization_msgs`, `tf2`, `tf2_ros`, `tf2_geometry_msgs`
+
+### Installation
 ```bash
-# General dependencies
-sudo apt-get install libopencv-dev
-sudo apt-get install libboost-dev
-sudo apt-get install libasio-dev
+# System dependencies
+sudo apt-get update && sudo apt-get install -y \
+  libopencv-dev \
+  libboost-dev \
+  libeigen3-dev \
+  libpcl-dev \
+  ros-humble-desktop
 
-# ROS dependencies (considering a ros-foxy-full installation)
-sudo apt-get install ros-foxy-diagnostic-updater
-sudo apt-get install ros-foxy-vision-msgs
-sudo apt-get install ros-foxy-ublox-msgs
+# Additional ROS2 packages
+sudo apt-get install -y \
+  ros-humble-tf2-ros \
+  ros-humble-tf2-geometry-msgs
 ```
 
-- **Optional Dependencies**: To use the GPU optimized version, you must **install CUDA**, from [https://developer.nvidia.com/cuda-downloads](https://developer.nvidia.com/cuda-downloads).
+### Supported Sensors
+- **LiDAR**: 3D point cloud sensors (e.g., RSLidar)
+- **IMU**: UM7 or compatible units
+- **GPS/GNSS**: Standard NavSatFix receivers
+- **Wheel Encoders**: Standard odometry messages
 
 ---
 
@@ -125,34 +139,9 @@ Follow these steps to set up the project in your local environment.
 2. **Compile VineSLAM**:
     ```bash
     cd <path_to_ros2_ws>
-    colcon build --cmake-args -DCMAKE_BUILD_TYPE=Release -DLIDAR_TYPE=0
+    colcon build --cmake-args -DCMAKE_BUILD_TYPE=Release
     ```
    
-The `-DLIDAR_TYPE` cmake argument compiles VineSLAM for specific LiDAR models:
-- `-DLIDAR_TYPE=0` corresponds to Velodyne VLP16
-- `-DLIDAR_TYPE=1` corresponds to RoboSense Helios 5515
-- `-DLIDAR_TYPE=2` corresponds to Livox Mid 70
-- `-DLIDAR_TYPE=3` corresponds to Ouster-OS-1-64
-- `-DLIDAR_TYPE=4` uses all the features of the subscribed point cloud
-- The default value is 0, if no `-DLIDAR_TYPE` is chosen
-
-Note that if you have CUDA installed, VineSLAM will automatically build CUDA kernels and use GPU optimizations.
-
-### Docker Installation
-To install and build VineSLAM you can also use the provided [Dockerfile](./docker/Dockerfile).
-Note that the Docker environment does not consider CUDA installation.
-
-````bash
-git clone https://gitlab.inesctec.pt/agrob/vineslam_stack/vineslam -b master
-cd vineslam/docker
-docker build -t vineslam .
-````
-
-This will create a docker container with VineSLAM ready to compile and execute. Now you just have to...
-````bash
-docker run -it vineslam bash
-colcon build --cmake-args -DCMAKE_BUILD_TYPE=Release
-````
 
 ---
 

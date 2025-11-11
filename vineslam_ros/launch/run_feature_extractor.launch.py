@@ -25,8 +25,8 @@ def generate_launch_description():
             }
         ],
         remappings=[
-            ('lidar_points', '/velodyne_points'),
-            #('lidar_points', '/robot/velodyne_points'),
+            #('lidar_points', '/velodyne_points'),
+            ('lidar_points', '/robot/velodyne_points'),
         ]
     )
 
