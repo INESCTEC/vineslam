@@ -2,17 +2,16 @@
 <package format="3">
     <name>vineslam</name>
     <version>0.0.1</version>
-    <description>Metapackage for vineslam project (core, components, interfaces)</description>
-
+    <description>Metapackage for vineslam project (core and ros)</description>
     <maintainer email="andre.s.aguiar@inesctec.pt">André Aguiar</maintainer>
     <license>GNU GPL v3.0</license>
-
+    
     <buildtool_depend>ament_cmake</buildtool_depend>
-
+    
     <exec_depend>vineslam_core</exec_depend>
     <exec_depend>vineslam_ros</exec_depend>
-
+    
     <export>
-        <metapackage/>
+        <build_type>ament_cmake</build_type>
     </export>
 </package>
