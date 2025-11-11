@@ -8,52 +8,50 @@
 
 # VineSLAM
 
-# VineSLAM
-
 **A modular multi-sensor SLAM system for robust localization and mapping in agricultural environments.**
 
 ## Overview
 
 **VineSLAM** is a particle filter-based localization and mapping system specifically designed for challenging outdoor agricultural environments such as vineyard corridors, orchards, and field robotics applications. Built on ROS2 Humble, VineSLAM combines advanced LiDAR feature extraction with multi-sensor fusion to deliver robust 6-DOF pose estimation in perceptually challenging scenarios.
 
-### Key Features
+#### Key Features
 
-#### Modular Architecture
+##### Modular Architecture
 - **Sensor-agnostic core** (`vineslam_core`): Pure C++ mathematical algorithms independent of ROS2
 - **ROS2 interface layer** (`vineslam_ros`): Clean separation between algorithms and middleware
 - **Plug-and-play components**: Feature extraction, and localization as independent nodes
 
-#### Multi-Sensor Fusion
+##### Multi-Sensor Fusion
 - **LiDAR**: 3D point cloud processing with corner and planar feature extraction
 - **IMU**: Gyroscope integration for improved motion modeling
 - **GPS/GNSS**: Global positioning with ENU coordinate conversion
 - **Wheel Odometry**: Continuous dead-reckoning integration
 
-#### Advanced Localization
+##### Advanced Localization
 - **Particle Filter**: Robust Monte Carlo localization with configurable resampling strategies
 - **Topological Mapping**: Memory-efficient large-scale mapping for long-term operation
 - **Feature-based Matching**: Efficient topological map queries for robust likelihood computation
 - **Adaptive Updates**: Motion-triggered filter updates with configurable thresholds
 
-#### Agricultural Environment Optimization
+##### Agricultural Environment Optimization
 - **Perceptual Aliasing Handling**: Robust to repetitive vineyard corridor structures
 - **Sparse Feature Management**: Efficient operation in feature-poor environments
 - **Ground Plane Detection**: Specialized terrain-aware processing
 
-### Operation Modes
+#### Operation Modes
 
 VineSLAM supports two primary modes:
 
 1. **SLAM Mode**: Simultaneous localization and multi-layer map building for exploration and mapping tasks
 2. **Localization Mode**: Real-time localization using pre-built maps for production deployment
 
-### Technical Highlights
+#### Technical Highlights
 
 - **REP-103 Compliant**: Standard ROS2 coordinate frame conventions
 - **Real-time Performance**: Optimized C++17 implementation with efficient data structures
 - **Comprehensive Diagnostics**: Built-in health monitoring, statistics publishing, and visualization tools
 
-## Platform Support
+### Platform Support
 
 - **ROS2 Humble** (primary support)
 - Linux-based robotic platforms
