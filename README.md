@@ -208,14 +208,14 @@ See [example launch files](./vineslam_ros/launch/) for complete configuration ex
 ---
 
 ## Project Structure
-
-| Folder/File     | Description                                                                                                                           |
-|-----------------|---------------------------------------------------------------------------------------------------------------------------------------|
-| `/docker`       | Contains the docker files needed to build vineslam in a container                                                                     |
-| `/docs`         | Contains the images used in this README file and the ROS2 interfaces used by VineSLAM                                                 |
-| `/test`         | Contains two test folders to easily execute VineSLAM in SLAM and Localization modes and an utilities folder that contains debug nodes |
-| `/vineslam`     | Implements all the VineSLAM algorithms (mapping, localization, feature extraction, and others)                                        |
-| `/vineslam_ros` | Implements all the VineSLAM ROS2 interfaces (publishers, subscribers, services)                                                       |
+| Folder/File       | Description                                                                                                                           |
+|-------------------|---------------------------------------------------------------------------------------------------------------------------------------|
+| `/docs`           | Contains the images used in this README file and the ROS2 interfaces used by VineSLAM                                                 |
+| `/public`         | Contains the auto-generated Doxygen documentation (published to GitLab Pages)                                                         |
+| `/vineslam`       | Implements a ROS2 metapackage for vineslam                                                                                          |
+| `/vineslam_core`  | Core VineSLAM algorithms and mathematical implementations (pure C++, no ROS dependencies)                                             |
+| `/vineslam_ros`   | Implements all the VineSLAM ROS2 interfaces (publishers, subscribers, services)                                                       |
+| `Doxyfile`        | Configuration file for generating code documentation with Doxygen                                                                     |
 
 ---
 
