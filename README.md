@@ -92,13 +92,6 @@ Below is a list of versions released for this project. Each version has a link t
 
 ---
 
-## Prototype Status
-
-* In Development: aligned with [Roadmap](#roadmap).
-* In Testing Phase: being fully tested in indoor/outdoor urban environments.
-
----
-
 ## Sofware Roadmap
 The planned milestones and tasks for the project's development. Completed tasks are marked.
 
