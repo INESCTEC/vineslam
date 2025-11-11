@@ -8,14 +8,58 @@
 
 # VineSLAM
 
-**A multi-layer and multi-sensor Localization and Mapping approach for agricultural environments.**
+**A modular multi-sensor SLAM system for robust localization and mapping in agricultural environments.**
 
-**VineSLAM** is a localization and mapping algorithm designed for challenging agricultural environments such as mountain vineyards and flat orchards.
-This algorithm is based on two main performance optimizers: **(1)** topological mapping to manage the memory resources and enable large-scale and long-term operation; and **(2)** CUDA-based GPU optimizations to improve runtime performance.
+## Overview
 
-This algorithm supports two operation modes: **SLAM**, where a multi-layer map is built while the robot is simultaneously localized; and **localization-only**, using a pre-built map to localize the robot.
+**VineSLAM** is a particle filter-based localization and mapping system specifically designed for challenging outdoor agricultural environments such as vineyard corridors, orchards, and field robotics applications. Built on ROS2 Humble, VineSLAM combines advanced LiDAR feature extraction with multi-sensor fusion to deliver robust 6-DOF pose estimation in perceptually challenging scenarios.
 
-This implementation is currently supported in **ROS2 Foxy** and **ROS2 Eloquent**.
+#### Key Features
+
+##### Modular Architecture
+- **Sensor-agnostic core** (`vineslam_core`): Pure C++ mathematical algorithms independent of ROS2
+- **ROS2 interface layer** (`vineslam_ros`): Clean separation between algorithms and middleware
+- **Plug-and-play components**: Feature extraction, and localization as independent nodes
+
+##### Multi-Sensor Fusion
+- **LiDAR**: 3D point cloud processing with corner and planar feature extraction
+- **IMU**: Gyroscope integration for improved motion modeling
+- **GPS/GNSS**: Global positioning with ENU coordinate conversion
+- **Wheel Odometry**: Continuous dead-reckoning integration
+
+##### Advanced Localization
+- **Particle Filter**: Robust Monte Carlo localization with configurable resampling strategies
+- **Topological Mapping**: Memory-efficient large-scale mapping for long-term operation
+- **Feature-based Matching**: Efficient topological map queries for robust likelihood computation
+- **Adaptive Updates**: Motion-triggered filter updates with configurable thresholds
+
+##### Agricultural Environment Optimization
+- **Perceptual Aliasing Handling**: Robust to repetitive vineyard corridor structures
+- **Sparse Feature Management**: Efficient operation in feature-poor environments
+- **Ground Plane Detection**: Specialized terrain-aware processing
+
+#### Operation Modes
+
+VineSLAM supports two primary modes:
+
+1. **SLAM Mode**: Simultaneous localization and multi-layer map building for exploration and mapping tasks
+2. **Localization Mode**: Real-time localization using pre-built maps for production deployment
+
+#### Technical Highlights
+
+- **REP-103 Compliant**: Standard ROS2 coordinate frame conventions
+- **Real-time Performance**: Optimized C++17 implementation with efficient data structures
+- **Comprehensive Diagnostics**: Built-in health monitoring, statistics publishing, and visualization tools
+
+### Platform Support
+
+- **ROS2 Humble** (primary support)
+- Linux-based robotic platforms
+- Compatible with standard agricultural robot hardware
+
+---
+
+VineSLAM v2.0.0 represents a complete architectural redesign focused on modularity, maintainability, and real-world robustness for agricultural robotics applications.
 
 <div align="center">
 <img align="center" width="600" height="400" src="./docs/vineslam_aosta_seq_robosense_speed.gif" alt=""> 
@@ -43,13 +87,8 @@ Below is a list of versions released for this project. Each version has a link t
 | Version                        | Release Date | Description                                                                                                                                                                                                                     |
 |--------------------------------|--------------|-------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------|
 | [v1.0.0](https://gitlab.inesctec.pt/agrob/prototypes/vineslam/-/tags) | 2024-11-11   | &bull; Fully compatible with ROS2 foxy <br> &bull; Sensors supported: IMU, GNSS, 3D LiDAR, 2D Odometry <br> &bull; Validation in ROSBAG2 datasets: fully tested and validated in indoor/outdoor environments <br> &bull; Deployment on robots in real time: fully tested and validated in indoor environments |
+| [v2.0.0](https://gitlab.inesctec.pt/agrob/prototypes/vineslam/-/tags) | 2025-11-11   | &bull; Compatible with ROS2 Humble <br> &bull; Modular Architecture: separated ROS2 nodes for feature extractor and SLAM; <br> &bull; Enhanced Particle Filter: less features, same performance - faster PF <br> &bull; LiDAR-only estimation of Roll, Pitch, and Z with ground plane |
 
----
-
-## Prototype Status
-
-* In Development: aligned with [Roadmap](#roadmap).
-* In Testing Phase: being fully tested in indoor/outdoor urban environments.
 
 ---
 
@@ -68,7 +107,7 @@ The planned milestones and tasks for the project's development. Completed tasks 
     - [ ] Long-term tests (>500m) on the robot in real-time in outdoor 3D complex agricultural environments
 - [ ] **Particle Filter (PF) improvement**
     - [x] Correct model state to support **pure rotations** misaligned with robot's centre of mass
-    - [ ] Improve PF performance on harsh inclinations (roll and pitch)
+    - [X] Improve PF performance on harsh inclinations (roll and pitch)
 - [ ] **Semantic Data**
     - [ ] Create mapping process for semantic data in agriculture: trunks, fruits, leaves, and others
     - [ ] Create filtering process for dynamic data: persons, animals, cars, and others
@@ -78,32 +117,54 @@ The planned milestones and tasks for the project's development. Completed tasks 
     - [ ] Integrate Loop Closure on VineSLAM using the Topological Map concept
     - [ ] Validate improvements of the mapping process with this implementation
 
+#### User Stories 
+
+-  As a developer, I want to improve VineSLAM precision using only the LiDAR, so that I can have a more robust algorithm
+-  As a user, I want to have all VineSLAM code documented with a Doxygen webpage, so that I can better understand VineSLAM's implementation
+-  As a developer, I want to implement a LiDAR-Inertial-Only VineSLAM version with prediction based on LiDAR-Odometry, so that I have a SLAM version for handheld systems
+-  As a researcher, I want to implement and test a Loop-Closure approach on VineSLAM, so that I can correct drift in long-term sequences
+-  As a user, I want to have a clear and updated README file, so that I can understand VineSLAM and know how to use it
+-  As a researcher, I want to add a Semantic Mapping Layer to VineSLAM, so that I can take advantage of agricultural objects (trunks, fruits, leaves) for localization and mapping
+
 ---
 
 ## Dependencies
 
-- **Software Dependencies**: OpenCV, Boost, Asio, ros-foxy-full, ros-foxy-diagnostic-updater, ros-foxy-vision-msgs, ros-foxy-ublox-msgs
+### System Libraries
+- **Eigen3**: Linear algebra operations
+- **Boost**: System utilities and filesystem operations
+- **OpenCV**: Computer vision algorithms
+- **PCL**: Point cloud processing and spatial queries
 
-To install them, run the following commands:
+### ROS2 Packages
+- **ROS2 Humble**: Base distribution with `rclcpp`, `sensor_msgs`, `geometry_msgs`, `nav_msgs`, `visualization_msgs`, `tf2`, `tf2_ros`, `tf2_geometry_msgs`
+
+### Installation
 ```bash
-# General dependencies
-sudo apt-get install libopencv-dev
-sudo apt-get install libboost-dev
-sudo apt-get install libasio-dev
+# System dependencies
+sudo apt-get update && sudo apt-get install -y \
+  libopencv-dev \
+  libboost-dev \
+  libeigen3-dev \
+  libpcl-dev \
+  ros-humble-desktop
 
-# ROS dependencies (considering a ros-foxy-full installation)
-sudo apt-get install ros-foxy-diagnostic-updater
-sudo apt-get install ros-foxy-vision-msgs
-sudo apt-get install ros-foxy-ublox-msgs
+# Additional ROS2 packages
+sudo apt-get install -y \
+  ros-humble-tf2-ros \
+  ros-humble-tf2-geometry-msgs
 ```
 
-- **Optional Dependencies**: To use the GPU optimized version, you must **install CUDA**, from [https://developer.nvidia.com/cuda-downloads](https://developer.nvidia.com/cuda-downloads).
+### Supported Sensors
+- **LiDAR**: 3D point cloud sensors (e.g., RSLidar)
+- **IMU**: UM7 or compatible units
+- **GPS/GNSS**: Standard NavSatFix receivers
+- **Wheel Encoders**: Standard odometry messages
 
 ---
 
 ## Installation Instructions
 
-### Native Installation
 Follow these steps to set up the project in your local environment.
 
 1. **Clone the repository**:
@@ -114,51 +175,35 @@ Follow these steps to set up the project in your local environment.
 2. **Compile VineSLAM**:
     ```bash
     cd <path_to_ros2_ws>
-    colcon build --cmake-args -DCMAKE_BUILD_TYPE=Release -DLIDAR_TYPE=0
+    colcon build --cmake-args -DCMAKE_BUILD_TYPE=Release
     ```
    
-The `-DLIDAR_TYPE` cmake argument compiles VineSLAM for specific LiDAR models:
-- `-DLIDAR_TYPE=0` corresponds to Velodyne VLP16
-- `-DLIDAR_TYPE=1` corresponds to RoboSense Helios 5515
-- `-DLIDAR_TYPE=2` corresponds to Livox Mid 70
-- `-DLIDAR_TYPE=3` corresponds to Ouster-OS-1-64
-- `-DLIDAR_TYPE=4` uses all the features of the subscribed point cloud
-- The default value is 0, if no `-DLIDAR_TYPE` is chosen
-
-Note that if you have CUDA installed, VineSLAM will automatically build CUDA kernels and use GPU optimizations.
-
-### Docker Installation
-To install and build VineSLAM you can also use the provided [Dockerfile](./docker/Dockerfile).
-Note that the Docker environment does not consider CUDA installation.
-
-````bash
-git clone https://gitlab.inesctec.pt/agrob/vineslam_stack/vineslam -b master
-cd vineslam/docker
-docker build -t vineslam .
-````
-
-This will create a docker container with VineSLAM ready to compile and execute. Now you just have to...
-````bash
-docker run -it vineslam bash
-colcon build --cmake-args -DCMAKE_BUILD_TYPE=Release
-````
 
 ---
 
 ## Usage
-Before executing VineSLAM, please check the [Interfaces](./docs/interfaces.md) file. In this you will find the published/subscribed topics, the /tf listened and broadcasted, and the parameters and their meaning.
-With this, you can better tune and use VineSLAM.
 
-After performing the **topic remappings** and **parameters tuning** you can simply execute, for example the SLAM Node, as follows:
+Before running VineSLAM, review the [Interfaces](./docs/interfaces.md) documentation for:
+- Published/subscribed topics
+- Transform frames (tf)
+- Available parameters and their meanings
 
-````bash
-cd <path_to_ros2_ws>/src/vineslam/test/test_slam_node
-ros2 launch run.launch.py
-````
+Configure your setup by:
+1. **Remapping topics** to match your sensor topics
+2. **Tuning parameters** for your robot and environment
+3. **Setting map datum** for GPS integration (if used)
 
-This will automatically open a rviz visualization panel properly configured.
+### Quick Start
+```bash
+# Launch feature extraction and localization
+ros2 launch vineslam_ros run_vineslam.launch.py
 
-The same can be done for the localization node in the respective test folder.
+# Or launch individual nodes
+ros2 run vineslam_ros vineslam_feature_extractor_node
+ros2 run vineslam_ros vineslam_localization_node
+```
+
+See [example launch files](./vineslam_ros/launch/) for complete configuration examples.
 
 ---
 
