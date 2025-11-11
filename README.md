@@ -128,7 +128,6 @@ sudo apt-get install -y \
 
 ## Installation Instructions
 
-### Native Installation
 Follow these steps to set up the project in your local environment.
 
 1. **Clone the repository**:
@@ -146,19 +145,28 @@ Follow these steps to set up the project in your local environment.
 ---
 
 ## Usage
-Before executing VineSLAM, please check the [Interfaces](./docs/interfaces.md) file. In this you will find the published/subscribed topics, the /tf listened and broadcasted, and the parameters and their meaning.
-With this, you can better tune and use VineSLAM.
 
-After performing the **topic remappings** and **parameters tuning** you can simply execute, for example the SLAM Node, as follows:
+Before running VineSLAM, review the [Interfaces](./docs/interfaces.md) documentation for:
+- Published/subscribed topics
+- Transform frames (tf)
+- Available parameters and their meanings
 
-````bash
-cd <path_to_ros2_ws>/src/vineslam/test/test_slam_node
-ros2 launch run.launch.py
-````
+Configure your setup by:
+1. **Remapping topics** to match your sensor topics
+2. **Tuning parameters** for your robot and environment
+3. **Setting map datum** for GPS integration (if used)
 
-This will automatically open a rviz visualization panel properly configured.
+### Quick Start
+```bash
+# Launch feature extraction and localization
+ros2 launch vineslam_ros run_vineslam.launch.py
 
-The same can be done for the localization node in the respective test folder.
+# Or launch individual nodes
+ros2 run vineslam_ros vineslam_feature_extractor_node
+ros2 run vineslam_ros vineslam_localization_node
+```
+
+See [example launch files](./vineslam_ros/launch/) for complete configuration examples.
 
 ---
 
