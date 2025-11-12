@@ -796,19 +796,11 @@ void VineSLAMLocalization::odomCallback(const nav_msgs::msg::Odometry::SharedPtr
     vineslam_core::Pose current_odom_raw = odomMsgToPose(msg);
     vineslam_core::Pose current_odom = transformOdomToMapFrame(current_odom_raw);
 
-    // Transform odom to lidar frame id
-    std::array<float, 9> identity_rotation = { 1, 0, 0, 0, 1, 0, 0, 0, 1 };
-    vineslam_core::Tf base_to_lidar_transform_(identity_rotation, { 0.3, 0.0, 0.0 });
-    vineslam_core::Tf lidar_to_base_transform_ = base_to_lidar_transform_.inverse();
-    vineslam_core::Tf current_odom_tf = current_odom.toTf();
-    vineslam_core::Tf base_odom_tf = current_odom_tf * base_to_lidar_transform_;
-    vineslam_core::Pose base_odom_pose(base_odom_tf.R_array_, base_odom_tf.t_array_);
-
     // Perform localization update
-    performLocalizationUpdate(base_odom_pose, msg->header.stamp);
+    performLocalizationUpdate(current_odom, msg->header.stamp);
 
     // Publish odom input tf
-    nav_msgs::msg::Odometry odom_msg = poseToOdometryMsg(base_odom_pose);
+    nav_msgs::msg::Odometry odom_msg = poseToOdometryMsg(current_odom);
     odom_msg.header.stamp = this->now();
     odom_msg.header.frame_id = core_params_.world_frame_id_;
     odom_msg.child_frame_id = core_params_.base_frame_id_;
