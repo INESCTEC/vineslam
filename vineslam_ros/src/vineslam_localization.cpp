@@ -114,6 +114,9 @@ void VineSLAMLocalization::loadParameters()
   this->declare_parameter("imu.use_imu", imu_config_.use_imu_);
   this->get_parameter("imu.use_imu", imu_config_.use_imu_);
 
+  this->declare_parameter("imu.offset_pitch", imu_config_.offset_pitch_);
+  this->get_parameter("imu.offset_pitch", imu_config_.offset_pitch_);
+
   // ========================================================================
   // LiDAR Measurement Model Configuration
   // ========================================================================
@@ -662,23 +665,9 @@ void VineSLAMLocalization::imuCallback(const sensor_msgs::msg::Imu::SharedPtr ms
   }
 
   // Create and set IMU measurement
-  vineslam_core::IMUMeasurement imu_measurement(static_cast<float>(0), static_cast<float>(-pitch), imu_msg_enu.header.stamp.sec + imu_msg_enu.header.stamp.nanosec * 1e-9);
+  vineslam_core::IMUMeasurement imu_measurement(static_cast<float>(0), static_cast<float>(-(pitch - imu_config_.offset_pitch_)), imu_msg_enu.header.stamp.sec + imu_msg_enu.header.stamp.nanosec * 1e-9);
   imu_model_->setMeasurement(imu_measurement);
   has_new_imu_data_ = true;
-
-  // Publish imu transform for visualization
-  vineslam_core::Pose robot_pose = particle_filter_->getEstimatedPose();
-  geometry_msgs::msg::TransformStamped imu_transform;
-  imu_transform.header.stamp = imu_msg_enu.header.stamp;
-  imu_transform.header.frame_id = core_params_.world_frame_id_;
-  imu_transform.child_frame_id = "imu_vineslam_frame";
-  imu_transform.transform.translation.x = robot_pose.x_;
-  imu_transform.transform.translation.y = robot_pose.y_;
-  imu_transform.transform.translation.z = robot_pose.z_;
-  tf2::Quaternion quat_combined;
-  quat_combined.setRPY(roll, pitch, 0);
-  imu_transform.transform.rotation = tf2::toMsg(quat_combined);
-  tf_broadcaster_->sendTransform(imu_transform);
 }
 
 void VineSLAMLocalization::gpsCallback(const sensor_msgs::msg::NavSatFix::SharedPtr msg)
