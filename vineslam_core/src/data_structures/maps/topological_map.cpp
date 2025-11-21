@@ -18,7 +18,7 @@ TopologicalMap::TopologicalMap(const Parameters& params) : params_(params)
   l_params.gridmap_origin_z_ = -7.5;
   l_params.gridmap_resolution_ = 0.25;
 
-  tmp_grid_map_ = new OccupancyMap(l_params, Pose(0, 0, 0, 0, 0, 0), 5, 5, 5);
+  tmp_grid_map_ = new OccupancyMap(l_params, Pose(0, 0, 0, 0, 0, 0), 5, 5, 2);
 }
 
 void TopologicalMap::init(const double& heading, LocalizationMappingInterface* localization_mapping_interface, bool load_lookup_table_from_file)
@@ -30,7 +30,7 @@ void TopologicalMap::init(const double& heading, LocalizationMappingInterface* l
   look_up_table_min_y_ = std::numeric_limits<float>::max();
 
   // Initialize interface map
-  localization_mapping_interface_ = localization_mapping_interface;
+  // localization_mapping_interface_ = localization_mapping_interface;
 
   // Mapping between rotated and non-rotated rectangles to allocate grid map memory
   for (size_t i = 0; i < graph_vertexes_.size(); i++)
@@ -178,7 +178,7 @@ void TopologicalMap::init(const double& heading, LocalizationMappingInterface* l
   }
 
   // Copy lookup table to localization and mapping interface
-  localization_mapping_interface_->setLookUpTable(look_up_table_img_, look_up_table_min_x_, look_up_table_min_y_, look_up_table_res_);
+  // localization_mapping_interface_->setLookUpTable(look_up_table_img_, look_up_table_min_x_, look_up_table_min_y_, look_up_table_res_);
 
   // Store the temporary occupancy map into the graph-like structure
   std::vector<Planar> l_planars = tmp_grid_map_->getPlanars();
@@ -283,7 +283,7 @@ void TopologicalMap::getActiveNodes(const Pose& robot_pose)
     float dist = center.distanceXY(robot_pose.getXYZ());
 
     // Check if this is an active node
-    if (dist <= 30.0)
+    if (dist <= 50.0)
     {
       active_nodes_vertexes_.push_back(graph_vertexes_[i]);
       active_nodes_ref_[i] = true;
@@ -397,13 +397,13 @@ void TopologicalMap::deactivateNodes(const Pose& robot_pose, std::vector<vertex_
     float dist = center.distanceXY(robot_pose.getXYZ());
 
     // Check if we want to deallocate this node
-    if (dist > 30.0)
+    if (dist > 50.0)
     {
       // Save node to delete
       nodes_to_delete.push_back(tmp_allocated_nodes_vertexes[i]);
 
       // Free the node memory on the localization and mapping interface structure
-      localization_mapping_interface_->deallocateNode(map_[tmp_allocated_nodes_vertexes[i]].index_, map_[tmp_allocated_nodes_vertexes[i]].grid_map_);
+      // localization_mapping_interface_->deallocateNode(map_[tmp_allocated_nodes_vertexes[i]].index_, map_[tmp_allocated_nodes_vertexes[i]].grid_map_);
     }
     else
     {
@@ -465,10 +465,10 @@ void TopologicalMap::allocateNodeMap(const vertex_t& node)
   l_params.gridmap_origin_z_ = params_.gridmap_origin_z_;
 
   // Allocate memory for the map
-  map_[node].grid_map_ = new OccupancyMap(l_params, Pose(0, 0, 0, 0, 0, 0), 5, 5, 5);
+  map_[node].grid_map_ = new OccupancyMap(l_params, Pose(0, 0, 0, 0, 0, 0), 5, 5, 2);
 
   // Replicate the allocation to the localization and mapping interface structure
-  localization_mapping_interface_->allocateNode(map_[node].index_, map_[node].center_.x_, map_[node].center_.y_, map_[node].rectangle_orientation_, map_[node].grid_map_);
+  // localization_mapping_interface_->allocateNode(map_[node].index_, map_[node].center_.x_, map_[node].center_.y_, map_[node].rectangle_orientation_, map_[node].grid_map_);
 }
 
 bool TopologicalMap::allocateNodeMapFromFile(const vertex_t& node)
@@ -489,7 +489,7 @@ bool TopologicalMap::allocateNodeMapFromFile(const vertex_t& node)
 #if VERBOSE == 1
     std::cout << "Loaded map " << l_params.map_input_file_ << "\n";
 #endif
-    map_[node].grid_map_ = new OccupancyMap(l_params, Pose(0, 0, 0, 0, 0, 0), 5, 5, 5);
+    map_[node].grid_map_ = new OccupancyMap(l_params, Pose(0, 0, 0, 0, 0, 0), 5, 5, 2);
   }
 
   if (!map_parser.parseFile(&(*map_[node].grid_map_)))
@@ -503,7 +503,7 @@ bool TopologicalMap::allocateNodeMapFromFile(const vertex_t& node)
   }
 
   // If everything went ok, we can initialize the node on the localization and mapping interface structure
-  localization_mapping_interface_->allocateNode(map_[node].index_, map_[node].grid_map_->getCorners(), map_[node].grid_map_->getPlanars(), map_[node].center_.x_, map_[node].center_.y_, map_[node].rectangle_orientation_, map_[node].grid_map_);
+  // localization_mapping_interface_->allocateNode(map_[node].index_, map_[node].grid_map_->getCorners(), map_[node].grid_map_->getPlanars(), map_[node].center_.x_, map_[node].center_.y_, map_[node].rectangle_orientation_, map_[node].grid_map_);
 
   return true;
 }
@@ -565,6 +565,11 @@ bool TopologicalMap::getNode(const Point& point, vertex_t& node)
     node_number = look_up_table_img_.at<ushort>(j_img, i_img);
   }
   else
+  {
+    return false;
+  }
+
+  if (node_number == 0)
   {
     return false;
   }
@@ -892,7 +897,7 @@ bool TopologicalMap::insert(const Planar& planar)
   // Update the localization and mapping interface structure
   if (success)
   {
-    localization_mapping_interface_->updateCell(map_[node].index_, static_cast<uint8_t>(1), transformed_ft, map_[node].grid_map_);
+    // localization_mapping_interface_->updateCell(map_[node].index_, static_cast<uint8_t>(1), transformed_ft, map_[node].grid_map_);
   }
 
   return true;
@@ -948,7 +953,7 @@ bool TopologicalMap::insert(const Corner& corner)
   // Update the localization and mapping interface structure
   if (success)
   {
-    localization_mapping_interface_->updateCell(map_[node].index_, static_cast<uint8_t>(1), transformed_ft, map_[node].grid_map_);
+    // localization_mapping_interface_->updateCell(map_[node].index_, static_cast<uint8_t>(1), transformed_ft, map_[node].grid_map_);
   }
 
   return true;
@@ -1060,7 +1065,7 @@ bool TopologicalMap::directInsert(const Planar& planar)
   // Update the localization and mapping interface structure
   if (success)
   {
-    localization_mapping_interface_->updateCell(map_[node].index_, static_cast<uint8_t>(1), transformed_ft, map_[node].grid_map_);
+    // localization_mapping_interface_->updateCell(map_[node].index_, static_cast<uint8_t>(1), transformed_ft, map_[node].grid_map_);
   }
 
   return true;
@@ -1219,11 +1224,11 @@ bool TopologicalMap::update(const Planar& old_planar, const Planar& new_planar)
       // - only if the cell holding the old feature got empty
       if ((*map_[old_node].grid_map_)(transformed_old_ft.pos_.x_, transformed_old_ft.pos_.y_, transformed_old_ft.pos_.z_).data->planar_features_->size() == 0)
       {
-        localization_mapping_interface_->updateCell(map_[old_node].index_, static_cast<uint8_t>(0), transformed_old_ft, map_[old_node].grid_map_);
+        // localization_mapping_interface_->updateCell(map_[old_node].index_, static_cast<uint8_t>(0), transformed_old_ft, map_[old_node].grid_map_);
       }
       if ((*map_[new_node].grid_map_)(transformed_new_ft.pos_.x_, transformed_new_ft.pos_.y_, transformed_new_ft.pos_.z_).data->planar_features_->size() > 0)
       {
-        localization_mapping_interface_->updateCell(map_[new_node].index_, static_cast<uint8_t>(1), transformed_new_ft, map_[new_node].grid_map_);
+        // localization_mapping_interface_->updateCell(map_[new_node].index_, static_cast<uint8_t>(1), transformed_new_ft, map_[new_node].grid_map_);
       }
     }
 
@@ -1272,11 +1277,11 @@ bool TopologicalMap::update(const Corner& old_corner, const Corner& new_corner)
       // - only if the cell holding the old feature got empty
       if ((*map_[old_node].grid_map_)(transformed_old_ft.pos_.x_, transformed_old_ft.pos_.y_, transformed_old_ft.pos_.z_).data->corner_features_->size() == 0)
       {
-        localization_mapping_interface_->updateCell(map_[old_node].index_, static_cast<uint8_t>(0), transformed_old_ft, map_[old_node].grid_map_);
+        // localization_mapping_interface_->updateCell(map_[old_node].index_, static_cast<uint8_t>(0), transformed_old_ft, map_[old_node].grid_map_);
       }
       if ((*map_[new_node].grid_map_)(transformed_new_ft.pos_.x_, transformed_new_ft.pos_.y_, transformed_new_ft.pos_.z_).data->corner_features_->size() > 0)
       {
-        localization_mapping_interface_->updateCell(map_[new_node].index_, static_cast<uint8_t>(1), transformed_new_ft, map_[new_node].grid_map_);
+        // localization_mapping_interface_->updateCell(map_[new_node].index_, static_cast<uint8_t>(1), transformed_new_ft, map_[new_node].grid_map_);
       }
     }
 
