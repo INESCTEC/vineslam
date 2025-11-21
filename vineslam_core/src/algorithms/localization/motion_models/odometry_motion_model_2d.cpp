@@ -106,10 +106,10 @@ Pose OdometryMotionModel2D::generateNoisePose(float translation_dist, float rota
 
   noise_pose.x_ = config_.sigma_xx_ * translation_dist * sampleGaussian(1.0) + config_.sigma_yaw_trans_ * rotation_magnitude * sampleGaussian(1.0);  // xx
   noise_pose.y_ = config_.sigma_yy_ * translation_dist * sampleGaussian(1.0) + config_.sigma_yaw_trans_ * rotation_magnitude * sampleGaussian(1.0);  // yy
-  noise_pose.z_ = config_.sigma_zz_ * translation_dist * sampleGaussian(1.0);                                                                        // zz
-  noise_pose.R_ = config_.sigma_roll_ * translation_dist * sampleGaussian(1.0);                                                                      // RR
-  noise_pose.P_ = config_.sigma_pitch_ * translation_dist * sampleGaussian(1.0);                                                                     // PP
-  noise_pose.Y_ = config_.sigma_yaw_yaw_ * rotation_magnitude * sampleGaussian(1.0);
+  noise_pose.z_ = config_.sigma_zz_ * sampleGaussian(1.0);                                                                                           // zz
+  noise_pose.R_ = config_.sigma_roll_ * sampleGaussian(1.0);                                                                                         // RR
+  noise_pose.P_ = config_.sigma_pitch_ * sampleGaussian(1.0);                                                                                        // PP
+  noise_pose.Y_ = config_.sigma_yaw_yaw_ * rotation_magnitude * sampleGaussian(1.0);                                                                 // YY
 
   return noise_pose;
 }
