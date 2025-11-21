@@ -8,6 +8,7 @@
 #include <rclcpp/rclcpp.hpp>
 #include <sensor_msgs/msg/point_cloud2.hpp>
 #include <sensor_msgs/point_cloud2_iterator.hpp>
+#include <sensor_msgs/msg/imu.hpp>
 #include <nav_msgs/msg/odometry.hpp>
 #include <geometry_msgs/msg/pose_stamped.hpp>
 #include <geometry_msgs/msg/transform_stamped.hpp>
@@ -27,6 +28,7 @@
 #include <memory>
 #include <vector>
 #include <string>
+#include <deque>
 
 namespace vineslam_ros
 {
@@ -52,6 +54,18 @@ struct ICPOdometryConfig
 
   // Motion model
   bool use_constant_velocity_ = false;  ///< Enable velocity prediction
+
+  // External odometry integration
+  bool use_external_odom_ = false;      ///< Use external odometry for initial guess
+  bool use_imu_ = false;                ///< Use IMU gyroscope for initial guess
+  float external_odom_timeout_ = 0.2f;  ///< Timeout for external odometry (seconds)
+  float imu_timeout_ = 0.1f;            ///< Timeout for IMU data (seconds)
+
+  // 2D mode
+  bool enable_2d_mode_ = false;  ///< Constrain odometry to 2D (x, y, yaw only)
+
+  // Differential drive constraints
+  bool enable_differential_drive_ = false;  ///< Constrain to differential drive kinematics (no lateral motion)
 };
 
 /**
@@ -112,6 +126,18 @@ private:
   void planarsCallback(const sensor_msgs::msg::PointCloud2::SharedPtr msg);
 
   /**
+   * @brief Callback for external odometry
+   * @param msg Odometry message from external source
+   */
+  void externalOdomCallback(const nav_msgs::msg::Odometry::SharedPtr msg);
+
+  /**
+   * @brief Callback for IMU data
+   * @param msg IMU message
+   */
+  void imuCallback(const sensor_msgs::msg::Imu::SharedPtr msg);
+
+  /**
    * @brief Try to process odometry if features are available
    */
   void tryProcessOdometry();
@@ -135,6 +161,32 @@ private:
    * for next ICP iteration.
    */
   void updateTargetMaps();
+
+  /**
+   * @brief Compute initial guess from available sources
+   * @return Initial transformation guess
+   */
+  vineslam_core::Tf computeInitialGuess();
+
+  /**
+   * @brief Integrate angular velocity from IMU
+   * @param dt Time delta in seconds
+   * @return Yaw angle change in radians
+   */
+  float integrateGyroscope(double dt);
+
+  /**
+   * @brief Apply 2D constraint to pose (zero out z, roll, pitch)
+   * @param pose Pose to constrain
+   */
+  void apply2DConstraint(vineslam_core::Pose& pose);
+
+  /**
+   * @brief Apply differential drive constraint (zero lateral motion, constrain to forward/backward + rotation)
+   * @param pose Pose to constrain
+   * @param reference_pose Reference pose for computing motion direction
+   */
+  void applyDifferentialDriveConstraint(vineslam_core::Pose& pose, const vineslam_core::Pose& reference_pose);
 
   // ============================================================================
   // Publishing
@@ -220,9 +272,23 @@ private:
   vineslam_core::Pose velocity_;          ///< Estimated velocity
   bool first_frame_ = true;               ///< First frame flag
 
+  // External odometry integration
+  nav_msgs::msg::Odometry::SharedPtr latest_external_odom_;
+  rclcpp::Time latest_external_odom_time_;
+  bool has_external_odom_ = false;
+
+  // IMU integration
+  std::deque<sensor_msgs::msg::Imu::SharedPtr> imu_buffer_;
+  rclcpp::Time latest_imu_time_;
+  rclcpp::Time previous_imu_time_;
+  bool has_imu_ = false;
+  float integrated_yaw_ = 0.0f;
+
   // ROS interface
   rclcpp::Subscription<sensor_msgs::msg::PointCloud2>::SharedPtr corners_sub_;
   rclcpp::Subscription<sensor_msgs::msg::PointCloud2>::SharedPtr planars_sub_;
+  rclcpp::Subscription<nav_msgs::msg::Odometry>::SharedPtr external_odom_sub_;
+  rclcpp::Subscription<sensor_msgs::msg::Imu>::SharedPtr imu_sub_;
   rclcpp::Publisher<nav_msgs::msg::Odometry>::SharedPtr odom_pub_;
   rclcpp::Publisher<geometry_msgs::msg::PoseStamped>::SharedPtr pose_pub_;
   rclcpp::Publisher<std_msgs::msg::String>::SharedPtr stats_pub_;
