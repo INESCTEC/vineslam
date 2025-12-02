@@ -29,6 +29,9 @@ struct IMUMeasurementConfig : public MeasurementModelConfig
 
   /** @brief Use imu constraint */
   bool use_imu_ = true;
+
+  /** @brief Static offset for pitch compoenent on the IMU observation */
+  float offset_pitch_ = 0.0f;
 };
 
 /**

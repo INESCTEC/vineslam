@@ -18,24 +18,24 @@ def generate_launch_description():
 
                 # Frame IDs
                 'world_frame_id': 'map_nn2',
-                'base_frame_id': 'base_link',
+                'base_frame_id': 'base_footprint',
                 'imu_frame_id': 'imu_link',
                 'gps_frame_id': 'gps_link',
                 
                 # Particle Filter Configuration
-                'num_particles': 300,
+                'num_particles': 150,
                 'min_translation_update': 0.01,
                 'min_rotation_update': 0.001,
                 
                 # Motion Model Parameters
-                'motion_model.sigma_xx': 0.4,
-                'motion_model.sigma_yy': 0.4,
-                'motion_model.sigma_zz': 0.1,
-                'motion_model.sigma_yaw_yaw': 2.0,
-                'motion_model.sigma_yaw_trans': 0.5,
-                'motion_model.sigma_roll': 0.01,
-                'motion_model.sigma_pitch': 0.1,
-                
+                'motion_model.sigma_xx': 0.2,
+                'motion_model.sigma_yy': 0.1,
+                'motion_model.sigma_zz': 0.05,
+                'motion_model.sigma_yaw_yaw': 0.015,
+                'motion_model.sigma_yaw_trans': 0.02,
+                'motion_model.sigma_roll': 0.0001,
+                'motion_model.sigma_pitch': 0.015,
+
                 # GNSS Configuration
                 'gnss.datum_latitude': 41.166355599999996,
                 'gnss.datum_longitude': -7.5550602,
@@ -50,27 +50,30 @@ def generate_launch_description():
                 # Mapping Configuration
                 'mapping.enable_mapping': True,
                 'topological_map.folder': "/path/to/dev/maps/robot-001/",
-                'topological_map.dimensions.x': 150.0,
-                'topological_map.dimensions.y': 150.0,
-                'topological_map.dimensions.square_size': 20.0,
-                'grid_map.origin.z': -0.5,
-                'grid_map.height': 25.0,
+                'topological_map.dimensions.x': 200.0,
+                'topological_map.dimensions.y': 350.0,
+                'topological_map.dimensions.square_size': 10.0,
+                'grid_map.origin.z': -2.5,
+                'grid_map.height': 40.0,
                 'grid_map.resolution': 0.25,
                 
                 # LiDAR Configuration
                 'lidar.use_lidar': True,
                 
                 # IMU Configuration
-                'imu.use_gyro': False,
+                'imu.use_gyro': True,
                 'imu.use_imu': False,
+                'imu.offset_pitch': 0.13,
             }
         ],
         remappings=[
             ('imu/data', '/imu/data'),
+            #('imu/data', '/robot/the navigation stack/imu/data'),
             ('gps/fix', '/base/fix'),
             ('gps/heading', '/heading_vector'),
-            #('odom', '/odom'),
-            ('odom', '/robot/platform/odom'),
+            ('odom', '/odom'),
+            #('odom', '/vineslam/lidar_odom'),
+            #('odom', '/robot/platform/odom'),
         ]
     )
     

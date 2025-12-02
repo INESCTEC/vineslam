@@ -107,8 +107,18 @@ std::vector<Corner> MapLayer::getCorners() const
 {
   std::vector<Corner> out_corners;
   for (const auto& i : corner_set_)
+  {
+    // Safety checks
+    if (i >= cell_vec_.size())
+      continue;
+    if (cell_vec_[i].data == nullptr)
+      continue;
+    if (cell_vec_[i].data->corner_features_ == nullptr)
+      continue;
+
     for (const auto& corner : *cell_vec_[i].data->corner_features_)
       out_corners.push_back(corner);
+  }
 
   return out_corners;
 }
@@ -117,8 +127,18 @@ std::vector<Planar> MapLayer::getPlanars() const
 {
   std::vector<Planar> out_planars;
   for (const auto& i : planar_set_)
+  {
+    // Safety checks
+    if (i >= cell_vec_.size())
+      continue;
+    if (cell_vec_[i].data == nullptr)
+      continue;
+    if (cell_vec_[i].data->planar_features_ == nullptr)
+      continue;
+
     for (const auto& planar : *cell_vec_[i].data->planar_features_)
       out_planars.push_back(planar);
+  }
 
   return out_planars;
 }
@@ -127,8 +147,18 @@ std::vector<Point> MapLayer::getGroundPoints() const
 {
   std::vector<Point> out_ground_points;
   for (const auto& i : ground_plane_set_)
+  {
+    // Safety checks
+    if (i >= cell_vec_.size())
+      continue;
+    if (cell_vec_[i].data == nullptr)
+      continue;
+    if (cell_vec_[i].data->ground_plane_features_ == nullptr)
+      continue;
+
     for (const auto& point : *cell_vec_[i].data->ground_plane_features_)
       out_ground_points.push_back(point);
+  }
 
   return out_ground_points;
 }
@@ -1630,6 +1660,16 @@ void MapLayer::deallocateAllMem()
       cell_vec_[idx].data = nullptr;
     }
   }
+
+  // Clear the index sets since all data is now invalid
+  corner_set_.clear();
+  planar_set_.clear();
+  ground_plane_set_.clear();
+
+  // Also reset feature counts
+  n_corner_features_ = 0;
+  n_planar_features_ = 0;
+  n_ground_plane_features_ = 0;
 }
 
 MapLayer::~MapLayer()
@@ -1643,7 +1683,7 @@ OccupancyMap::OccupancyMap(const Parameters& params, const Pose& origin_offset, 
   origin_.y_ = params.gridmap_origin_y_ + origin_offset.y_;
   origin_.z_ = params.gridmap_origin_z_;
   resolution_ = params.gridmap_resolution_;
-  resolution_z_ = resolution_ / 8;
+  resolution_z_ = resolution_;
   width_ = params.gridmap_width_;
   lenght_ = params.gridmap_lenght_;
   height_ = params.gridmap_height_;

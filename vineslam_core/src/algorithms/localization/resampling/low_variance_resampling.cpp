@@ -43,12 +43,17 @@ void LowVarianceResampling::resample(std::vector<Particle>& particles)
   for (const auto& p : particles)
   {
     cweight += p.weight_;
-    while (cweight > target)
+    while (cweight > target && resampled_count < n)
     {
       indexes[resampled_count++] = i;
       target += interval;
     }
     i++;
+  }
+
+  while (resampled_count < n)
+  {
+    indexes[resampled_count++] = n - 1;
   }
 
   // - Update particle set

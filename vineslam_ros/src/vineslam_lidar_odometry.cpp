@@ -4,6 +4,11 @@
  *
  * This node implements ICP-based odometry estimation, providing frame-to-frame
  * motion estimates from LiDAR features using the template-based ICP class.
+ *
+ * Added features:
+ * - External odometry integration for initial guess
+ * - IMU gyroscope integration for initial guess
+ * - 2D mode (constrains to x, y, yaw only)
  */
 
 #include <vineslam_ros/vineslam_lidar_odometry.h>
@@ -77,10 +82,34 @@ void VineSLAMLidarOdometryICP::loadParameters()
   this->declare_parameter("use_constant_velocity", config_.use_constant_velocity_);
   this->get_parameter("use_constant_velocity", config_.use_constant_velocity_);
 
+  // External odometry integration
+  this->declare_parameter("use_external_odom", config_.use_external_odom_);
+  this->get_parameter("use_external_odom", config_.use_external_odom_);
+
+  this->declare_parameter("use_imu", config_.use_imu_);
+  this->get_parameter("use_imu", config_.use_imu_);
+
+  this->declare_parameter("external_odom_timeout", config_.external_odom_timeout_);
+  this->get_parameter("external_odom_timeout", config_.external_odom_timeout_);
+
+  this->declare_parameter("imu_timeout", config_.imu_timeout_);
+  this->get_parameter("imu_timeout", config_.imu_timeout_);
+
+  // 2D mode
+  this->declare_parameter("enable_2d_mode", config_.enable_2d_mode_);
+  this->get_parameter("enable_2d_mode", config_.enable_2d_mode_);
+
+  // Differential drive mode
+  this->declare_parameter("enable_differential_drive", config_.enable_differential_drive_);
+  this->get_parameter("enable_differential_drive", config_.enable_differential_drive_);
+
   RCLCPP_INFO(this->get_logger(), "Parameters loaded:");
   RCLCPP_INFO(this->get_logger(), "  ICP iterations: %d, tolerance: %.6f", config_.max_icp_iterations_, config_.icp_tolerance_);
   RCLCPP_INFO(this->get_logger(), "  Distance threshold: %.2f m", config_.icp_distance_threshold_);
   RCLCPP_INFO(this->get_logger(), "  Use corners: %s, Use planars: %s", config_.use_corners_ ? "yes" : "no", config_.use_planars_ ? "yes" : "no");
+  RCLCPP_INFO(this->get_logger(), "  External odom: %s, IMU: %s", config_.use_external_odom_ ? "yes" : "no", config_.use_imu_ ? "yes" : "no");
+  RCLCPP_INFO(this->get_logger(), "  2D mode: %s", config_.enable_2d_mode_ ? "yes" : "no");
+  RCLCPP_INFO(this->get_logger(), "  Differential drive: %s", config_.enable_differential_drive_ ? "yes" : "no");
 }
 
 void VineSLAMLidarOdometryICP::initializeCore()
@@ -97,6 +126,11 @@ void VineSLAMLidarOdometryICP::initializeCore()
   icp_planars_->setTolerance(config_.icp_tolerance_);
   icp_planars_->setThreshold(config_.icp_distance_threshold_);
   icp_planars_->setRejectOutliersFlag(config_.reject_outliers_);
+
+  // Initialize timers
+  latest_imu_time_ = this->now();
+  previous_imu_time_ = this->now();
+  latest_external_odom_time_ = this->now();
 
   // Initialize occupancy maps for feature storage
   vineslam_core::Parameters map_params;
@@ -125,6 +159,20 @@ void VineSLAMLidarOdometryICP::initializeRosInterface()
   corners_sub_ = this->create_subscription<sensor_msgs::msg::PointCloud2>("vineslam/features/corners", 10, std::bind(&VineSLAMLidarOdometryICP::cornersCallback, this, std::placeholders::_1));
 
   planars_sub_ = this->create_subscription<sensor_msgs::msg::PointCloud2>("vineslam/features/ground_plane", 10, std::bind(&VineSLAMLidarOdometryICP::planarsCallback, this, std::placeholders::_1));
+
+  // External odometry subscriber (optional)
+  if (config_.use_external_odom_)
+  {
+    external_odom_sub_ = this->create_subscription<nav_msgs::msg::Odometry>("/odom", 10, std::bind(&VineSLAMLidarOdometryICP::externalOdomCallback, this, std::placeholders::_1));
+    RCLCPP_INFO(this->get_logger(), "Subscribed to /odom for initial guess");
+  }
+
+  // IMU subscriber (optional)
+  if (config_.use_imu_)
+  {
+    imu_sub_ = this->create_subscription<sensor_msgs::msg::Imu>("/imu/data", 10, std::bind(&VineSLAMLidarOdometryICP::imuCallback, this, std::placeholders::_1));
+    RCLCPP_INFO(this->get_logger(), "Subscribed to /imu/data for gyroscope integration");
+  }
 
   // Create publishers
   odom_pub_ = this->create_publisher<nav_msgs::msg::Odometry>("vineslam/lidar_odom", 10);
@@ -172,6 +220,26 @@ void VineSLAMLidarOdometryICP::planarsCallback(const sensor_msgs::msg::PointClou
   tryProcessOdometry();
 }
 
+void VineSLAMLidarOdometryICP::externalOdomCallback(const nav_msgs::msg::Odometry::SharedPtr msg)
+{
+  latest_external_odom_ = msg;
+  latest_external_odom_time_ = msg->header.stamp;
+  has_external_odom_ = true;
+}
+
+void VineSLAMLidarOdometryICP::imuCallback(const sensor_msgs::msg::Imu::SharedPtr msg)
+{
+  // Store IMU data in buffer (keep last 100 measurements)
+  imu_buffer_.push_back(msg);
+  if (imu_buffer_.size() > 100)
+  {
+    imu_buffer_.pop_front();
+  }
+
+  latest_imu_time_ = msg->header.stamp;
+  has_imu_ = true;
+}
+
 // ============================================================================
 // Processing Methods
 // ============================================================================
@@ -210,6 +278,190 @@ void VineSLAMLidarOdometryICP::tryProcessOdometry()
   processOdometry();
 }
 
+vineslam_core::Tf VineSLAMLidarOdometryICP::computeInitialGuess()
+{
+  // Get current timestamp
+  rclcpp::Time current_time = (latest_corners_time_ > latest_planars_time_) ? latest_corners_time_ : latest_planars_time_;
+
+  // Priority 1: External odometry + IMU
+  if (config_.use_external_odom_ && config_.use_imu_ && has_external_odom_ && has_imu_)
+  {
+    double odom_age = (current_time - latest_external_odom_time_).seconds();
+    if (odom_age < config_.external_odom_timeout_)
+    {
+      // Extract translation from external odometry
+      float dx = latest_external_odom_->twist.twist.linear.x * odom_age;
+      float dy = latest_external_odom_->twist.twist.linear.y * odom_age;
+      float dz = config_.enable_2d_mode_ ? 0.0f : latest_external_odom_->twist.twist.linear.z * odom_age;
+
+      // Integrate gyroscope for rotation
+      double dt = (current_time - previous_imu_time_).seconds();
+      float dyaw = integrateGyroscope(dt);
+
+      // Create transformation
+      std::array<float, 9> R;
+      if (config_.enable_2d_mode_)
+      {
+        float c = std::cos(dyaw);
+        float s = std::sin(dyaw);
+        R = { c, -s, 0, s, c, 0, 0, 0, 1 };
+      }
+      else
+      {
+        // For 3D, apply yaw rotation
+        float c = std::cos(dyaw);
+        float s = std::sin(dyaw);
+        R = { c, -s, 0, s, c, 0, 0, 0, 1 };
+      }
+
+      std::array<float, 3> t = { dx, dy, dz };
+
+      RCLCPP_DEBUG(this->get_logger(), "Initial guess: odom+imu (dx=%.3f, dy=%.3f, dyaw=%.3f°)", dx, dy, dyaw * 180.0 / M_PI);
+      return vineslam_core::Tf(R, t);
+    }
+  }
+
+  // Priority 2: External odometry only
+  if (config_.use_external_odom_ && has_external_odom_)
+  {
+    double odom_age = (current_time - latest_external_odom_time_).seconds();
+    if (odom_age < config_.external_odom_timeout_)
+    {
+      // Estimate motion from velocity
+      float dx = latest_external_odom_->twist.twist.linear.x * odom_age;
+      float dy = latest_external_odom_->twist.twist.linear.y * odom_age;
+      float dz = config_.enable_2d_mode_ ? 0.0f : latest_external_odom_->twist.twist.linear.z * odom_age;
+      float dyaw = latest_external_odom_->twist.twist.angular.z * odom_age;
+
+      if (config_.enable_2d_mode_)
+      {
+        dz = 0.0f;
+      }
+
+      float c = std::cos(dyaw);
+      float s = std::sin(dyaw);
+      std::array<float, 9> R = { c, -s, 0, s, c, 0, 0, 0, 1 };
+      std::array<float, 3> t = { dx, dy, dz };
+
+      RCLCPP_DEBUG(this->get_logger(), "Initial guess: odom (dx=%.3f, dy=%.3f, dyaw=%.3f°)", dx, dy, dyaw * 180.0 / M_PI);
+      return vineslam_core::Tf(R, t);
+    }
+  }
+
+  // Priority 3: IMU gyroscope only
+  if (config_.use_imu_ && has_imu_)
+  {
+    double imu_age = (current_time - latest_imu_time_).seconds();
+    if (imu_age < config_.imu_timeout_)
+    {
+      double dt = (current_time - previous_imu_time_).seconds();
+      float dyaw = integrateGyroscope(dt);
+
+      float c = std::cos(dyaw);
+      float s = std::sin(dyaw);
+      std::array<float, 9> R = { c, -s, 0, s, c, 0, 0, 0, 1 };
+      std::array<float, 3> t = { 0, 0, 0 };
+
+      RCLCPP_DEBUG(this->get_logger(), "Initial guess: imu (dyaw=%.3f°)", dyaw * 180.0 / M_PI);
+      return vineslam_core::Tf(R, t);
+    }
+  }
+
+  // Priority 4: Constant velocity model
+  if (config_.use_constant_velocity_ && total_frames_ > 2)
+  {
+    std::array<float, 9> R_vel;
+    velocity_.toRotMatrix(R_vel);
+    std::array<float, 3> t_vel = { velocity_.x_, velocity_.y_, velocity_.z_ };
+
+    RCLCPP_DEBUG(this->get_logger(), "Initial guess: velocity model");
+    return vineslam_core::Tf(R_vel, t_vel);
+  }
+
+  // Default: Identity transformation
+  std::array<float, 9> R_id = { 1, 0, 0, 0, 1, 0, 0, 0, 1 };
+  std::array<float, 3> t_id = { 0, 0, 0 };
+
+  RCLCPP_DEBUG(this->get_logger(), "Initial guess: identity");
+  return vineslam_core::Tf(R_id, t_id);
+}
+
+float VineSLAMLidarOdometryICP::integrateGyroscope(double dt)
+{
+  if (imu_buffer_.empty() || dt <= 0.0)
+  {
+    return 0.0f;
+  }
+
+  // Integrate angular velocity over time window
+  float dyaw = 0.0f;
+  rclcpp::Time target_time = latest_imu_time_;
+  rclcpp::Time start_time = rclcpp::Time(target_time.nanoseconds() - static_cast<int64_t>(dt * 1e9));
+
+  for (const auto& imu_msg : imu_buffer_)
+  {
+    rclcpp::Time msg_time = imu_msg->header.stamp;
+    if (msg_time >= start_time && msg_time <= target_time)
+    {
+      dyaw += imu_msg->angular_velocity.z * dt / imu_buffer_.size();
+    }
+  }
+
+  // Update time tracking
+  previous_imu_time_ = latest_imu_time_;
+
+  return dyaw;
+}
+
+void VineSLAMLidarOdometryICP::apply2DConstraint(vineslam_core::Pose& pose)
+{
+  if (config_.enable_2d_mode_)
+  {
+    pose.z_ = 0.0f;
+    pose.R_ = 0.0f;
+    pose.P_ = 0.0f;
+  }
+}
+
+void VineSLAMLidarOdometryICP::applyDifferentialDriveConstraint(vineslam_core::Pose& pose, const vineslam_core::Pose& reference_pose)
+{
+  if (config_.enable_differential_drive_)
+  {
+    // Differential drive robots can only:
+    // 1. Move forward/backward along their current heading
+    // 2. Rotate in place
+    // This means NO lateral (y) motion in the robot's local frame
+
+    // Get the current yaw angle from reference pose
+    float current_yaw = reference_pose.Y_;
+
+    // Transform the incremental motion to local robot frame
+    float dx_global = pose.x_;
+    float dy_global = pose.y_;
+
+    float cos_yaw = std::cos(current_yaw);
+    float sin_yaw = std::sin(current_yaw);
+
+    // Rotate to robot local frame
+    float dx_local = cos_yaw * dx_global + sin_yaw * dy_global;
+    float dy_local = -sin_yaw * dx_global + cos_yaw * dy_global;
+
+    // Zero out lateral motion (this is the key constraint!)
+    dy_local = 0.0f;
+
+    // Rotate back to global frame
+    pose.x_ = cos_yaw * dx_local - sin_yaw * dy_local;
+    pose.y_ = sin_yaw * dx_local + cos_yaw * dy_local;
+
+    // Also apply 2D constraint (differential drives are ground robots)
+    pose.z_ = 0.0f;
+    pose.R_ = 0.0f;
+    pose.P_ = 0.0f;
+
+    RCLCPP_DEBUG(this->get_logger(), "Differential constraint: dx_local=%.3f, dy_local_before=%.3f (zeroed), dyaw=%.2f°", dx_local, dy_global, pose.Y_ * 180.0 / M_PI);
+  }
+}
+
 void VineSLAMLidarOdometryICP::processOdometry()
 {
   auto start_time = std::chrono::high_resolution_clock::now();
@@ -232,23 +484,8 @@ void VineSLAMLidarOdometryICP::processOdometry()
     return;
   }
 
-  // Predict initial transformation using constant velocity model
-  vineslam_core::Tf initial_guess;
-  if (config_.use_constant_velocity_ && total_frames_ > 2)
-  {
-    // Use velocity estimate
-    std::array<float, 9> R_vel;
-    velocity_.toRotMatrix(R_vel);
-    std::array<float, 3> t_vel = { velocity_.x_, velocity_.y_, velocity_.z_ };
-    initial_guess = vineslam_core::Tf(R_vel, t_vel);
-  }
-  else
-  {
-    // Identity transformation
-    std::array<float, 9> R_id = { 1, 0, 0, 0, 1, 0, 0, 0, 1 };
-    std::array<float, 3> t_id = { 0, 0, 0 };
-    initial_guess = vineslam_core::Tf(R_id, t_id);
-  }
+  // Compute initial guess from available sources
+  vineslam_core::Tf initial_guess = computeInitialGuess();
 
   // Run ICP alignment
   vineslam_core::Tf combined_transform = initial_guess;
@@ -282,7 +519,7 @@ void VineSLAMLidarOdometryICP::processOdometry()
     }
   }
 
-  // Align planars
+  // Align planars (commented out in original code)
   // if (config_.use_planars_ && !current_planars_.empty() && !previous_planars_.empty())
   // {
   //   icp_planars_->setInputTarget(planar_map_.get());
@@ -321,6 +558,29 @@ void VineSLAMLidarOdometryICP::processOdometry()
     // Extract incremental pose
     vineslam_core::Pose incremental_pose(combined_transform.R_array_, combined_transform.t_array_);
 
+    // Apply differential drive constraint BEFORE accumulation (on incremental pose)
+    if (config_.enable_differential_drive_)
+    {
+      applyDifferentialDriveConstraint(incremental_pose, accumulated_pose_);
+
+      // Recreate transformation matrix after constraint
+      std::array<float, 9> R_constrained;
+      incremental_pose.toRotMatrix(R_constrained);
+      std::array<float, 3> t_constrained = { incremental_pose.x_, incremental_pose.y_, incremental_pose.z_ };
+      combined_transform = vineslam_core::Tf(R_constrained, t_constrained);
+    }
+    // Otherwise apply 2D constraint if enabled (and differential not enabled)
+    else if (config_.enable_2d_mode_)
+    {
+      apply2DConstraint(incremental_pose);
+
+      // Recreate transformation matrix after constraint
+      std::array<float, 9> R_constrained;
+      incremental_pose.toRotMatrix(R_constrained);
+      std::array<float, 3> t_constrained = { incremental_pose.x_, incremental_pose.y_, incremental_pose.z_ };
+      combined_transform = vineslam_core::Tf(R_constrained, t_constrained);
+    }
+
     // Update accumulated pose (compose transformations)
     std::array<float, 9> R_acc;
     accumulated_pose_.toRotMatrix(R_acc);
@@ -329,6 +589,19 @@ void VineSLAMLidarOdometryICP::processOdometry()
 
     vineslam_core::Tf new_accumulated = tf_acc * combined_transform;
     accumulated_pose_ = vineslam_core::Pose(new_accumulated.R_array_, new_accumulated.t_array_);
+
+    // Apply constraints to accumulated pose for consistency
+    if (config_.enable_differential_drive_)
+    {
+      // Differential drive already constrains to 2D, just ensure consistency
+      accumulated_pose_.z_ = 0.0f;
+      accumulated_pose_.R_ = 0.0f;
+      accumulated_pose_.P_ = 0.0f;
+    }
+    else if (config_.enable_2d_mode_)
+    {
+      apply2DConstraint(accumulated_pose_);
+    }
 
     // Update velocity estimate
     velocity_ = incremental_pose;
