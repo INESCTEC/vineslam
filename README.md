@@ -69,7 +69,6 @@ VineSLAM v2.0.0 represents a complete architectural redesign focused on modulari
 
 ## Table of Contents
 - [Version History](#version-history)
-- [Software Roadmap](#software-roadmap)
 - [Dependencies](#dependencies)
 - [Installation Instructions](#installation-instructions)
 - [Usage](#usage)
@@ -89,42 +88,6 @@ Below is a list of versions released for this project. Each version has a link t
 | [v1.0.0](https://gitlab.inesctec.pt/agrob/prototypes/vineslam/-/tags) | 2024-11-11   | &bull; Fully compatible with ROS2 foxy <br> &bull; Sensors supported: IMU, GNSS, 3D LiDAR, 2D Odometry <br> &bull; Validation in ROSBAG2 datasets: fully tested and validated in indoor/outdoor environments <br> &bull; Deployment on robots in real time: fully tested and validated in indoor environments |
 | [v2.0.0](https://gitlab.inesctec.pt/agrob/prototypes/vineslam/-/tags) | 2025-11-11   | &bull; Compatible with ROS2 Humble <br> &bull; Modular Architecture: separated ROS2 nodes for feature extractor and SLAM; <br> &bull; Enhanced Particle Filter: less features, same performance - faster PF <br> &bull; LiDAR-only estimation of Roll, Pitch, and Z with ground plane |
 
-
----
-
-## Software Roadmap
-The planned milestones and tasks for the project's development. Completed tasks are marked.
-
-- [x] **ROS2 Compatibility**
-    - [x] Compatible with ROS2 foxy
-    - [x] Compatible with ROS2 humble
-- [x] **Fully working on indoor/outdoor 3D urban environmets**
-    - [x] Precise mapping in indoor/outdoor 3D urban environments
-    - [x] Precise 3D localization on the robot in real-time in indoor/outdoor 3D urban environments - **extensive testing**
-- [ ] **Fully working on outdoor 3D complex agricultural environments**
-    - [x] Precise mapping in outdoor 3D complex agricultural environments
-    - [x] Short-term tests (<500m) on the robot in real-time in outdoor 3D complex agricultural environments
-    - [ ] Long-term tests (>500m) on the robot in real-time in outdoor 3D complex agricultural environments
-- [ ] **Particle Filter (PF) improvement**
-    - [x] Correct model state to support **pure rotations** misaligned with robot's centre of mass
-    - [X] Improve PF performance on harsh inclinations (roll and pitch)
-- [ ] **Semantic Data**
-    - [ ] Create mapping process for semantic data in agriculture: trunks, fruits, leaves, and others
-    - [ ] Create filtering process for dynamic data: persons, animals, cars, and others
-    - [ ] Use semantic mapping process in the localization loop
-- [ ] **Integrate Loop Closure**
-    - [ ] Explore open-source Loop Closure frameworks
-    - [ ] Integrate Loop Closure on VineSLAM using the Topological Map concept
-    - [ ] Validate improvements of the mapping process with this implementation
-
-#### User Stories 
-
--  As a developer, I want to improve VineSLAM precision using only the LiDAR, so that I can have a more robust algorithm
--  As a user, I want to have all VineSLAM code documented with a Doxygen webpage, so that I can better understand VineSLAM's implementation
--  As a developer, I want to implement a LiDAR-Inertial-Only VineSLAM version with prediction based on LiDAR-Odometry, so that I have a SLAM version for handheld systems
--  As a researcher, I want to implement and test a Loop-Closure approach on VineSLAM, so that I can correct drift in long-term sequences
--  As a user, I want to have a clear and updated README file, so that I can understand VineSLAM and know how to use it
--  As a researcher, I want to add a Semantic Mapping Layer to VineSLAM, so that I can take advantage of agricultural objects (trunks, fruits, leaves) for localization and mapping
 
 ---
 
