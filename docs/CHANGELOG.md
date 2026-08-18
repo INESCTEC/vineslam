@@ -1,0 +1,47 @@
+# Changelog
+
+All notable changes to VineSLAM are documented in this file, following
+[Keep a Changelog](https://keepachangelog.com/en/1.0.0/) format.
+
+This file did not exist before this entry — it was seeded from `git log` by
+`/gen-docs`, anchored on the existing `v1.0.0`/`v2.0.0` tags. Entries under
+**[Unreleased]** cover commits since the `v2.0.0` tag; merge commits and
+routine `Updated README`/`Updated gitlab-ci` commits are omitted.
+
+## [Unreleased]
+
+### Added
+- IMU gyroscope and external wheel odometry integrated as ICP initial guess in `vineslam_lidar_odometry_node`.
+- `imu.offset_pitch` parameter for out-of-the-box IMU sensor usage without hardware-specific recalibration.
+
+### Changed
+- Increased the number of planar features extracted by `vineslam_feature_extractor_node`.
+- Reworked the 2D motion measurement model: roll, pitch and Z noise are no longer proportional to odometry translation (previously all motion-model noise terms scaled with translation distance).
+- Removed the hard-coded TF previously applied to `/odom` in `vineslam_localization_node`.
+- Launch files brought up to date with current node/parameter names.
+
+### Fixed
+- Fixed a bug in the Low Variance Resampling algorithm of the particle filter.
+- Added robustness against memory leaks on topological/occupancy map structures.
+- Corrected the `vineslam` metapackage (`CMakeLists.txt`/`package.xml`).
+
+### Removed
+- Removed deprecated folders no longer used by the v2.0.0 architecture.
+
+### Docs
+- Added pre-generated Doxygen documentation (`public/`, via `Doxyfile` + GitLab Pages CI).
+
+## [2.0.0] - 2025-11-10
+
+Major architecture rewrite: split into three co-located ROS2 packages
+(`vineslam_core`, `vineslam_ros`, `vineslam` metapackage), moving from the
+v1.0.0 monolithic structure to a sensor-agnostic core plus a ROS2 integration
+layer, with a new modular node layout (`vineslam_feature_extractor_node`,
+`vineslam_localization_node`, `vineslam_lidar_odometry_node`). See the 46
+commits between `v1.0.0` and `v2.0.0` for the full detail (`git log
+v1.0.0..v2.0.0`).
+
+## [1.0.0] - 2024-11-11
+
+Initial tagged release, predating the `vineslam_core`/`vineslam_ros` package
+split.

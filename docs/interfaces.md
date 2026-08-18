@@ -5,6 +5,7 @@
 VineSLAM v2.0.0 features a modular architecture with three main nodes:
 
 - **`vineslam_feature_extractor_node`**: Processes raw LiDAR data and extracts features
+- **`vineslam_lidar_odometry_node`**: ICP-based scan-to-scan LiDAR odometry, providing frame-to-frame motion estimates from extracted features (standalone, does not require the localization node)
 - **`vineslam_localization_node`**: Performs particle filter localization using multi-sensor fusion
 
 ---
@@ -38,10 +39,57 @@ Processes raw LiDAR point clouds and extracts geometric features.
 | `lidar_type` | string | `"Velodyne"` | LiDAR sensor type. Supported (`"Velodyne`, `"Robosense"`, `"Ouster"`) |
 | `world_frame_id` | string | `"map"` | World/map frame ID |
 | `base_frame_id` | string | `"base_link"` | Robot base frame ID |
-| `lidar_frame_id` | string | `"velodyne"` | LiDAR sensor frame ID |
+| `lidar_frame_id` | string | `"lidar"` | LiDAR sensor frame ID |
 | `robot_dimensions.x` | double | `1.0` | Robot dimension in x (meters) |
 | `robot_dimensions.y` | double | `1.0` | Robot dimension in y (meters) |
 | `robot_dimensions.z` | double | `1.0` | Robot dimension in z (meters) |
+
+---
+
+### `vineslam_lidar_odometry_node`
+
+ICP-based scan-to-scan LiDAR odometry (node name: `vineslam_lidar_odometry_icp`). Estimates frame-to-frame motion from corner/planar features, with optional external odometry and IMU gyroscope integration as an initial guess for ICP, and an optional 2D-constrained mode. Runs independently of `vineslam_localization_node` — see `launch/run_lidar_odometry.launch.py`.
+
+#### Subscribed Topics
+| Topic | Message Type | Description |
+|-------|-------------|-------------|
+| `vineslam/features/corners` | [sensor_msgs/PointCloud2](https://docs.ros2.org/humble/api/sensor_msgs/msg/PointCloud2.html) | Corner features (from `vineslam_feature_extractor_node`) |
+| `vineslam/features/ground_plane` | [sensor_msgs/PointCloud2](https://docs.ros2.org/humble/api/sensor_msgs/msg/PointCloud2.html) | Ground plane / planar features used as the "planars" input for ICP |
+| `/odom` | [nav_msgs/Odometry](https://docs.ros2.org/humble/api/nav_msgs/msg/Odometry.html) | External wheel odometry, used as ICP initial guess when `use_external_odom` is enabled |
+| `/imu/data` | [sensor_msgs/Imu](https://docs.ros2.org/humble/api/sensor_msgs/msg/Imu.html) | IMU gyroscope data, used as ICP initial guess when `use_imu` is enabled |
+
+#### Published Topics
+| Topic | Message Type | Description |
+|-------|-------------|-------------|
+| `vineslam/lidar_odom` | [nav_msgs/Odometry](https://docs.ros2.org/humble/api/nav_msgs/msg/Odometry.html) | Estimated LiDAR odometry (pose + twist) |
+| `vineslam/lidar_odom/pose` | [geometry_msgs/PoseStamped](https://docs.ros2.org/humble/api/geometry_msgs/msg/PoseStamped.html) | Estimated pose only |
+| `vineslam/lidar_odom/stats` | [std_msgs/String](https://docs.ros2.org/humble/api/std_msgs/msg/String.html) | ICP odometry statistics (JSON) |
+
+#### Transform Frames
+- **Broadcasts** (when `publish_tf` is `true`): `lidar_odom_frame_id` → `base_frame_id`
+
+#### Parameters
+| Parameter | Type | Default | Description |
+|-----------|------|---------|-------------|
+| `lidar_odom_frame_id` | string | `""` | Odometry frame ID broadcast in TF — must be set explicitly (no in-code default) |
+| `base_frame_id` | string | `""` | Robot base frame ID — must be set explicitly (no in-code default) |
+| `lidar_frame_id` | string | `""` | LiDAR sensor frame ID — must be set explicitly (no in-code default) |
+| `publish_tf` | bool | *(uninitialized)* | Whether to broadcast the `lidar_odom_frame_id` → `base_frame_id` transform — declared without an in-code default; always set explicitly in launch files |
+| `max_icp_iterations` | int | `100` | Maximum iterations for ICP |
+| `icp_tolerance` | double | `0.001` | ICP convergence tolerance |
+| `icp_distance_threshold` | double | `0.5` | Maximum correspondence distance for ICP (meters) |
+| `reject_outliers` | bool | `true` | Enable outlier rejection in ICP |
+| `use_corners` | bool | `true` | Use corner features in ICP |
+| `use_planars` | bool | `true` | Use planar features in ICP |
+| `map_resolution` | double | `0.2` | Grid resolution for the internal feature occupancy map (meters) |
+| `map_max_range` | double | `50.0` | Maximum range for features stored in the internal map (meters) |
+| `use_constant_velocity` | bool | `false` | Enable constant-velocity motion prediction between scans |
+| `use_external_odom` | bool | `false` | Use external wheel odometry (`/odom`) as ICP initial guess |
+| `use_imu` | bool | `false` | Use IMU gyroscope (`/imu/data`) as ICP initial guess |
+| `external_odom_timeout` | double | `0.2` | Timeout for external odometry data (seconds) |
+| `imu_timeout` | double | `0.1` | Timeout for IMU data (seconds) |
+| `enable_2d_mode` | bool | `false` | Constrain odometry estimation to 2D (x, y, yaw only) |
+| `enable_differential_drive` | bool | `false` | Constrain odometry to differential-drive kinematics (no lateral motion) |
 
 ---
 
@@ -98,49 +146,52 @@ Multi-sensor particle filter localization with topological mapping.
 ### Frame Configuration
 | Parameter | Type | Default | Description |
 |-----------|------|---------|-------------|
-| `world_frame_id` | string | `"map"` | Map/world reference frame |
-| `base_frame_id` | string | `"base_link"` | Robot base reference frame |
-| `imu_frame_id` | string | `"imu_link"` | IMU sensor frame |
-| `gps_frame_id` | string | `"gps_link"` | GPS sensor frame |
+| `world_frame_id` | string | `""` | Map/world reference frame — must be set explicitly (no in-code default for this node) |
+| `base_frame_id` | string | `""` | Robot base reference frame — must be set explicitly (no in-code default for this node) |
+| `imu_frame_id` | string | `""` | IMU sensor frame — must be set explicitly (no in-code default for this node) |
+| `gps_frame_id` | string | `""` | GPS sensor frame — must be set explicitly (no in-code default for this node) |
 
 ### Particle Filter
 | Parameter | Type | Default | Description |
 |-----------|------|---------|-------------|
-| `num_particles` | int | `300` | Number of particles |
-| `min_translation_update` | double | `0.01` | Minimum translation for filter update (m) |
-| `min_rotation_update` | double | `0.001` | Minimum rotation for filter update (rad) |
+| `num_particles` | int | `100` | Number of particles |
+| `min_translation_update` | double | `0.1` | Minimum translation to trigger a filter update (m) |
+| `min_rotation_update` | double | `0.05` | Minimum rotation to trigger a filter update (rad) |
 
-### Motion Model
+### Motion Model (2D)
 | Parameter | Type | Default | Description |
 |-----------|------|---------|-------------|
-| `motion_model.sigma_xx` | double | `0.4` | Translation noise in x (m) |
-| `motion_model.sigma_yy` | double | `0.4` | Translation noise in y (m) |
-| `motion_model.sigma_zz` | double | `0.1` | Translation noise in z (m) |
-| `motion_model.sigma_yaw_yaw` | double | `2.0` | Yaw rotation noise (deg) |
-| `motion_model.sigma_yaw_trans` | double | `0.5` | Translation-induced yaw noise |
-| `motion_model.sigma_roll` | double | `0.01` | Roll noise (deg) |
-| `motion_model.sigma_pitch` | double | `0.1` | Pitch noise (deg) |
+| `motion_model.sigma_xx` | double | `0.02` | Noise in X per unit translation distance |
+| `motion_model.sigma_yy` | double | `0.02` | Noise in Y per unit translation distance |
+| `motion_model.sigma_xy` | double | `0.01` | Additional Y noise per unit rotation (drift during turns) |
+| `motion_model.sigma_yaw_yaw` | double | `0.02` | Rotation noise per unit rotation |
+| `motion_model.sigma_yaw_trans` | double | `0.01` | Additional rotation noise per unit translation (heading drift) |
+| `motion_model.sigma_zz` | double | `0.01` | Fixed Z noise, not proportional to translation (for rough terrain) |
+| `motion_model.sigma_roll` | double | `0.005` | Roll noise per unit translation |
+| `motion_model.sigma_pitch` | double | `0.005` | Pitch noise per unit translation |
 
 ### GNSS Configuration
 | Parameter | Type | Default | Description |
 |-----------|------|---------|-------------|
-| `gnss.datum_latitude` | double | `0.0` | Map origin latitude (decimal degrees) |
-| `gnss.datum_longitude` | double | `0.0` | Map origin longitude (decimal degrees) |
-| `gnss.datum_altitude` | double | `0.0` | Map origin altitude (meters) |
-| `gnss.heading_offset` | double | `0.0` | GPS heading offset (degrees) |
-| `gnss.use_gnss` | bool | `false` | Enable GPS position measurements |
-| `gnss.use_heading` | bool | `false` | Enable GPS heading measurements |
+| `gnss.datum_latitude` | double | `0.0` | Datum (origin) of the SLAM system — latitude (decimal degrees) |
+| `gnss.datum_longitude` | double | `0.0` | Datum (origin) of the SLAM system — longitude (decimal degrees) |
+| `gnss.datum_altitude` | double | `0.0` | Datum (origin) of the SLAM system — altitude (meters) |
+| `gnss.heading_offset` | double | `0.0` | GPS heading offset due to antenna mounting scheme (degrees) |
+| `gnss.use_gnss` | bool | `true` | Enable GPS position measurements |
+| `gnss.use_heading` | bool | `true` | Enable GPS heading measurements |
 
 ### IMU Configuration
 | Parameter | Type | Default | Description |
 |-----------|------|---------|-------------|
-| `imu.use_gyro` | bool | `false` | Enable gyroscope integration in motion model |
-| `imu.use_imu` | bool | `false` | Enable IMU orientation measurements |
+| `imu.use_gyro` | bool | `true` | Enable gyroscope constraint in the motion model |
+| `imu.use_imu` | bool | `true` | Enable IMU orientation (pitch) measurements |
+| `imu.offset_pitch` | double | `0.0` | Static offset applied to the pitch component of the IMU observation |
 
 ### LiDAR Configuration
 | Parameter | Type | Default | Description |
 |-----------|------|---------|-------------|
 | `lidar.use_lidar` | bool | `true` | Enable LiDAR feature measurements |
+| `lidar.use_gpu` | bool | `false` | Enable GPU (CUDA) acceleration for the LiDAR measurement model |
 
 ### Localization
 | Parameter | Type | Default | Description |
@@ -150,14 +201,14 @@ Multi-sensor particle filter localization with topological mapping.
 ### Mapping
 | Parameter | Type | Default | Description |
 |-----------|------|---------|-------------|
-| `mapping.enable_mapping` | bool | `true` | Enable **map building**, or perform **Localization-only** with previously built map |
-| `topological_map.folder` | string | `"./maps/"` | Directory for map storage |
-| `topological_map.dimensions.x` | double | `100.0` | Map size in x (meters) |
-| `topological_map.dimensions.y` | double | `100.0` | Map size in y (meters) |
-| `topological_map.dimensions.square_size` | double | `10.0` | Topological node size (meters) |
-| `grid_map.origin.z` | double | `-0.5` | Grid map origin z-coordinate |
-| `grid_map.height` | double | `25.0` | Grid map height (meters) |
-| `grid_map.resolution` | double | `0.25` | Grid map resolution (meters) |
+| `mapping.enable_mapping` | bool | `false` | Enable **map building**, or perform **Localization-only** with a previously built map |
+| `topological_map.folder` | string | `""` | Directory for map storage — must be set explicitly (no in-code default) |
+| `topological_map.dimensions.x` | double | `50.0` | Map size in x (meters) |
+| `topological_map.dimensions.y` | double | `50.0` | Map size in y (meters) |
+| `topological_map.dimensions.square_size` | double | `5.0` | Topological node size (meters) |
+| `grid_map.origin.z` | double | `0.0` | Grid map origin z-coordinate |
+| `grid_map.height` | double | `10.0` | Grid map height (meters) |
+| `grid_map.resolution` | double | `10.0` | Grid map resolution (meters) — this is the value found at the `declare_parameter` call site in `vineslam_localization.cpp`; verify against `vineslam_core::Parameters` defaults before relying on it, the number is unusually coarse for a resolution |
 
 ---
 
@@ -260,12 +311,17 @@ def generate_launch_description():
 
 ### Running VineSLAM
 ```bash
-# Launch complete system
+# Launch complete system (feature extractor + localization)
+# Note: run_vineslam.launch.py currently does NOT include lidar_odometry
+# (its IncludeLaunchDescription is commented out in the launch file)
 ros2 launch vineslam_ros run_vineslam.launch.py
 
 # Or launch individual nodes
 ros2 run vineslam_ros vineslam_feature_extractor_node
 ros2 run vineslam_ros vineslam_localization_node
+
+# Standalone LiDAR odometry (ICP-based, independent of localization)
+ros2 launch vineslam_ros run_lidar_odometry.launch.py
 ```
 
 ### Visualizing in RViz2
@@ -279,6 +335,7 @@ Add displays for:
 - `/vineslam/mapping/corners` - Corner map
 - `/vineslam/mapping/topological` - Topological map
 - `/vineslam/path` - Robot trajectory
+- `/vineslam/lidar_odom/pose` - Standalone LiDAR (ICP) odometry pose, when `vineslam_lidar_odometry_node` is running
 
 ---
 
