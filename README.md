@@ -69,11 +69,11 @@ VineSLAM v2.0.0 represents a complete architectural redesign focused on modulari
 
 ## Table of Contents
 - [Version History](#version-history)
-- [Prototype Status](#prototype-status)
-- [Software Roadmap](#roadmap)
+- [Software Roadmap](#software-roadmap)
 - [Dependencies](#dependencies)
 - [Installation Instructions](#installation-instructions)
 - [Usage](#usage)
+- [Interpreting Results](#interpreting-results)
 - [Project Structure](#project-structure)
 - [Contributors](#contributors)
 - [Acknowledgments](#acknowledgments)
@@ -92,7 +92,7 @@ Below is a list of versions released for this project. Each version has a link t
 
 ---
 
-## Sofware Roadmap
+## Software Roadmap
 The planned milestones and tasks for the project's development. Completed tasks are marked.
 
 - [x] **ROS2 Compatibility**
@@ -170,7 +170,7 @@ Follow these steps to set up the project in your local environment.
 1. **Clone the repository**:
     ```bash
     cd <path_to_ros2_ws>/src
-    git clone https://gitlab.inesctec.pt/agrob/vineslam_stack/vineslam -b master
+    git clone https://gitlab.inesctec.pt/agrob/prototypes/vineslam -b master
     ```
 2. **Compile VineSLAM**:
     ```bash
@@ -196,14 +196,75 @@ Configure your setup by:
 ### Quick Start
 ```bash
 # Launch feature extraction and localization
+# (note: this does NOT include the standalone LiDAR odometry node below)
 ros2 launch vineslam_ros run_vineslam.launch.py
 
 # Or launch individual nodes
 ros2 run vineslam_ros vineslam_feature_extractor_node
 ros2 run vineslam_ros vineslam_localization_node
+
+# Standalone LiDAR (ICP) odometry - independent of the localization node
+ros2 launch vineslam_ros run_lidar_odometry.launch.py
 ```
 
+VineSLAM provides three nodes total — see [`docs/interfaces.md`](./docs/interfaces.md) for the full topic/parameter reference of each:
+- `vineslam_feature_extractor_node` — extracts corner/planar/ground features from raw LiDAR
+- `vineslam_localization_node` — particle filter localization + topological mapping
+- `vineslam_lidar_odometry_node` — ICP-based scan-to-scan LiDAR odometry (standalone)
+
 See [example launch files](./vineslam_ros/launch/) for complete configuration examples.
+
+---
+
+## Interpreting Results
+
+### Is localization healthy?
+`vineslam_localization_node` publishes `/vineslam/localization/current_state` (`std_msgs/String`) on every update, one of:
+
+| Value | Meaning |
+|-------|---------|
+| `VINESLAM_INITIALIZING` | Particle filter not yet initialized (waiting for the configured `localization.initialization_type`) |
+| `VINESLAM_OK` | Pose uncertainty is within bounds |
+| `VINESLAM_ERROR` | Pose uncertainty exceeds the bounds below — treat the current pose estimate as unreliable |
+
+`VINESLAM_ERROR` is triggered when the particle filter's estimated position uncertainty exceeds **0.5 m** (any of x/y/z) or its yaw uncertainty exceeds **20°**. These thresholds are currently hardcoded in `vineslam_localization.h` (`max_pose_uncertainty_xyz_`, `max_pose_uncertainty_yaw_`) — not exposed as ROS parameters, so they cannot be tuned per deployment without recompiling.
+
+### Statistics topics (JSON)
+All `*/stats` topics are `std_msgs/String` carrying a flat JSON object, published on every processing cycle unless noted:
+
+**`/vineslam/features/stats`** (feature extractor):
+```json
+{"corners": 120, "planars": 340, "planars_less_flat": 210, "ground_points": 5200}
+```
+Counts of features extracted from the current LiDAR scan. A sustained drop toward 0 usually means the LiDAR input stopped or the environment is too feature-poor for the current thresholds.
+
+**`/vineslam/localization/stats`** (localization node):
+```json
+{"processed_updates": 42, "successful_updates": 40, "success_rate": 0.952,
+ "last_processing_time_ms": 18.3,
+ "pose_uncertainty": {"x": 0.05, "y": 0.04, "yaw": 0.01},
+ "weight_stats": {"min": 0.001, "max": 0.02, "variance": 0.0003}}
+```
+`pose_uncertainty` is what drives `current_state` above. A low, non-collapsing `weight_stats.variance` alongside a growing `pose_uncertainty` is a sign of particle deprivation / divergence.
+
+**`/vineslam/mapping/stats`** (localization node, only when `mapping.enable_mapping: true`, published every 5s):
+```json
+{"corners": {"processed": 500, "inserted": 80, "updated": 400, "rejected": 20},
+ "planars": {"processed": 1200, "inserted": 150, "updated": 1040, "rejected": 10},
+ "map_queries": {"total": 3000, "failed": 12}}
+```
+A high `rejected` or `failed` ratio suggests the topological/grid map parameters (`topological_map.*`, `grid_map.*`) don't match the actual environment scale.
+
+**`/vineslam/lidar_odom/stats`** (standalone LiDAR odometry node):
+```json
+{"total_frames": 1000, "successful_frames": 987, "failed_frames": 13,
+ "success_rate": 0.987, "avg_rms_error": 0.021, "avg_processing_time_ms": 12.4,
+ "current_corners": 118, "current_planars": 305}
+```
+`avg_rms_error` is the ICP registration residual — a sudden jump usually means a bad frame-to-frame match (fast motion, feature-poor scan, or a wrong initial guess).
+
+### RViz2
+See the displays listed under [Usage](#usage) — `/vineslam/localization/particles` collapsing to a tight cluster is the visual counterpart of low `pose_uncertainty`; a spread-out or bimodal cloud corresponds to `VINESLAM_ERROR` or an unresolved initialization ambiguity.
 
 ---
 

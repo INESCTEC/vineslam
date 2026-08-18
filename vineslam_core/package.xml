@@ -12,7 +12,7 @@
   
   <!-- Maintainer and author information -->
   <maintainer email="andre.s.aguiar@inesctec.pt">André Aguiar</maintainer>
-  <license>GNU GPS v3.0</license>
+  <license>GNU GPL v3.0</license>
   
   <!-- URLs for project information -->
   <url type="website">https://github.com/your-org/vineslam</url>
