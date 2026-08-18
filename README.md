@@ -262,7 +262,7 @@ This prototype was funded and developed under the following projects:
 
 <div align="center">
     <p align="center">
-      <img src="https://scorpion-h2020.eu/wp-content/uploads/2021/03/logo-scorpion-simple.png" width="150" style="margin-right: 50px;"/>
+      <img src="https://scorpion-h2020.eu/wp-content/uploads/2023/03/logo-scorpion-simple.png" width="150" style="margin-right: 50px;"/>
     &nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp; <!-- Espaço entre as imagens -->
       <img src="http://rosin-project.eu/wp-content/uploads/rosin_ack_logo_wide.png" width="150" style="margin-right: 50px;"/>
     &nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp; <!-- Espaço entre as imagens -->
