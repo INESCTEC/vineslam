@@ -37,6 +37,7 @@ set(VINESLAM_CORE_SOURCES
   # missing ICP
   
   # Algorithms - Localization
+  src/algorithms/localization/attitude_estimator.cpp
   src/algorithms/localization/map_interface.cpp
   src/algorithms/localization/particle.cpp
   src/algorithms/localization/particle_filter.cpp
@@ -145,6 +146,10 @@ if(BUILD_TESTING)
     test/test_low_variance_resampling.cpp
   )
   target_link_libraries(test_low_variance_resampling ${PROJECT_NAME})
+  ament_add_gtest(test_attitude_estimator
+    test/test_attitude_estimator.cpp
+  )
+  target_link_libraries(test_attitude_estimator ${PROJECT_NAME})
 endif()
 
 # Generate package

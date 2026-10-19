@@ -134,10 +134,12 @@ Multi-sensor particle filter localization with topological mapping.
 |-------|-------------|-------------|
 | `/vineslam/input/gps` | [geometry_msgs/PoseStamped](https://docs.ros2.org/humble/api/geometry_msgs/msg/PoseStamped.html) | GPS measurements in map frame |
 | `/vineslam/input/odom` | [nav_msgs/Odometry](https://docs.ros2.org/humble/api/nav_msgs/msg/Odometry.html) | Processed odometry data |
+| `/vineslam/imu/attitude` | [geometry_msgs/Vector3Stamped](https://docs.ros2.org/humble/api/geometry_msgs/msg/Vector3Stamped.html) | IMU attitude in `base_frame_id` from the gyro + accelerometer complementary filter: `x` = roll, `y` = pitch [rad, REP-103], `z` unused. Published for every IMU message once the IMU → base TF is available |
 
 #### Transform Frames
 - **Broadcasts**: `base_frame_id` → `world_frame_id` (map)
 - **Listens**: `odom` → `base_frame_id`, `base_frame_id` → `imu_frame_id`, `base_frame_id` → `gps_frame_id`
+- **Requires** `base_frame_id` → IMU message `frame_id` (static) for attitude estimation; without it the attitude estimator stays disabled and a throttled warning is logged
 
 ---
 
@@ -186,6 +188,8 @@ Multi-sensor particle filter localization with topological mapping.
 | `imu.use_gyro` | bool | `true` | Enable gyroscope constraint in the motion model |
 | `imu.use_imu` | bool | `true` | Enable IMU orientation (pitch) measurements |
 | `imu.offset_pitch` | double | `0.0` | Static offset applied to the pitch component of the IMU observation |
+| `imu.attitude_tau` | double | `1.5` | Time constant [s] of the accelerometer correction in the attitude estimator (larger = trust the gyro longer) |
+| `imu.attitude_compensate_centripetal` | bool | `true` | Remove the odometry centripetal acceleration (v · ω, lateral) from the accelerometer before the attitude correction |
 
 ### LiDAR Configuration
 | Parameter | Type | Default | Description |

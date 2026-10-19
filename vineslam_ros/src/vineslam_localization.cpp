@@ -117,6 +117,14 @@ void VineSLAMLocalization::loadParameters()
   this->declare_parameter("imu.offset_pitch", imu_config_.offset_pitch_);
   this->get_parameter("imu.offset_pitch", imu_config_.offset_pitch_);
 
+  this->declare_parameter("imu.attitude_tau", attitude_config_.time_constant_);
+  this->get_parameter("imu.attitude_tau", attitude_config_.time_constant_);
+
+  this->declare_parameter("imu.attitude_compensate_centripetal", attitude_compensate_centripetal_);
+  this->get_parameter("imu.attitude_compensate_centripetal", attitude_compensate_centripetal_);
+
+  attitude_estimator_ = vineslam_core::AttitudeEstimator(attitude_config_);
+
   // ========================================================================
   // LiDAR Measurement Model Configuration
   // ========================================================================
@@ -304,6 +312,7 @@ void VineSLAMLocalization::initializeRosInterface()
   topological_map_publisher_ = this->create_publisher<visualization_msgs::msg::MarkerArray>("vineslam/mapping/topological", config_.queue_size_);
   vineslam_state_publisher_ = this->create_publisher<std_msgs::msg::String>("vineslam/localization/current_state", config_.queue_size_);
   correspondences_publisher_ = this->create_publisher<visualization_msgs::msg::MarkerArray>("vineslam/localization/correspondences", config_.queue_size_);
+  attitude_publisher_ = this->create_publisher<geometry_msgs::msg::Vector3Stamped>("vineslam/imu/attitude", config_.queue_size_);
 
   // Mapping statistics publisher
   if (config_.enable_mapping_)
@@ -614,6 +623,8 @@ void VineSLAMLocalization::initializeFeatureMapper()
 
 void VineSLAMLocalization::imuCallback(const sensor_msgs::msg::Imu::SharedPtr msg)
 {
+  updateAttitude(*msg);
+
   // Extract roll and pitch from quaternion
   tf2::Quaternion quat;
   tf2::fromMsg(msg->orientation, quat);
@@ -668,6 +679,53 @@ void VineSLAMLocalization::imuCallback(const sensor_msgs::msg::Imu::SharedPtr ms
   vineslam_core::IMUMeasurement imu_measurement(static_cast<float>(0), static_cast<float>(-(pitch - imu_config_.offset_pitch_)), imu_msg_enu.header.stamp.sec + imu_msg_enu.header.stamp.nanosec * 1e-9);
   imu_model_->setMeasurement(imu_measurement);
   has_new_imu_data_ = true;
+}
+
+void VineSLAMLocalization::updateAttitude(const sensor_msgs::msg::Imu& msg)
+{
+  if (!has_imu_to_base_)
+  {
+    try
+    {
+      geometry_msgs::msg::TransformStamped tf = tf_buffer_->lookupTransform(core_params_.base_frame_id_, msg.header.frame_id, tf2::TimePointZero);
+      tf2::Quaternion q;
+      tf2::fromMsg(tf.transform.rotation, q);
+      tf2::Matrix3x3 m(q);
+      for (int i = 0; i < 3; ++i)
+      {
+        for (int j = 0; j < 3; ++j)
+        {
+          imu_to_base_(i, j) = m[i][j];
+        }
+      }
+      has_imu_to_base_ = true;
+      RCLCPP_INFO(this->get_logger(), "IMU mounting %s -> %s obtained from TF", msg.header.frame_id.c_str(), core_params_.base_frame_id_.c_str());
+    }
+    catch (const tf2::TransformException& e)
+    {
+      RCLCPP_WARN_THROTTLE(this->get_logger(), *this->get_clock(), 5000, "Attitude estimation disabled: no TF %s -> %s (%s)", msg.header.frame_id.c_str(), core_params_.base_frame_id_.c_str(), e.what());
+      return;
+    }
+  }
+
+  const Eigen::Vector3d gyro = imu_to_base_ * Eigen::Vector3d(msg.angular_velocity.x, msg.angular_velocity.y, msg.angular_velocity.z);
+  const Eigen::Vector3d accel = imu_to_base_ * Eigen::Vector3d(msg.linear_acceleration.x, msg.linear_acceleration.y, msg.linear_acceleration.z);
+  Eigen::Vector3d kinematic_accel = Eigen::Vector3d::Zero();
+  if (attitude_compensate_centripetal_)
+  {
+    kinematic_accel.y() = last_odom_linear_vel_ * last_odom_angular_vel_;
+  }
+
+  const double timestamp = rclcpp::Time(msg.header.stamp).seconds();
+  attitude_estimator_.update(timestamp, gyro, accel, kinematic_accel);
+
+  geometry_msgs::msg::Vector3Stamped attitude_msg;
+  attitude_msg.header.stamp = msg.header.stamp;
+  attitude_msg.header.frame_id = core_params_.base_frame_id_;
+  attitude_msg.vector.x = attitude_estimator_.roll();
+  attitude_msg.vector.y = attitude_estimator_.pitch();
+  attitude_msg.vector.z = 0.0;
+  attitude_publisher_->publish(attitude_msg);
 }
 
 void VineSLAMLocalization::gpsCallback(const sensor_msgs::msg::NavSatFix::SharedPtr msg)
@@ -762,6 +820,9 @@ void VineSLAMLocalization::gpsHeadingCallback(const geometry_msgs::msg::Vector3S
 void VineSLAMLocalization::odomCallback(const nav_msgs::msg::Odometry::SharedPtr msg)
 {
   auto start_time = std::chrono::high_resolution_clock::now();
+
+  last_odom_linear_vel_ = msg->twist.twist.linear.x;
+  last_odom_angular_vel_ = msg->twist.twist.angular.z;
 
   // Initialize odometry origin on first message
   if (init_odom_)

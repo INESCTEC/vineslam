@@ -52,6 +52,7 @@
 #include <pcl/point_cloud.h>
 
 // VineSLAM Core
+#include <vineslam_core/algorithms/localization/attitude_estimator.h>
 #include <vineslam_core/algorithms/localization/particle_filter.h>
 #include <vineslam_core/algorithms/localization/measurement_models/gnss_measurement_model.h>
 #include <vineslam_core/algorithms/localization/measurement_models/imu_measurement_model.h>
@@ -224,6 +225,7 @@ private:
   rclcpp::Publisher<visualization_msgs::msg::MarkerArray>::SharedPtr topological_map_publisher_;  ///< Topological map visualization publisher
   rclcpp::Publisher<std_msgs::msg::String>::SharedPtr vineslam_state_publisher_;                  ///< Localization state publisher based on particles uncertainty - VINESLAM_OK, VINESLAM_ERROR
   rclcpp::Publisher<visualization_msgs::msg::MarkerArray>::SharedPtr correspondences_publisher_;
+  rclcpp::Publisher<geometry_msgs::msg::Vector3Stamped>::SharedPtr attitude_publisher_;  ///< IMU attitude (x = roll, y = pitch) in base frame [rad]
 
   // ============================================================================
   // INTERACTIVE MARKERS
@@ -271,6 +273,14 @@ private:
   float first_imu_roll_ = 0.0f;          ///> Previous angular velocity (X) for integration [rad/s]
   float first_imu_pitch_ = 0.0f;         ///> Previous angular velocity (Z) for integration [rad/s]
   bool has_last_imu_ = false;            ///> Flag indicating first IMU message received
+
+  vineslam_core::AttitudeEstimatorConfig attitude_config_;     ///< Attitude estimator configuration
+  vineslam_core::AttitudeEstimator attitude_estimator_;        ///< Roll/pitch from gyro + accelerometer in base frame
+  bool attitude_compensate_centripetal_ = true;                ///< Remove odometry centripetal acceleration (v * w) from the accelerometer
+  Eigen::Matrix3d imu_to_base_ = Eigen::Matrix3d::Identity();  ///< Rotation from IMU frame to base frame (from TF)
+  bool has_imu_to_base_ = false;                               ///< Whether imu_to_base_ was obtained from TF
+  double last_odom_linear_vel_ = 0.0;                          ///< Latest odometry forward velocity [m/s]
+  double last_odom_angular_vel_ = 0.0;                         ///< Latest odometry yaw rate [rad/s]
 
   std::string map_folder_;  ///> Folder where all map files are stored
 
@@ -365,6 +375,12 @@ private:
    * @param msg IMU message containing orientation, angular velocity, and linear acceleration
    */
   void imuCallback(const sensor_msgs::msg::Imu::SharedPtr msg);
+
+  /**
+   * @brief Rotate an IMU sample to the base frame (via TF) and update the attitude estimator
+   * @param msg IMU message
+   */
+  void updateAttitude(const sensor_msgs::msg::Imu& msg);
 
   /**
    * @brief GNSS position callback

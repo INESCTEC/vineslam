@@ -11,6 +11,10 @@ routine `Updated README`/`Updated gitlab-ci` commits are omitted.
 ## [Unreleased]
 
 ### Added
+- v3 architecture proposal (`docs/architecture/v3_proposal.md`): hybrid particle filter front-end, pose-graph back-end, future trunk landmarks.
+- Ground-truth-free benchmark on the `greenhouse dataset` reference bag: run/evaluation scripts (`scripts/benchmark/`), bag config/launch, RViz profile and v2 baseline results (`the greenhouse dataset set-up`).
+- IMU attitude estimator (roll/pitch from gyro + accelerometer, IMU mounting from TF, centripetal compensation) in `vineslam_localization_node`, published on `/vineslam/imu/attitude`; parameters `imu.attitude_tau` and `imu.attitude_compensate_centripetal`. Does not change the filter yet.
+- First `vineslam_core` unit tests (gtest).
 - IMU gyroscope and external wheel odometry integrated as ICP initial guess in `vineslam_lidar_odometry_node`.
 - `imu.offset_pitch` parameter for out-of-the-box IMU sensor usage without hardware-specific recalibration.
 
@@ -21,6 +25,7 @@ routine `Updated README`/`Updated gitlab-ci` commits are omitted.
 - Launch files brought up to date with current node/parameter names.
 
 ### Fixed
+- Low Variance Resampling kept each particle's parent weight instead of resetting to 1/N, compounding all past likelihoods and collapsing the particle set.
 - Fixed a bug in the Low Variance Resampling algorithm of the particle filter.
 - Added robustness against memory leaks on topological/occupancy map structures.
 - Corrected the `vineslam` metapackage (`CMakeLists.txt`/`package.xml`).
