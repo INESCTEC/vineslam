@@ -64,11 +64,9 @@ void LowVarianceResampling::resample(std::vector<Particle>& particles)
   {
     particles[j] = original_particles[indexes[j]];
 
-    particles[j].previous_pose_ = original_particles[indexes[j]].previous_pose_;
-    particles[j].previous_transform_ = original_particles[indexes[j]].previous_transform_;
-    particles[j].pose_ = original_particles[indexes[j]].pose_;
-    particles[j].transform_ = original_particles[indexes[j]].transform_;
-    particles[j].weight_ = original_particles[indexes[j]].weight_;
+    // After resampling the set represents the posterior by particle density, so weights
+    // must be reset; keeping the parent weight would compound every past likelihood
+    particles[j].weight_ = 1.0f / static_cast<float>(n);
 
     // Update particle ID to maintain uniqueness
     particles[j].id_ = static_cast<int>(j);

@@ -139,12 +139,12 @@ if(BUILD_TESTING)
   # Add linting tests
   ament_lint_auto_find_test_dependencies()
   
-  # Add custom tests if needed
-  # find_package(ament_cmake_gtest REQUIRED)
-  # ament_add_gtest(${PROJECT_NAME}_test
-  #   test/test_basic_functionality.cpp
-  # )
-  # target_link_libraries(${PROJECT_NAME}_test ${PROJECT_NAME})
+  # Unit tests
+  find_package(ament_cmake_gtest REQUIRED)
+  ament_add_gtest(test_low_variance_resampling
+    test/test_low_variance_resampling.cpp
+  )
+  target_link_libraries(test_low_variance_resampling ${PROJECT_NAME})
 endif()
 
 # Generate package
