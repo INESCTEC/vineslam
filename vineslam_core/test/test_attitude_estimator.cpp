@@ -115,5 +115,82 @@ TEST(AttitudeEstimator, ReinitializesAfterLargeGap)
   EXPECT_NEAR(est.roll(), 0.2, kTolRad);
 }
 
+// UM7 on greenhouse dataset: pitch-rate bias in base_link measured at rest
+const Eigen::Vector3d kGyroBias(0.0031, 0.0056, 0.0014);
+
+double steadyStatePitchError(bool estimate_bias)
+{
+  AttitudeEstimatorConfig config;
+  config.estimate_gyro_bias_ = estimate_bias;
+  AttitudeEstimator est(config);
+  double t = 0.0;
+  // 45 s stopped (as at the start of the bag), then 60 s "driving" on level ground
+  for (int i = 0; i < 900; ++i, t += kDt)
+  {
+    est.update(t, kGyroBias, staticAccel(0.0, 0.0), Eigen::Vector3d::Zero(), true);
+  }
+  for (int i = 0; i < 1200; ++i, t += kDt)
+  {
+    est.update(t, kGyroBias, staticAccel(0.0, 0.0), Eigen::Vector3d::Zero(), false);
+  }
+  return est.pitch();
+}
+
+TEST(AttitudeEstimator, GyroBiasCausesSteadyStateTiltError)
+{
+  // Documents the v3 step 3c issue: bias * time_constant = 0.0056 * 1.5 s = 0.48 deg
+  EXPECT_NEAR(steadyStatePitchError(false), 0.0056 * 1.5, 0.1 * 0.0056 * 1.5);
+}
+
+TEST(AttitudeEstimator, GyroBiasLearnedWhileStationaryRemovesTiltError)
+{
+  EXPECT_LT(std::abs(steadyStatePitchError(true)), 0.02 * M_PI / 180.0);
+}
+
+TEST(AttitudeEstimator, GyroBiasEstimateMatchesTrueBias)
+{
+  AttitudeEstimatorConfig config;
+  config.estimate_gyro_bias_ = true;
+  AttitudeEstimator est(config);
+  double t = 0.0;
+  for (int i = 0; i < 200; ++i, t += kDt)
+  {
+    est.update(t, kGyroBias, staticAccel(0.0, 0.0), Eigen::Vector3d::Zero(), true);
+  }
+  EXPECT_EQ(est.gyroBiasSamples(), 200u);
+  EXPECT_LT((est.gyroBias() - kGyroBias).norm(), 1e-9);
+}
+
+TEST(AttitudeEstimator, GyroBiasNotLearnedWhileMovingOrDisabled)
+{
+  AttitudeEstimatorConfig config;
+  config.estimate_gyro_bias_ = true;
+  AttitudeEstimator moving(config);
+  AttitudeEstimator disabled;  // estimate_gyro_bias_ = false by default
+  double t = 0.0;
+  for (int i = 0; i < 100; ++i, t += kDt)
+  {
+    moving.update(t, kGyroBias, staticAccel(0.0, 0.0), Eigen::Vector3d::Zero(), false);
+    disabled.update(t, kGyroBias, staticAccel(0.0, 0.0), Eigen::Vector3d::Zero(), true);
+  }
+  EXPECT_EQ(moving.gyroBiasSamples(), 0u);
+  EXPECT_EQ(disabled.gyroBiasSamples(), 0u);
+  EXPECT_DOUBLE_EQ(disabled.gyroBias().norm(), 0.0);
+}
+
+TEST(AttitudeEstimator, GyroBiasIgnoresRotationReportedAsStationary)
+{
+  // Odometry says "stopped" but the robot is rotating (e.g. lifted, slipping): not a bias sample
+  AttitudeEstimatorConfig config;
+  config.estimate_gyro_bias_ = true;
+  AttitudeEstimator est(config);
+  double t = 0.0;
+  for (int i = 0; i < 100; ++i, t += kDt)
+  {
+    est.update(t, Eigen::Vector3d(0.0, 0.0, 0.3), staticAccel(0.0, 0.0), Eigen::Vector3d::Zero(), true);
+  }
+  EXPECT_EQ(est.gyroBiasSamples(), 0u);
+}
+
 }  // namespace
 }  // namespace vineslam_core

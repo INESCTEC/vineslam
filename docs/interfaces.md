@@ -193,6 +193,8 @@ Multi-sensor particle filter localization with topological mapping.
 | `imu.offset_pitch` | double | `0.0` | Static offset applied to the pitch component of the IMU observation |
 | `imu.attitude_tau` | double | `1.5` | Time constant [s] of the accelerometer correction in the attitude estimator (larger = trust the gyro longer) |
 | `imu.attitude_compensate_centripetal` | bool | `true` | Remove the odometry centripetal acceleration (v · ω, lateral) from the accelerometer before the attitude correction |
+| `imu.gyro_bias_estimation` | bool | `false` | Learn the gyroscope bias while the wheel odometry reports the robot stopped (\|v\|, \|ω\| < 0.01) and remove it in the attitude estimator. Without it a bias b causes a steady roll/pitch error ≈ b · `imu.attitude_tau` |
+| `imu.gyro_bias_correction` | bool | `false` | Use the yaw rate rotated to `base_frame_id` with the IMU TF and with the learned bias removed in the motion model, instead of the raw (NED→ENU swapped) gyro z. Requires `imu.gyro_bias_estimation` |
 
 ### LiDAR Configuration
 | Parameter | Type | Default | Description |

@@ -281,7 +281,10 @@ private:
   Eigen::Matrix3d imu_to_base_ = Eigen::Matrix3d::Identity();  ///< Rotation from IMU frame to base frame (from TF)
   bool has_imu_to_base_ = false;                               ///< Whether imu_to_base_ was obtained from TF
   double last_odom_linear_vel_ = 0.0;                          ///< Latest odometry forward velocity [m/s]
-  double last_odom_angular_vel_ = 0.0;                         ///< Latest odometry yaw rate [rad/s]
+  double last_odom_angular_vel_ = 0.0;
+  bool gyro_bias_correction_ = false;  ///< Use the bias-corrected base_link yaw rate in the motion model
+  double base_yaw_rate_ = 0.0;         ///< Latest bias-corrected yaw rate in base_link [rad/s]
+  bool has_base_yaw_rate_ = false;     ///< Whether base_yaw_rate_ is available (IMU TF found)                         ///< Latest odometry yaw rate [rad/s]
 
   std::vector<std::future<void>> node_write_tasks_;  ///< Background writes of detached topological nodes
 

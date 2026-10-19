@@ -10,10 +10,24 @@ AttitudeEstimator::AttitudeEstimator(const AttitudeEstimatorConfig& config) : co
 {
 }
 
-void AttitudeEstimator::update(double timestamp, const Eigen::Vector3d& gyro, const Eigen::Vector3d& accel, const Eigen::Vector3d& kinematic_accel)
+void AttitudeEstimator::update(double timestamp, const Eigen::Vector3d& raw_gyro, const Eigen::Vector3d& accel, const Eigen::Vector3d& kinematic_accel, bool stationary)
 {
   const Eigen::Vector3d gravity = accel - kinematic_accel;
   const double dt = timestamp - last_timestamp_;
+
+  // Gyro bias: a stationary robot must read zero rate. Running mean over the first samples,
+  // then exponential forgetting to follow slow (thermal) bias changes
+  if (config_.estimate_gyro_bias_ && stationary && raw_gyro.norm() < config_.max_rate_for_gyro_bias_)
+  {
+    ++gyro_bias_samples_;
+    double alpha = 1.0 / static_cast<double>(gyro_bias_samples_);
+    if (initialized_ && dt > 0.0 && dt <= config_.max_dt_)
+    {
+      alpha = std::max(alpha, std::min(1.0, dt / config_.gyro_bias_time_constant_));
+    }
+    gyro_bias_ += alpha * (raw_gyro - gyro_bias_);
+  }
+  const Eigen::Vector3d gyro = config_.estimate_gyro_bias_ ? Eigen::Vector3d(raw_gyro - gyro_bias_) : raw_gyro;
 
   if (!initialized_ || dt <= 0.0 || dt > config_.max_dt_)
   {
@@ -94,6 +108,16 @@ bool AttitudeEstimator::lastSampleCorrected() const
   return last_corrected_;
 }
 
+const Eigen::Vector3d& AttitudeEstimator::gyroBias() const
+{
+  return gyro_bias_;
+}
+
+size_t AttitudeEstimator::gyroBiasSamples() const
+{
+  return gyro_bias_samples_;
+}
+
 void AttitudeEstimator::reset()
 {
   initialized_ = false;
@@ -101,6 +125,8 @@ void AttitudeEstimator::reset()
   last_timestamp_ = 0.0;
   gravity_norm_ = 0.0;
   up_ = Eigen::Vector3d::UnitZ();
+  gyro_bias_ = Eigen::Vector3d::Zero();
+  gyro_bias_samples_ = 0;
 }
 
 }  // namespace vineslam_core

@@ -29,6 +29,15 @@ struct AttitudeEstimatorConfig
 
   /** @brief Max accepted time step [s]; larger gaps re-initialize from the accelerometer */
   double max_dt_ = 0.5;
+
+  /** @brief Estimate the gyroscope bias while the robot is stationary and remove it */
+  bool estimate_gyro_bias_ = false;
+
+  /** @brief Time constant of the gyroscope bias update while stationary [s] */
+  double gyro_bias_time_constant_ = 10.0;
+
+  /** @brief Max raw angular rate norm [rad/s] accepted as "stationary" for the bias update */
+  double max_rate_for_gyro_bias_ = 0.05;
 };
 
 /**
@@ -45,6 +54,11 @@ struct AttitudeEstimatorConfig
  * accelerations (e.g. centripetal v*w from odometry) can be passed to be removed from the
  * specific force before the correction. Yaw is not observable and is not estimated.
  *
+ * With a constant gyroscope bias b the complementary filter has a steady-state tilt error of
+ * about b * time_constant_ (e.g. 0.0056 rad/s * 1.5 s = 0.48 deg on the UM7 of greenhouse dataset).
+ * With estimate_gyro_bias_, the bias is learned while the caller reports the robot as
+ * stationary (it should read zero rate) and subtracted from every sample.
+ *
  * Angles follow REP-103 (roll about x, pitch about y, positive pitch = nose down).
  */
 class AttitudeEstimator
@@ -58,8 +72,9 @@ public:
    * @param gyro Angular rate in the body frame [rad/s]
    * @param accel Specific force in the body frame [m/s^2] (reads +g upwards at rest)
    * @param kinematic_accel Known body-frame acceleration to remove from accel [m/s^2]
+   * @param stationary Whether the robot is known not to move (e.g. from odometry); used to learn the gyro bias
    */
-  void update(double timestamp, const Eigen::Vector3d& gyro, const Eigen::Vector3d& accel, const Eigen::Vector3d& kinematic_accel = Eigen::Vector3d::Zero());
+  void update(double timestamp, const Eigen::Vector3d& gyro, const Eigen::Vector3d& accel, const Eigen::Vector3d& kinematic_accel = Eigen::Vector3d::Zero(), bool stationary = false);
 
   /** @brief Whether at least one sample was processed */
   bool isInitialized() const;
@@ -79,6 +94,12 @@ public:
   /** @brief Whether the last sample was used to correct the attitude */
   bool lastSampleCorrected() const;
 
+  /** @brief Current gyroscope bias estimate in the body frame [rad/s] (zero until learned) */
+  const Eigen::Vector3d& gyroBias() const;
+
+  /** @brief Number of stationary samples used for the gyro bias estimate */
+  size_t gyroBiasSamples() const;
+
   void reset();
 
 private:
@@ -90,6 +111,8 @@ private:
   double last_timestamp_ = 0.0;
   double gravity_norm_ = 0.0;
   Eigen::Vector3d up_ = Eigen::Vector3d::UnitZ();
+  Eigen::Vector3d gyro_bias_ = Eigen::Vector3d::Zero();
+  size_t gyro_bias_samples_ = 0;
 };
 
 }  // namespace vineslam_core

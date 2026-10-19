@@ -143,6 +143,17 @@ void VineSLAMLocalization::loadParameters()
   this->declare_parameter("imu.attitude_compensate_centripetal", attitude_compensate_centripetal_);
   this->get_parameter("imu.attitude_compensate_centripetal", attitude_compensate_centripetal_);
 
+  this->declare_parameter("imu.gyro_bias_estimation", attitude_config_.estimate_gyro_bias_);
+  this->get_parameter("imu.gyro_bias_estimation", attitude_config_.estimate_gyro_bias_);
+
+  this->declare_parameter("imu.gyro_bias_correction", gyro_bias_correction_);
+  this->get_parameter("imu.gyro_bias_correction", gyro_bias_correction_);
+  RCLCPP_INFO(this->get_logger(), "imu.gyro_bias_estimation: %s, imu.gyro_bias_correction (yaw): %s", attitude_config_.estimate_gyro_bias_ ? "true" : "false", gyro_bias_correction_ ? "true" : "false");
+  if (gyro_bias_correction_ && !attitude_config_.estimate_gyro_bias_)
+  {
+    RCLCPP_WARN(this->get_logger(), "imu.gyro_bias_correction needs imu.gyro_bias_estimation: yaw rate will only be rotated to base_link, no bias removed");
+  }
+
   attitude_estimator_ = vineslam_core::AttitudeEstimator(attitude_config_);
 
   // ========================================================================
@@ -669,6 +680,11 @@ void VineSLAMLocalization::imuCallback(const sensor_msgs::msg::Imu::SharedPtr ms
   float wx = static_cast<float>(imu_msg_enu.angular_velocity.x);
   float wy = static_cast<float>(imu_msg_enu.angular_velocity.y);
   float wz = static_cast<float>(imu_msg_enu.angular_velocity.z);
+  if (gyro_bias_correction_ && has_base_yaw_rate_)
+  {
+    // Yaw rate rotated to base_link with the IMU TF and with the estimated bias removed
+    wz = static_cast<float>(base_yaw_rate_);
+  }
 
   if (!has_last_imu_)
   {
@@ -738,8 +754,22 @@ void VineSLAMLocalization::updateAttitude(const sensor_msgs::msg::Imu& msg)
     kinematic_accel.y() = last_odom_linear_vel_ * last_odom_angular_vel_;
   }
 
+  // Stationary per wheel odometry (used to learn the gyro bias)
+  const bool stationary = !init_odom_ && std::abs(last_odom_linear_vel_) < 0.01 && std::abs(last_odom_angular_vel_) < 0.01;
+
   const double timestamp = rclcpp::Time(msg.header.stamp).seconds();
-  attitude_estimator_.update(timestamp, gyro, accel, kinematic_accel);
+  const size_t bias_samples_before = attitude_estimator_.gyroBiasSamples();
+  attitude_estimator_.update(timestamp, gyro, accel, kinematic_accel, stationary);
+
+  // Bias-corrected yaw rate in base_link, for the motion model (imu.gyro_bias_correction)
+  base_yaw_rate_ = gyro.z() - attitude_estimator_.gyroBias().z();
+  has_base_yaw_rate_ = true;
+
+  if (attitude_config_.estimate_gyro_bias_ && bias_samples_before < 20 && attitude_estimator_.gyroBiasSamples() >= 20)
+  {
+    const Eigen::Vector3d& b = attitude_estimator_.gyroBias();
+    RCLCPP_INFO(this->get_logger(), "Gyro bias learned while stationary (base_link): [%.5f, %.5f, %.5f] rad/s", b.x(), b.y(), b.z());
+  }
 
   geometry_msgs::msg::Vector3Stamped attitude_msg;
   attitude_msg.header.stamp = msg.header.stamp;
