@@ -256,6 +256,8 @@ void VineSLAMLocalization::loadParameters()
 
 VineSLAMLocalization::~VineSLAMLocalization()
 {
+  waitForNodeWrites();
+
   if (map_ && config_.enable_mapping_)
   {
     saveMapFiles();
@@ -748,6 +750,58 @@ void VineSLAMLocalization::updateAttitude(const sensor_msgs::msg::Imu& msg)
   attitude_publisher_->publish(attitude_msg);
 }
 
+void VineSLAMLocalization::releaseNodesInBackground(const std::vector<vineslam_core::vertex_t>& nodes_to_delete)
+{
+  // Collect finished writes, reporting failures
+  for (auto it = node_write_tasks_.begin(); it != node_write_tasks_.end();)
+  {
+    if (it->wait_for(std::chrono::seconds(0)) != std::future_status::ready)
+    {
+      ++it;
+      continue;
+    }
+    try
+    {
+      it->get();
+    }
+    catch (const std::exception& e)
+    {
+      RCLCPP_ERROR(this->get_logger(), "Failed to write topological map node to file: %s", e.what());
+    }
+    it = node_write_tasks_.erase(it);
+  }
+
+  if (nodes_to_delete.empty())
+  {
+    return;
+  }
+
+  // Detach on this thread (the map stops referencing these node maps), write/free on a worker
+  auto detached = std::make_shared<std::vector<vineslam_core::TopologicalMap::DetachedNodeMap>>(map_->detachNodes(nodes_to_delete, true));
+  if (detached->empty())
+  {
+    return;
+  }
+  vineslam_core::TopologicalMap* map = map_.get();
+  node_write_tasks_.push_back(std::async(std::launch::async, [map, detached]() { map->writeAndReleaseNodes(*detached); }));
+}
+
+void VineSLAMLocalization::waitForNodeWrites()
+{
+  for (auto& task : node_write_tasks_)
+  {
+    try
+    {
+      task.get();
+    }
+    catch (const std::exception& e)
+    {
+      RCLCPP_ERROR(this->get_logger(), "Failed to write topological map node to file: %s", e.what());
+    }
+  }
+  node_write_tasks_.clear();
+}
+
 void VineSLAMLocalization::gpsCallback(const sensor_msgs::msg::NavSatFix::SharedPtr msg)
 {
   if (!gnss_config_.use_gnss_ || init_odom_)
@@ -879,8 +933,7 @@ void VineSLAMLocalization::odomCallback(const nav_msgs::msg::Odometry::SharedPtr
     // Delete topological nodes far away to the robot
     std::vector<vineslam_core::vertex_t> nodes_to_delete;
     map_->deactivateNodes(particle_filter_->getEstimatedPose(), nodes_to_delete);
-    std::thread deallocate_nodes_th(&vineslam_core::TopologicalMap::deallocateNodes, map_.get(), nodes_to_delete, true);
-    deallocate_nodes_th.detach();
+    releaseNodesInBackground(nodes_to_delete);
 
     // Update and publish timing statistics
     auto end_time = std::chrono::high_resolution_clock::now();

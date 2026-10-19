@@ -5,8 +5,10 @@
 
 #pragma once
 
-#include <vector>
+#include <memory>
 #include <mutex>
+#include <set>
+#include <vector>
 
 #include <vineslam_core/serialization/occupancy_map_parser.h>
 #include <vineslam_core/data_structures/features/feature.h>
@@ -191,6 +193,45 @@ public:
    * @param save_to_file Whether to save node data to file before deallocation
    */
   void deallocateNodes(const std::vector<vertex_t>& nodes_to_delete, bool save_to_file = true);
+
+  /**
+   * @brief Occupancy map of a node removed from the topological map, now owned by the holder
+   */
+  struct DetachedNodeMap
+  {
+    uint32_t index_;                          ///< Node index (file name map_<index>.xml)
+    std::unique_ptr<OccupancyMap> grid_map_;  ///< Node occupancy map
+    bool save_to_file_;                       ///< Whether it must be written before being released
+  };
+
+  /**
+   * @brief Remove nodes' occupancy maps from the topological map (first half of deallocateNodes)
+   *
+   * Must be called from the thread that uses the map. After this call the map no longer
+   * references the returned occupancy maps, so writeAndReleaseNodes() can run on another
+   * thread. Nodes to be saved are marked as having a file and as pending until written;
+   * allocateNodeMapFromFile() refuses to load a node whose write is pending.
+   *
+   * @param nodes_to_delete Nodes to remove (nodes without an occupancy map are skipped)
+   * @param save_to_file Whether the maps must be written to file when released
+   * @return The detached occupancy maps
+   */
+  std::vector<DetachedNodeMap> detachNodes(const std::vector<vertex_t>& nodes_to_delete, bool save_to_file = true);
+
+  /**
+   * @brief Write (if requested) and free detached node maps (second half of deallocateNodes)
+   *
+   * Safe to call from any thread: only touches the detached maps and the pending-write set.
+   *
+   * @param nodes Detached node maps; released on return
+   */
+  void writeAndReleaseNodes(std::vector<DetachedNodeMap>& nodes);
+
+  /**
+   * @brief Whether a detached node is still being written to file
+   * @param index Node index
+   */
+  bool isNodeWritePending(uint32_t index) const;
 
   /**
    * @brief Get node containing a specific point (deprecated method)
@@ -453,6 +494,12 @@ private:
 
   /// @brief Mutex for thread-safe access to temporary grid map
   std::mutex mtx_;
+
+  /// @brief Protects pending_node_writes_
+  mutable std::mutex pending_node_writes_mtx_;
+
+  /// @brief Indices of detached nodes whose file is not yet written
+  std::set<uint32_t> pending_node_writes_;
 };
 
 }  // namespace vineslam_core

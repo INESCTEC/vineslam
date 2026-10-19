@@ -66,6 +66,7 @@
 #include <vineslam_core/params.h>
 
 // Standard Library
+#include <future>
 #include <memory>
 #include <string>
 #include <chrono>
@@ -282,6 +283,8 @@ private:
   double last_odom_linear_vel_ = 0.0;                          ///< Latest odometry forward velocity [m/s]
   double last_odom_angular_vel_ = 0.0;                         ///< Latest odometry yaw rate [rad/s]
 
+  std::vector<std::future<void>> node_write_tasks_;  ///< Background writes of detached topological nodes
+
   std::string map_folder_;  ///> Folder where all map files are stored
 
   vineslam_core::Parameters core_params_;  ///> Core VineSLAM parameters
@@ -381,6 +384,22 @@ private:
    * @param msg IMU message
    */
   void updateAttitude(const sensor_msgs::msg::Imu& msg);
+
+  /**
+   * @brief Detach far-away topological nodes and write/free them on a background task
+   *
+   * Detaching happens on the calling thread, so the background task only touches memory the
+   * map no longer references (no data race with localization/mapping). Also collects
+   * finished tasks and logs write failures.
+   *
+   * @param nodes_to_delete Nodes returned by TopologicalMap::deactivateNodes()
+   */
+  void releaseNodesInBackground(const std::vector<vineslam_core::vertex_t>& nodes_to_delete);
+
+  /**
+   * @brief Block until all background node writes have finished
+   */
+  void waitForNodeWrites();
 
   /**
    * @brief GNSS position callback

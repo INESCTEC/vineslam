@@ -154,6 +154,10 @@ if(BUILD_TESTING)
     test/test_motion_model_attitude.cpp
   )
   target_link_libraries(test_motion_model_attitude ${PROJECT_NAME})
+  ament_add_gtest(test_topological_map_release
+    test/test_topological_map_release.cpp
+  )
+  target_link_libraries(test_topological_map_release ${PROJECT_NAME})
 endif()
 
 # Generate package

@@ -414,40 +414,75 @@ void TopologicalMap::deactivateNodes(const Pose& robot_pose, std::vector<vertex_
 
 void TopologicalMap::deallocateNodes(const std::vector<vertex_t>& nodes_to_delete, bool save_to_file)
 {
-  // Go through every allocated vertex
-  for (size_t i = 0; i < nodes_to_delete.size(); i++)
+  std::vector<DetachedNodeMap> detached = detachNodes(nodes_to_delete, save_to_file);
+  writeAndReleaseNodes(detached);
+}
+
+std::vector<TopologicalMap::DetachedNodeMap> TopologicalMap::detachNodes(const std::vector<vertex_t>& nodes_to_delete, bool save_to_file)
+{
+  std::vector<DetachedNodeMap> detached;
+  for (const auto& node : nodes_to_delete)
   {
-    if (save_to_file)
+    if (map_[node].grid_map_ == nullptr)
     {
-      // Write the map to the corresponding xml file
-      // Create local parameter structure to feed the occupancy grid map
-      Parameters l_params;
-      l_params.grid_map_files_folder_ = params_.grid_map_files_folder_;
-      l_params.gridmap_width_ = map_[nodes_to_delete[i]].grid_map_->width_;
-      l_params.gridmap_lenght_ = map_[nodes_to_delete[i]].grid_map_->lenght_;
-      l_params.gridmap_height_ = map_[nodes_to_delete[i]].grid_map_->height_;
-      l_params.gridmap_origin_x_ = map_[nodes_to_delete[i]].grid_map_->origin_.x_;
-      l_params.gridmap_origin_y_ = map_[nodes_to_delete[i]].grid_map_->origin_.y_;
-      l_params.gridmap_origin_z_ = map_[nodes_to_delete[i]].grid_map_->origin_.z_;
-      l_params.gridmap_resolution_ = map_[nodes_to_delete[i]].grid_map_->resolution_;
-      OccupancyMapWriter mw(l_params, map_[nodes_to_delete[i]].index_);
-      mw.writeToFile(map_[nodes_to_delete[i]].grid_map_, l_params);
-
-      // Save the information that this file was already saved into a file
-      if (std::find(saved_nodes_.begin(), saved_nodes_.end(), map_[nodes_to_delete[i]].index_) == saved_nodes_.end())
-      {
-        saved_nodes_.push_back(map_[nodes_to_delete[i]].index_);
-      }
-
-      // Set the has_file flag
-      map_[nodes_to_delete[i]].has_file_ = true;
+      continue;
     }
 
-    // Free the map memory
-    map_[nodes_to_delete[i]].grid_map_->deallocateAllMem();
-    delete map_[nodes_to_delete[i]].grid_map_;
-    map_[nodes_to_delete[i]].grid_map_ = nullptr;
+    const uint32_t index = map_[node].index_;
+    detached.push_back({ index, std::unique_ptr<OccupancyMap>(map_[node].grid_map_), save_to_file });
+    map_[node].grid_map_ = nullptr;
+
+    if (save_to_file)
+    {
+      if (std::find(saved_nodes_.begin(), saved_nodes_.end(), index) == saved_nodes_.end())
+      {
+        saved_nodes_.push_back(index);
+      }
+      map_[node].has_file_ = true;
+
+      std::lock_guard<std::mutex> lock(pending_node_writes_mtx_);
+      pending_node_writes_.insert(index);
+    }
   }
+  return detached;
+}
+
+void TopologicalMap::writeAndReleaseNodes(std::vector<DetachedNodeMap>& nodes)
+{
+  for (auto& node : nodes)
+  {
+    if (node.save_to_file_)
+    {
+      // Create local parameter structure to feed the occupancy grid map writer
+      Parameters l_params;
+      l_params.grid_map_files_folder_ = params_.grid_map_files_folder_;
+      l_params.gridmap_width_ = node.grid_map_->width_;
+      l_params.gridmap_lenght_ = node.grid_map_->lenght_;
+      l_params.gridmap_height_ = node.grid_map_->height_;
+      l_params.gridmap_origin_x_ = node.grid_map_->origin_.x_;
+      l_params.gridmap_origin_y_ = node.grid_map_->origin_.y_;
+      l_params.gridmap_origin_z_ = node.grid_map_->origin_.z_;
+      l_params.gridmap_resolution_ = node.grid_map_->resolution_;
+      OccupancyMapWriter mw(l_params, node.index_);
+      mw.writeToFile(node.grid_map_.get(), l_params);
+    }
+
+    node.grid_map_->deallocateAllMem();
+    node.grid_map_.reset();
+
+    if (node.save_to_file_)
+    {
+      std::lock_guard<std::mutex> lock(pending_node_writes_mtx_);
+      pending_node_writes_.erase(node.index_);
+    }
+  }
+  nodes.clear();
+}
+
+bool TopologicalMap::isNodeWritePending(uint32_t index) const
+{
+  std::lock_guard<std::mutex> lock(pending_node_writes_mtx_);
+  return pending_node_writes_.count(index) > 0;
 }
 
 void TopologicalMap::allocateNodeMap(const vertex_t& node)
@@ -473,6 +508,12 @@ void TopologicalMap::allocateNodeMap(const vertex_t& node)
 
 bool TopologicalMap::allocateNodeMapFromFile(const vertex_t& node)
 {
+  // The node's file is still being written by writeAndReleaseNodes(): try again later
+  if (isNodeWritePending(map_[node].index_))
+  {
+    return false;
+  }
+
   // Load file to an occupancy grid map structure
   Parameters l_params;
   l_params.map_input_file_ = params_.grid_map_files_folder_ + "map_" + std::to_string(map_[node].index_) + ".xml";
