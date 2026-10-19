@@ -150,6 +150,10 @@ if(BUILD_TESTING)
     test/test_attitude_estimator.cpp
   )
   target_link_libraries(test_attitude_estimator ${PROJECT_NAME})
+  ament_add_gtest(test_motion_model_attitude
+    test/test_motion_model_attitude.cpp
+  )
+  target_link_libraries(test_motion_model_attitude ${PROJECT_NAME})
 endif()
 
 # Generate package

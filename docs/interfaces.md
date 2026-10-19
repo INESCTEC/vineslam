@@ -171,6 +171,9 @@ Multi-sensor particle filter localization with topological mapping.
 | `motion_model.sigma_zz` | double | `0.01` | Fixed Z noise, not proportional to translation (for rough terrain) |
 | `motion_model.sigma_roll` | double | `0.005` | Roll noise per unit translation |
 | `motion_model.sigma_pitch` | double | `0.005` | Pitch noise per unit translation |
+| `motion_model.type` | string | `"2d"` | Motion model: `"2d"` (v2 behaviour) or `"2d_imu_attitude"` (roll/pitch of every particle set to the IMU attitude estimate plus `sigma_attitude` noise instead of random-walking; z follows the slope; requires the IMU → base TF) |
+| `motion_model.sigma_attitude` | double | `0.01` | `2d_imu_attitude` only: std dev of roll/pitch around the IMU attitude [rad] |
+| `motion_model.sigma_z_per_m` | double | `0.02` | `2d_imu_attitude` only: std dev of z noise per meter travelled [m/m] |
 
 ### GNSS Configuration
 | Parameter | Type | Default | Description |

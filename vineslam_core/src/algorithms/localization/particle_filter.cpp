@@ -40,6 +40,7 @@ void ParticleFilter::predict(const Pose& odometry_increment)
   switch (config_.motion_model_type_)
   {
     case MotionModelType::ODOMETRY_2D:
+    case MotionModelType::ODOMETRY_2D_IMU_ATTITUDE:  // no attitude given: plain 2D model
       if (motion_model_2d_)
       {
         motion_model_2d_->applyMotionModel(odometry_increment, particles_);
@@ -54,6 +55,24 @@ void ParticleFilter::predict(const Pose& odometry_increment)
       break;
   }
 
+  motion_step_count_++;
+}
+
+void ParticleFilter::predict(const Pose& odometry_increment, float roll, float pitch)
+{
+  if (config_.motion_model_type_ != MotionModelType::ODOMETRY_2D_IMU_ATTITUDE)
+  {
+    predict(odometry_increment);
+    return;
+  }
+
+  if (!initialized_)
+  {
+    std::cerr << "ParticleFilter::predict() called but filter not initialized!" << std::endl;
+    return;
+  }
+
+  motion_model_2d_->applyMotionModelWithAttitude(odometry_increment, roll, pitch, particles_);
   motion_step_count_++;
 }
 

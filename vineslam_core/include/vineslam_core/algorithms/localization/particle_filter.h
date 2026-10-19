@@ -29,8 +29,9 @@ class MeasurementModelBase;
  */
 enum class MotionModelType
 {
-  ODOMETRY_2D,  ///< 2D odometry (x, y, yaw) with 3DOF noise
-  ODOMETRY_3D   ///< Full 3DOF odometry
+  ODOMETRY_2D,               ///< 2D odometry (x, y, yaw) with 3DOF noise
+  ODOMETRY_3D,               ///< Full 3DOF odometry
+  ODOMETRY_2D_IMU_ATTITUDE,  ///< 2D odometry (x, y, yaw) with roll/pitch set by the IMU attitude
 };
 
 /**
@@ -155,6 +156,19 @@ public:
    * @param odometry_increment Odometry measurement since last update
    */
   void predict(const Pose& odometry_increment);
+
+  /**
+   * @brief Predict step with roll/pitch observed by the IMU
+   *
+   * With MotionModelType::ODOMETRY_2D_IMU_ATTITUDE, roll/pitch of every particle are set to
+   * the given attitude (see OdometryMotionModel2D::applyMotionModelWithAttitude). With any
+   * other motion model type the attitude is ignored and this is equivalent to predict().
+   *
+   * @param odometry_increment Odometry measurement since last update
+   * @param roll IMU roll [rad]
+   * @param pitch IMU pitch [rad]
+   */
+  void predict(const Pose& odometry_increment, float roll, float pitch);
 
   /**
    * @brief Update step: apply measurement models and resample if needed

@@ -85,6 +85,26 @@ void VineSLAMLocalization::loadParameters()
   this->declare_parameter("motion_model.sigma_pitch", pf_config_.motion_2d_config_.sigma_pitch_);
   this->get_parameter("motion_model.sigma_pitch", pf_config_.motion_2d_config_.sigma_pitch_);
 
+  // Motion model type: "2d" (v2 behaviour) or "2d_imu_attitude" (roll/pitch set by the IMU attitude estimator)
+  std::string motion_model_type = "2d";
+  this->declare_parameter("motion_model.type", motion_model_type);
+  this->get_parameter("motion_model.type", motion_model_type);
+  if (motion_model_type == "2d_imu_attitude")
+  {
+    pf_config_.motion_model_type_ = vineslam_core::MotionModelType::ODOMETRY_2D_IMU_ATTITUDE;
+  }
+  else if (motion_model_type != "2d")
+  {
+    RCLCPP_ERROR(this->get_logger(), "Unknown motion_model.type '%s' (valid: '2d', '2d_imu_attitude'); using '2d'", motion_model_type.c_str());
+  }
+  RCLCPP_INFO(this->get_logger(), "motion_model.type: %s", pf_config_.motion_model_type_ == vineslam_core::MotionModelType::ODOMETRY_2D_IMU_ATTITUDE ? "2d_imu_attitude" : "2d");
+
+  this->declare_parameter("motion_model.sigma_attitude", pf_config_.motion_2d_config_.sigma_attitude_);
+  this->get_parameter("motion_model.sigma_attitude", pf_config_.motion_2d_config_.sigma_attitude_);
+
+  this->declare_parameter("motion_model.sigma_z_per_m", pf_config_.motion_2d_config_.sigma_z_per_m_);
+  this->get_parameter("motion_model.sigma_z_per_m", pf_config_.motion_2d_config_.sigma_z_per_m_);
+
   // GNSS configuration
   this->declare_parameter("gnss.datum_latitude", gnss_config_.datum_latitude_);
   this->get_parameter("gnss.datum_latitude", gnss_config_.datum_latitude_);
@@ -937,6 +957,12 @@ void VineSLAMLocalization::groundPlaneCallback(const sensor_msgs::msg::PointClou
 void VineSLAMLocalization::initializeParticleFilterAtOrigin()
 {
   vineslam_core::Pose initial_pose(0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f);
+  if (pf_config_.motion_model_type_ == vineslam_core::MotionModelType::ODOMETRY_2D_IMU_ATTITUDE && attitude_estimator_.isInitialized())
+  {
+    initial_pose.R_ = static_cast<float>(attitude_estimator_.roll());
+    initial_pose.P_ = static_cast<float>(attitude_estimator_.pitch());
+    RCLCPP_INFO(this->get_logger(), "Initial roll/pitch from IMU attitude: %.2f / %.2f deg", initial_pose.R_ * 180.0 / M_PI, initial_pose.P_ * 180.0 / M_PI);
+  }
 
   particle_filter_ = std::make_unique<vineslam_core::ParticleFilter>(pf_config_);
   particle_filter_->initialize(initial_pose);
@@ -1053,7 +1079,22 @@ void VineSLAMLocalization::performLocalizationUpdate(vineslam_core::Pose current
     accumulated_gyro_yaw_ = 0.0f;
   }
   // ===== PREDICT STEP =====
-  particle_filter_->predict(odom_increment);
+  if (pf_config_.motion_model_type_ == vineslam_core::MotionModelType::ODOMETRY_2D_IMU_ATTITUDE)
+  {
+    if (attitude_estimator_.isInitialized())
+    {
+      particle_filter_->predict(odom_increment, static_cast<float>(attitude_estimator_.roll()), static_cast<float>(attitude_estimator_.pitch()));
+    }
+    else
+    {
+      RCLCPP_WARN_THROTTLE(this->get_logger(), *this->get_clock(), 5000, "motion_model.type is 2d_imu_attitude but no IMU attitude is available yet (IMU data / IMU TF missing?): using the plain 2D model");
+      particle_filter_->predict(odom_increment);
+    }
+  }
+  else
+  {
+    particle_filter_->predict(odom_increment);
+  }
   // ===== CLEAR AND ADD MEASUREMENT MODELS =====
   particle_filter_->clearMeasurementModels();
   // Add IMU measurement model

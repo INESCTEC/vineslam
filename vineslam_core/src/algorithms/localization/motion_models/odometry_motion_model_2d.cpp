@@ -61,6 +61,34 @@ void OdometryMotionModel2D::applyMotionModel(const Pose& odometry_increment, Par
   particle.applyTransformIncrement(combined_increment, true);
 }
 
+void OdometryMotionModel2D::applyMotionModelWithAttitude(const Pose& odometry_increment, float roll, float pitch, std::vector<Particle>& particles)
+{
+  float translation_dist, rotation_magnitude;
+  computeMotionMetrics(odometry_increment, translation_dist, rotation_magnitude);
+
+  for (auto& particle : particles)
+  {
+    const Pose noise = generateNoisePose(translation_dist, rotation_magnitude);
+
+    // Body-frame translation (+ noise), applied with the new attitude and the current yaw
+    Pose new_pose(0.0f, 0.0f, 0.0f, roll + sampleGaussian(config_.sigma_attitude_), pitch + sampleGaussian(config_.sigma_attitude_), particle.pose_.Y_);
+    std::array<float, 9> R;
+    new_pose.toRotMatrix(R);
+    const float dx = odometry_increment.x_ + noise.x_;
+    const float dy = odometry_increment.y_ + noise.y_;
+
+    particle.storePreviousState();
+    new_pose.x_ = particle.pose_.x_ + R[0] * dx + R[1] * dy;
+    new_pose.y_ = particle.pose_.y_ + R[3] * dx + R[4] * dy;
+    new_pose.z_ = particle.pose_.z_ + R[6] * dx + R[7] * dy + sampleGaussian(config_.sigma_z_per_m_ * translation_dist);
+    new_pose.Y_ = particle.pose_.Y_ + odometry_increment.Y_ + noise.Y_;
+    new_pose.normalize();
+
+    particle.pose_ = new_pose;
+    particle.updateTransform();
+  }
+}
+
 void OdometryMotionModel2D::updateConfig(const OdometryMotionModel2DConfig& config)
 {
   config_ = config;

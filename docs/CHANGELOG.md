@@ -15,6 +15,7 @@ routine `Updated README`/`Updated gitlab-ci` commits are omitted.
 - Ground-truth-free benchmark on the `greenhouse dataset` reference bag: run/evaluation scripts (`scripts/benchmark/`), bag config/launch, RViz profile and v2 baseline results (`the greenhouse dataset set-up`).
 - IMU attitude estimator (roll/pitch from gyro + accelerometer, IMU mounting from TF, centripetal compensation) in `vineslam_localization_node`, published on `/vineslam/imu/attitude`; parameters `imu.attitude_tau` and `imu.attitude_compensate_centripetal`. Does not change the filter yet.
 - First `vineslam_core` unit tests (gtest).
+- `motion_model.type: "2d_imu_attitude"`: roll/pitch of the particles set by the IMU attitude estimate instead of random-walking, z following slopes, z noise proportional to distance (parameters `motion_model.sigma_attitude`, `motion_model.sigma_z_per_m`). Default remains `"2d"`. On greenhouse dataset (first 300 s) roll/pitch error p95 drops from ~35° to ~1°.
 - IMU gyroscope and external wheel odometry integrated as ICP initial guess in `vineslam_lidar_odometry_node`.
 - `imu.offset_pitch` parameter for out-of-the-box IMU sensor usage without hardware-specific recalibration.
 
