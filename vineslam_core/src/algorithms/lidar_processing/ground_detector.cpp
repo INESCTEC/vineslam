@@ -145,7 +145,9 @@ void GroundDetector::extractFlatGroundPoints(const RangeImage& range_image, std:
       float vertical_angle = calculateVerticalAngle(lower_pt, upper_pt);
 
       // Check flat ground criteria with height threshold
-      if (vertical_angle <= config_.ground_angle_threshold_ && passesHeightThreshold(lower_pt, config_.ground_height_threshold_) && passesHeightThreshold(upper_pt, config_.ground_height_threshold_))
+      // |angle|: a negative slope (e.g. the lower beam on an obstacle edge and the upper beam
+      // on the floor behind it) is not flat ground either
+      if (std::abs(vertical_angle) <= config_.ground_angle_threshold_ && passesHeightThreshold(lower_pt, config_.ground_height_threshold_) && passesHeightThreshold(upper_pt, config_.ground_height_threshold_))
       {
         temp_ground_points.push_back(lower_pt);
         temp_ground_points.push_back(upper_pt);
@@ -302,7 +304,7 @@ void GroundDetector::extractGroundPoints(const RangeImage& range_image, std::vec
       float vertical_angle = calculateVerticalAngle(lower_pt, upper_pt);
 
       // Check general ground criteria
-      if (vertical_angle <= config_.ground_angle_threshold_)
+      if (std::abs(vertical_angle) <= config_.ground_angle_threshold_)
       {
         ground_points.push_back(lower_pt);
         ground_points.push_back(upper_pt);
@@ -404,7 +406,13 @@ float GroundDetector::calculateVerticalAngle(const Point& lower_pt, const Point&
 
 bool GroundDetector::passesHeightThreshold(const Point& point, float sensor_height) const
 {
-  return std::abs(point.z_) > (-sensor_height / 2.0f);
+  // Disabled when the sensor height is not configured (<= 0); otherwise ground points must lie
+  // more than half the sensor height below the sensor (points are in the sensor frame)
+  if (sensor_height <= 0.0f)
+  {
+    return true;
+  }
+  return point.z_ < -sensor_height / 2.0f;
 }
 
 }  // namespace vineslam_core

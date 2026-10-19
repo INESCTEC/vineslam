@@ -158,6 +158,10 @@ if(BUILD_TESTING)
     test/test_topological_map_release.cpp
   )
   target_link_libraries(test_topological_map_release ${PROJECT_NAME})
+  ament_add_gtest(test_ground_detector
+    test/test_ground_detector.cpp
+  )
+  target_link_libraries(test_ground_detector ${PROJECT_NAME})
 endif()
 
 # Generate package

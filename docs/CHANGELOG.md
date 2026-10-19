@@ -26,6 +26,7 @@ routine `Updated README`/`Updated gitlab-ci` commits are omitted.
 - Launch files brought up to date with current node/parameter names.
 
 ### Fixed
+- Ground detector accepted descending ring pairs (signed angle test), e.g. an obstacle edge followed by the floor behind it; the ground height filter was a tautology (`abs(z) > -h/2`). The height filter now requires ground points to be more than half the configured sensor height below the sensor and stays disabled by default (`ground_height_threshold_ = 0`).
 - Data race in `vineslam_localization_node`: far topological nodes were written to file and freed on a detached thread while the main thread kept reading them. Nodes are now detached from the map on the main thread and only written/freed in the background; shutdown waits for pending writes, and a node is not reloaded from a file still being written.
 - Low Variance Resampling kept each particle's parent weight instead of resetting to 1/N, compounding all past likelihoods and collapsing the particle set.
 - Fixed a bug in the Low Variance Resampling algorithm of the particle filter.

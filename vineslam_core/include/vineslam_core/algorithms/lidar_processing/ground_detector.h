@@ -37,7 +37,8 @@ struct GroundDetectorConfig
   /// @brief Minimum area for valid ground plane
   float min_ground_area_ = 0.0f;
 
-  /// @brief Height threshold for ground point filtering
+  /// @brief Sensor height above ground [m] for ground point filtering: ground points must be more
+  /// than half of it below the sensor. 0 disables the filter (default)
   float ground_height_threshold_ = 0.0f;
 
   /// @brief Use flat ground detection (stricter criteria)
@@ -195,9 +196,9 @@ private:
 
   /**
    * @brief Check if point passes height threshold test
-   * @param point Point to check
-   * @param sensor_height Height of sensor above ground
-   * @return True if point is valid ground point
+   * @param point Point to check (sensor frame)
+   * @param sensor_height Height of sensor above ground; <= 0 disables the test
+   * @return True if the test is disabled or the point is more than sensor_height / 2 below the sensor
    */
   bool passesHeightThreshold(const Point& point, float sensor_height) const;
 
