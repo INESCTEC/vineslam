@@ -32,6 +32,7 @@ set(VINESLAM_CORE_SOURCES
   src/algorithms/lidar_processing/plane_segmentor.cpp
   src/algorithms/lidar_processing/feature_extractor.cpp
   src/algorithms/lidar_processing/lidar_processor.cpp
+  src/algorithms/lidar_processing/point_time.cpp
 
   # Algorithms - LiDAR Odometry
   # missing ICP
@@ -162,6 +163,10 @@ if(BUILD_TESTING)
     test/test_ground_detector.cpp
   )
   target_link_libraries(test_ground_detector ${PROJECT_NAME})
+  ament_add_gtest(test_point_time
+    test/test_point_time.cpp
+  )
+  target_link_libraries(test_point_time ${PROJECT_NAME})
 endif()
 
 # Generate package
