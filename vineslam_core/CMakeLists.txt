@@ -32,6 +32,7 @@ set(VINESLAM_CORE_SOURCES
   src/algorithms/lidar_processing/plane_segmentor.cpp
   src/algorithms/lidar_processing/feature_extractor.cpp
   src/algorithms/lidar_processing/lidar_processor.cpp
+  src/algorithms/lidar_processing/deskewer.cpp
   src/algorithms/lidar_processing/point_time.cpp
 
   # Algorithms - LiDAR Odometry
@@ -167,6 +168,10 @@ if(BUILD_TESTING)
     test/test_point_time.cpp
   )
   target_link_libraries(test_point_time ${PROJECT_NAME})
+  ament_add_gtest(test_deskewer
+    test/test_deskewer.cpp
+  )
+  target_link_libraries(test_deskewer ${PROJECT_NAME})
 endif()
 
 # Generate package
