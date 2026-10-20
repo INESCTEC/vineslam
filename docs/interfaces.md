@@ -20,6 +20,8 @@ Processes raw LiDAR point clouds and extracts geometric features.
 | Topic | Message Type | Description |
 |-------|-------------|-------------|
 | `/lidar_points` | [sensor_msgs/PointCloud2](https://docs.ros2.org/humble/api/sensor_msgs/msg/PointCloud2.html) | Raw LiDAR point cloud |
+| `imu/data` | [sensor_msgs/Imu](https://docs.ros2.org/humble/api/sensor_msgs/msg/Imu.html) | Only with `lidar.deskew`: angular velocity for motion compensation (rotated to `base_frame_id` with the IMU TF, gyro bias learned while the odometry reports the robot stopped). Optional |
+| `odom` | [nav_msgs/Odometry](https://docs.ros2.org/humble/api/nav_msgs/msg/Odometry.html) | Only with `lidar.deskew`: linear velocity, and yaw rate when there is no recent IMU. Optional |
 
 #### Published Topics
 | Topic | Message Type | Description |
@@ -28,10 +30,10 @@ Processes raw LiDAR point clouds and extracts geometric features.
 | `/vineslam/features/planars` | [sensor_msgs/PointCloud2](https://docs.ros2.org/humble/api/sensor_msgs/msg/PointCloud2.html) | Flat planar features |
 | `/vineslam/features/planars_less_flat` | [sensor_msgs/PointCloud2](https://docs.ros2.org/humble/api/sensor_msgs/msg/PointCloud2.html) | Less flat planar features |
 | `/vineslam/features/ground_plane` | [sensor_msgs/PointCloud2](https://docs.ros2.org/humble/api/sensor_msgs/msg/PointCloud2.html) | Ground plane points |
-| `/vineslam/features/stats` | [std_msgs/String](https://docs.ros2.org/humble/api/std_msgs/msg/String.html) | Feature extraction statistics |
+| `/vineslam/features/stats` | [std_msgs/String](https://docs.ros2.org/humble/api/std_msgs/msg/String.html) | Feature extraction statistics (JSON); `deskew` reports the motion sources and point-time source used for the scan, or `disabled` |
 
 #### Transform Frames
-- **Listens**: `base_link` → `lidar_frame_id`
+- **Listens**: `base_link` → `lidar_frame_id`; with `lidar.deskew` also `base_link` → IMU message `frame_id` (the IMU is skipped with a warning if missing)
 
 #### Parameters
 | Parameter | Type | Default | Description |
@@ -43,6 +45,13 @@ Processes raw LiDAR point clouds and extracts geometric features.
 | `robot_dimensions.x` | double | `1.0` | Robot dimension in x (meters) |
 | `robot_dimensions.y` | double | `1.0` | Robot dimension in y (meters) |
 | `robot_dimensions.z` | double | `1.0` | Robot dimension in z (meters) |
+| `lidar.deskew` | bool | `false` | Compensate the robot motion during each scan. Uses whatever is available and recent (bias-corrected gyro, odometry yaw rate without IMU, odometry linear velocity); with none the scan is used as received and a throttled warning is logged |
+| `lidar.point_time_field` | string | `"auto"` | Per-point time field: a field name, `"auto"` (tries `time`, `t`, `timestamp`, `time_stamp`, `offset_time`, `time_offset`), or `"azimuth"` to estimate times from the azimuth (spinning LiDARs) |
+| `lidar.point_time_unit` | string | `"auto"` | `"auto"` (float field: s, integer field: ns), `"s"`, `"ms"`, `"us"`, `"ns"` |
+| `lidar.point_time_reference` | string | `"auto"` | `"auto"` (absolute if epoch-like), `"relative"` (offset from the cloud stamp), `"absolute"` |
+| `lidar.scan_period` | double | `0.1` | Revolution period [s], azimuth estimate only |
+| `lidar.rotation_direction` | string | `"cw"` | Spin direction seen from above (`"cw"`, `"ccw"`), azimuth estimate only (Velodyne: `"cw"`) |
+| `lidar.stamp_at_scan_end` | bool | `true` | Whether the cloud stamp is the end (true) or start of the scan, azimuth estimate only |
 
 ---
 

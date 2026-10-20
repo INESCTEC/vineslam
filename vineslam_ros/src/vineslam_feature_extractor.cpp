@@ -2,6 +2,11 @@
 
 #include <sensor_msgs/point_cloud2_iterator.hpp>
 #include <tf2/exceptions.h>
+#include <tf2/LinearMath/Matrix3x3.h>
+#include <tf2/LinearMath/Quaternion.h>
+
+#include <cmath>
+#include <map>
 
 namespace vineslam_ros
 {
@@ -48,6 +53,30 @@ void VineSLAMFeatureExtractor::loadParameters()
   this->declare_parameter("robot_dimensions.z", 1.0);
   this->get_parameter("robot_dimensions.z", core_params_.robot_dim_z_);
 
+  // Deskewing (motion compensation during the scan)
+  this->declare_parameter("lidar.deskew", deskew_enabled_);
+  this->get_parameter("lidar.deskew", deskew_enabled_);
+  this->declare_parameter("lidar.point_time_field", point_time_field_);
+  this->get_parameter("lidar.point_time_field", point_time_field_);
+  this->declare_parameter("lidar.point_time_unit", point_time_unit_);
+  this->get_parameter("lidar.point_time_unit", point_time_unit_);
+  this->declare_parameter("lidar.point_time_reference", point_time_reference_);
+  this->get_parameter("lidar.point_time_reference", point_time_reference_);
+  this->declare_parameter("lidar.scan_period", scan_period_);
+  this->get_parameter("lidar.scan_period", scan_period_);
+  std::string rotation_direction = rotation_clockwise_ ? "cw" : "ccw";
+  this->declare_parameter("lidar.rotation_direction", rotation_direction);
+  this->get_parameter("lidar.rotation_direction", rotation_direction);
+  rotation_clockwise_ = (rotation_direction != "ccw");
+  this->declare_parameter("lidar.stamp_at_scan_end", stamp_at_scan_end_);
+  this->get_parameter("lidar.stamp_at_scan_end", stamp_at_scan_end_);
+  RCLCPP_INFO(this->get_logger(), "lidar.deskew: %s (point time field: %s, unit: %s, reference: %s; azimuth fallback: period %.3f s, %s, stamp at scan %s)", deskew_enabled_ ? "true" : "false", point_time_field_.c_str(), point_time_unit_.c_str(),
+              point_time_reference_.c_str(), scan_period_, rotation_clockwise_ ? "cw" : "ccw", stamp_at_scan_end_ ? "end" : "start");
+
+  vineslam_core::AttitudeEstimatorConfig bias_config;
+  bias_config.estimate_gyro_bias_ = true;
+  gyro_bias_estimator_ = vineslam_core::AttitudeEstimator(bias_config);
+
   // Enable LiDAR features by default  // TODO (André Aguiar): this should go to the parameters
   core_params_.use_lidar_features_ = true;
   core_params_.use_ground_plane_ = true;
@@ -71,6 +100,24 @@ void VineSLAMFeatureExtractor::initializeRosInterface()
   initializeLidarToBaseTransform();
 
   // Create subscriber
+  if (deskew_enabled_)
+  {
+    // Optional motion sources for the deskewer; whatever is available is used
+    imu_subscriber_ = this->create_subscription<sensor_msgs::msg::Imu>("imu/data", rclcpp::SensorDataQoS(), std::bind(&VineSLAMFeatureExtractor::imuCallback, this, std::placeholders::_1));
+    odom_subscriber_ = this->create_subscription<nav_msgs::msg::Odometry>("odom", config_.queue_size_, std::bind(&VineSLAMFeatureExtractor::odomCallback, this, std::placeholders::_1));
+
+    Eigen::Isometry3d base_to_lidar = Eigen::Isometry3d::Identity();
+    for (int i = 0; i < 3; ++i)
+    {
+      for (int j = 0; j < 3; ++j)
+      {
+        base_to_lidar.linear()(i, j) = lidar_to_base_tf_.R_array_[3 * i + j];
+      }
+      base_to_lidar.translation()(i) = lidar_to_base_tf_.t_array_[i];
+    }
+    deskewer_.setBaseToSensor(base_to_lidar);
+  }
+
   lidar_subscriber_ = this->create_subscription<sensor_msgs::msg::PointCloud2>("lidar_points", config_.queue_size_, std::bind(&VineSLAMFeatureExtractor::pointCloudCallback, this, std::placeholders::_1));
 
   // Create publishers
@@ -110,7 +157,7 @@ void VineSLAMFeatureExtractor::pointCloudCallback(const sensor_msgs::msg::PointC
 
   // Convert ROS2 PointCloud2 to internal format
   std::vector<vineslam_core::Point> points;
-  if (!convertPointCloud(msg, points))
+  if (!(deskew_enabled_ ? convertAndDeskewPointCloud(msg, points) : convertPointCloud(msg, points)))
   {
     RCLCPP_WARN(this->get_logger(), "Failed to convert point cloud");
     return;
@@ -173,7 +220,8 @@ void VineSLAMFeatureExtractor::pointCloudCallback(const sensor_msgs::msg::PointC
   json << "\"corners\": " << corners.size() << ", ";
   json << "\"planars\": " << planars.size() << ", ";
   json << "\"planars_less_flat\": " << planars_less_flat.size() << ", ";
-  json << "\"ground_points\": " << ground_plane.points_.size();
+  json << "\"ground_points\": " << ground_plane.points_.size() << ", ";
+  json << "\"deskew\": \"" << deskew_status_ << "\"";
   json << "}";
 
   std_msgs::msg::String stats_msg;
@@ -210,6 +258,155 @@ bool VineSLAMFeatureExtractor::convertPointCloud(const sensor_msgs::msg::PointCl
     RCLCPP_ERROR(this->get_logger(), "Error converting point cloud: %s", e.what());
     return false;
   }
+}
+
+bool VineSLAMFeatureExtractor::convertAndDeskewPointCloud(const sensor_msgs::msg::PointCloud2::SharedPtr msg, std::vector<vineslam_core::Point>& points)
+{
+  std::vector<vineslam_core::PointFieldInfo> fields;
+  for (const auto& f : msg->fields)
+  {
+    fields.push_back({ f.name, f.offset, f.datatype });
+  }
+  const size_t n = static_cast<size_t>(msg->width) * msg->height;
+  vineslam_core::PointFieldInfo fx, fy, fz;
+  std::vector<double> x, y, z;
+  if (!vineslam_core::selectPointTimeField(fields, "x", fx) || !vineslam_core::selectPointTimeField(fields, "y", fy) || !vineslam_core::selectPointTimeField(fields, "z", fz) ||
+      !vineslam_core::readScalarField(msg->data.data(), msg->data.size(), n, msg->point_step, fx, msg->is_bigendian, x) || !vineslam_core::readScalarField(msg->data.data(), msg->data.size(), n, msg->point_step, fy, msg->is_bigendian, y) ||
+      !vineslam_core::readScalarField(msg->data.data(), msg->data.size(), n, msg->point_step, fz, msg->is_bigendian, z))
+  {
+    RCLCPP_ERROR_THROTTLE(this->get_logger(), *this->get_clock(), 5000, "Cannot read x/y/z from the point cloud (%zu points, point_step %u)", n, msg->point_step);
+    return false;
+  }
+
+  // Points as received (invalid ones included: they keep the firing order for the azimuth estimate)
+  std::vector<vineslam_core::Point> raw;
+  raw.reserve(n);
+  for (size_t i = 0; i < n; ++i)
+  {
+    raw.emplace_back(static_cast<float>(x[i]), static_cast<float>(y[i]), static_cast<float>(z[i]));
+  }
+
+  // Per-point times relative to the stamp
+  const double stamp = rclcpp::Time(msg->header.stamp).seconds();
+  std::vector<double> times;
+  std::string time_source = "azimuth";
+  vineslam_core::PointFieldInfo time_field;
+  if (point_time_field_ != "azimuth" && vineslam_core::selectPointTimeField(fields, point_time_field_, time_field) && vineslam_core::readScalarField(msg->data.data(), msg->data.size(), n, msg->point_step, time_field, msg->is_bigendian, times))
+  {
+    static const std::map<std::string, vineslam_core::PointTimeUnit> units = { { "auto", vineslam_core::PointTimeUnit::AUTO },
+                                                                               { "s", vineslam_core::PointTimeUnit::SECONDS },
+                                                                               { "ms", vineslam_core::PointTimeUnit::MILLISECONDS },
+                                                                               { "us", vineslam_core::PointTimeUnit::MICROSECONDS },
+                                                                               { "ns", vineslam_core::PointTimeUnit::NANOSECONDS } };
+    static const std::map<std::string, vineslam_core::PointTimeReference> references = { { "auto", vineslam_core::PointTimeReference::AUTO },
+                                                                                         { "relative", vineslam_core::PointTimeReference::RELATIVE_TO_STAMP },
+                                                                                         { "absolute", vineslam_core::PointTimeReference::ABSOLUTE } };
+    const auto unit = units.count(point_time_unit_) ? units.at(point_time_unit_) : vineslam_core::PointTimeUnit::AUTO;
+    const auto reference = references.count(point_time_reference_) ? references.at(point_time_reference_) : vineslam_core::PointTimeReference::AUTO;
+    const auto used = vineslam_core::toSecondsRelativeToStamp(times, unit, reference, time_field.datatype, stamp);
+    time_source = "field '" + time_field.name + "' (" + (used == vineslam_core::PointTimeReference::ABSOLUTE ? "absolute" : "relative") + ")";
+  }
+  else
+  {
+    if (point_time_field_ != "auto" && point_time_field_ != "azimuth")
+    {
+      RCLCPP_WARN_THROTTLE(this->get_logger(), *this->get_clock(), 10000, "Point time field '%s' not found in the cloud: estimating times from the azimuth", point_time_field_.c_str());
+    }
+    vineslam_core::estimatePointTimesFromAzimuth(raw, msg->height > 1 ? msg->width : n, scan_period_, rotation_clockwise_, stamp_at_scan_end_, times);
+  }
+
+  // Motion compensation with whatever motion source is available
+  const vineslam_core::DeskewSource source = deskewer_.deskew(raw, times, stamp);
+  const bool rotation_from_imu = last_imu_stamp_ >= 0.0 && std::abs(stamp - last_imu_stamp_) < 0.5;
+  std::string motion;
+  switch (source)
+  {
+    case vineslam_core::DeskewSource::ROTATION_AND_TRANSLATION:
+      motion = std::string("rotation (") + (rotation_from_imu ? "imu" : "odom") + ") + translation (odom)";
+      break;
+    case vineslam_core::DeskewSource::ROTATION:
+      motion = std::string("rotation (") + (rotation_from_imu ? "imu" : "odom") + ")";
+      break;
+    case vineslam_core::DeskewSource::TRANSLATION:
+      motion = "translation (odom)";
+      break;
+    case vineslam_core::DeskewSource::NONE:
+      motion = "none";
+      break;
+  }
+  deskew_status_ = motion + ", times from " + time_source;
+  if (deskew_status_ != last_deskew_report_)
+  {
+    RCLCPP_INFO(this->get_logger(), "Deskew: %s", deskew_status_.c_str());
+    last_deskew_report_ = deskew_status_;
+  }
+  if (source == vineslam_core::DeskewSource::NONE)
+  {
+    RCLCPP_WARN_THROTTLE(this->get_logger(), *this->get_clock(), 10000, "Deskew enabled but no recent IMU/odometry: scans are not motion-compensated");
+  }
+
+  points.clear();
+  points.reserve(n);
+  for (const auto& p : raw)
+  {
+    if (std::isfinite(p.x_) && std::isfinite(p.y_) && std::isfinite(p.z_))
+    {
+      points.push_back(p);
+    }
+  }
+  return !points.empty();
+}
+
+void VineSLAMFeatureExtractor::imuCallback(const sensor_msgs::msg::Imu::SharedPtr msg)
+{
+  if (!has_imu_to_base_)
+  {
+    try
+    {
+      const auto tf = tf_buffer_->lookupTransform(core_params_.base_frame_id_, msg->header.frame_id, tf2::TimePointZero);
+      tf2::Quaternion q;
+      tf2::fromMsg(tf.transform.rotation, q);
+      const tf2::Matrix3x3 m(q);
+      for (int i = 0; i < 3; ++i)
+      {
+        for (int j = 0; j < 3; ++j)
+        {
+          imu_to_base_(i, j) = m[i][j];
+        }
+      }
+      has_imu_to_base_ = true;
+      RCLCPP_INFO(this->get_logger(), "Deskew: IMU mounting %s -> %s obtained from TF", msg->header.frame_id.c_str(), core_params_.base_frame_id_.c_str());
+    }
+    catch (const tf2::TransformException& e)
+    {
+      RCLCPP_WARN_THROTTLE(this->get_logger(), *this->get_clock(), 10000, "Deskew: IMU not used, no TF %s -> %s (%s)", msg->header.frame_id.c_str(), core_params_.base_frame_id_.c_str(), e.what());
+      return;
+    }
+  }
+
+  const double t = rclcpp::Time(msg->header.stamp).seconds();
+  const Eigen::Vector3d gyro = imu_to_base_ * Eigen::Vector3d(msg->angular_velocity.x, msg->angular_velocity.y, msg->angular_velocity.z);
+  const Eigen::Vector3d accel = imu_to_base_ * Eigen::Vector3d(msg->linear_acceleration.x, msg->linear_acceleration.y, msg->linear_acceleration.z);
+  const bool stationary = has_odom_ && std::abs(last_odom_linear_vel_) < 0.01 && std::abs(last_odom_angular_vel_) < 0.01;
+  gyro_bias_estimator_.update(t, gyro, accel, Eigen::Vector3d::Zero(), stationary);
+  deskewer_.addAngularVelocity(t, gyro - gyro_bias_estimator_.gyroBias());
+  last_imu_stamp_ = t;
+}
+
+void VineSLAMFeatureExtractor::odomCallback(const nav_msgs::msg::Odometry::SharedPtr msg)
+{
+  const double t = rclcpp::Time(msg->header.stamp).seconds();
+  const auto& v = msg->twist.twist.linear;
+  const auto& w = msg->twist.twist.angular;
+  deskewer_.addLinearVelocity(t, Eigen::Vector3d(v.x, v.y, v.z));
+  // Without a recent IMU, the odometry yaw rate is the rotation source
+  if (last_imu_stamp_ < 0.0 || t - last_imu_stamp_ > 0.5)
+  {
+    deskewer_.addAngularVelocity(t, Eigen::Vector3d(w.x, w.y, w.z));
+  }
+  last_odom_linear_vel_ = v.x;
+  last_odom_angular_vel_ = w.z;
+  has_odom_ = true;
 }
 
 bool VineSLAMFeatureExtractor::getTransform(const std::string& source_frame, const std::string& target_frame, const rclcpp::Time& timestamp, geometry_msgs::msg::TransformStamped& transform)

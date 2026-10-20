@@ -13,8 +13,13 @@
 #include <tf2_ros/buffer.h>
 #include <tf2_geometry_msgs/tf2_geometry_msgs.hpp>
 #include <std_msgs/msg/string.hpp>
+#include <sensor_msgs/msg/imu.hpp>
+#include <nav_msgs/msg/odometry.hpp>
 
 #include <vineslam_core/algorithms/lidar_processing/lidar_processor.h>
+#include <vineslam_core/algorithms/lidar_processing/deskewer.h>
+#include <vineslam_core/algorithms/lidar_processing/point_time.h>
+#include <vineslam_core/algorithms/localization/attitude_estimator.h>
 #include <vineslam_core/data_structures/geometry/point.h>
 #include <vineslam_core/data_structures/features/feature.h>
 #include <vineslam_core/params.h>
@@ -98,6 +103,27 @@ private:
    * @return True if conversion successful
    */
   bool convertPointCloud(const sensor_msgs::msg::PointCloud2::SharedPtr msg, std::vector<vineslam_core::Point>& points);
+
+  /**
+   * @brief Convert a point cloud and compensate the robot motion during the scan (lidar.deskew)
+   *
+   * Per-point times come from the cloud's time field (lidar.point_time_*) or, without one, from
+   * the azimuth (spinning LiDARs). They are computed on the cloud as received, before invalid
+   * points are dropped. The motion comes from whatever is available and recent: bias-corrected
+   * gyro (imu/data), odometry yaw rate when there is no IMU, odometry linear velocity. With
+   * nothing available the points are left as received and a throttled warning is logged.
+   *
+   * @param msg Point cloud in the LiDAR frame
+   * @param points Output finite points, in the LiDAR frame at the cloud stamp
+   * @return false if the cloud could not be read
+   */
+  bool convertAndDeskewPointCloud(const sensor_msgs::msg::PointCloud2::SharedPtr msg, std::vector<vineslam_core::Point>& points);
+
+  /** @brief IMU callback: bias-corrected angular velocity in base_link for the deskewer */
+  void imuCallback(const sensor_msgs::msg::Imu::SharedPtr msg);
+
+  /** @brief Odometry callback: linear velocity (and yaw rate without IMU) for the deskewer */
+  void odomCallback(const nav_msgs::msg::Odometry::SharedPtr msg);
 
   /**
    * @brief Transforms extracted features from LiDAR frame to base_link frame
@@ -217,6 +243,27 @@ private:
 
   /// @brief Last message timestamp for logging
   rclcpp::Time last_message_time_;
+
+  // Deskewing (lidar.deskew)
+  bool deskew_enabled_ = false;                           ///< Compensate the robot motion during each scan
+  std::string point_time_field_ = "auto";                 ///< Per-point time field name, "auto", or "azimuth" (estimate)
+  std::string point_time_unit_ = "auto";                  ///< "auto", "s", "ms", "us", "ns"
+  std::string point_time_reference_ = "auto";             ///< "auto", "relative" (to the stamp), "absolute"
+  double scan_period_ = 0.1;                              ///< Revolution period for the azimuth estimate [s]
+  bool rotation_clockwise_ = true;                        ///< Spin direction seen from above for the azimuth estimate
+  bool stamp_at_scan_end_ = true;                         ///< Whether the cloud stamp is the scan end (azimuth estimate)
+  vineslam_core::Deskewer deskewer_;                      ///< Motion compensation
+  vineslam_core::AttitudeEstimator gyro_bias_estimator_;  ///< Learns the gyro bias while stopped
+  rclcpp::Subscription<sensor_msgs::msg::Imu>::SharedPtr imu_subscriber_;
+  rclcpp::Subscription<nav_msgs::msg::Odometry>::SharedPtr odom_subscriber_;
+  Eigen::Matrix3d imu_to_base_ = Eigen::Matrix3d::Identity();  ///< IMU frame -> base_link rotation (TF)
+  bool has_imu_to_base_ = false;                               ///< Whether imu_to_base_ was obtained
+  double last_imu_stamp_ = -1.0;                               ///< Stamp of the last IMU sample used [s]
+  double last_odom_linear_vel_ = 0.0;                          ///< For the stationary detection (gyro bias)
+  double last_odom_angular_vel_ = 0.0;                         ///< For the stationary detection (gyro bias)
+  bool has_odom_ = false;                                      ///< Whether odometry was received
+  std::string last_deskew_report_;                             ///< Last reported deskew sources (to log changes)
+  std::string deskew_status_ = "disabled";                     ///< Deskew sources used for the last scan (stats)
 };
 
 }  // namespace vineslam_ros
