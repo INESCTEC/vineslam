@@ -80,6 +80,11 @@ void LiDARMeasurementModel::applyMeasurementModel(std::vector<Particle>& particl
   {
     return;
   }
+  if (config_.likelihood_ == LiDARLikelihood::POINT_TO_PLANE)
+  {
+    applyPointToPlane(particles);
+    return;
+  }
   // Choose between GPU and CPU implementation
   if (config_.use_gpu_ && gpu_initialized_)
   {
@@ -174,6 +179,43 @@ Pose meanParticlePose(const std::vector<Particle>& particles, float& spread_xy, 
   return mean;
 }
 }  // namespace
+
+void LiDARMeasurementModel::applyPointToPlane(std::vector<Particle>& particles)
+{
+  buildCorrespondences(particles);
+  const auto t0 = std::chrono::steady_clock::now();
+
+  std::vector<float> log_w(particles.size());
+  size_t used = 0;
+  for (size_t i = 0; i < particles.size(); ++i)
+  {
+    log_w[i] = -robustCost(correspondences_, particles[i].transform_, config_.robust_cost_, used);
+  }
+  diagnostics_.used_ = used;
+  if (used == 0)
+  {
+    // Nothing to compare the particles with: leave their weights unchanged
+    diagnostics_.tempering_ = 0.0f;
+    diagnostics_.ess_ = 1.0f;
+    diagnostics_.weighting_time_ms_ = std::chrono::duration<float, std::milli>(std::chrono::steady_clock::now() - t0).count();
+    return;
+  }
+
+  // Tempering: neighbouring features of the same surface are not independent measurements
+  const float tempering = config_.effective_features_ / static_cast<float>(used);
+  const float max_log_w = tempering * *std::max_element(log_w.begin(), log_w.end());
+  double sum = 0.0, sum_sq = 0.0;
+  for (size_t i = 0; i < particles.size(); ++i)
+  {
+    const double factor = std::exp(tempering * log_w[i] - max_log_w);  // in (0, 1], best particle 1
+    particles[i].weight_ *= static_cast<float>(factor);
+    sum += factor;
+    sum_sq += factor * factor;
+  }
+  diagnostics_.tempering_ = tempering;
+  diagnostics_.ess_ = static_cast<float>(sum * sum / (sum_sq * static_cast<double>(particles.size())));
+  diagnostics_.weighting_time_ms_ = std::chrono::duration<float, std::milli>(std::chrono::steady_clock::now() - t0).count();
+}
 
 void LiDARMeasurementModel::buildCorrespondences(const std::vector<Particle>& particles)
 {

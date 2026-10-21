@@ -20,6 +20,15 @@ namespace vineslam_core
 {
 
 /**
+ * @brief How the LiDAR features weight the particles
+ */
+enum class LiDARLikelihood
+{
+  V2,              ///< Per-particle nearest map point, sum of Gaussians (v2 behaviour)
+  POINT_TO_PLANE,  ///< Shared plane/line correspondences (F1.2), robust Cauchy cost, tempered (Fase 1, F1.3)
+};
+
+/**
  * @struct LiDARMeasurementModelConfig
  * @brief Configuration parameters for LiDAR measurement model
  */
@@ -33,8 +42,14 @@ struct LiDARMeasurementModelConfig
   float max_correspondence_dist_ = 0.5f;      ///< Maximum distance for feature correspondence
   int search_radius_cells_ = 0;               ///< Map cells searched around each feature: 0 = its own cell only (v2), 1 = 3x3x3 neighbourhood
 
+  // Likelihood selection
+  LiDARLikelihood likelihood_ = LiDARLikelihood::V2;  ///< V2 keeps the parameters above; POINT_TO_PLANE uses the ones below
+  RobustCostConfig robust_cost_;                      ///< POINT_TO_PLANE: noise, kernel and corner use
+  float effective_features_ = 50.0f;                  ///< POINT_TO_PLANE: tempering, the matched features count as this many independent ones
+
   // Plane/line correspondences built once per update at the mean predicted pose (Fase 1, F1.2).
-  // Diagnostics only: the particle weights are still computed as above.
+  // Always built with POINT_TO_PLANE; with V2 only when correspondence_diagnostics_ is set
+  // (diagnostics only: the weights are still the v2 ones).
   bool correspondence_diagnostics_ = false;      ///< Build the correspondences and fill getCorrespondenceDiagnostics()
   CorrespondenceBuilderConfig correspondences_;  ///< Neighbourhood and primitive fit parameters
   size_t association_check_samples_ = 0;         ///< Correspondences re-matched with every particle's pose (0 = off)
@@ -66,7 +81,11 @@ struct LiDARCorrespondenceDiagnostics
   float spread_yaw_ = 0.0f;         ///< Std dev of the predicted particles in yaw [rad]
   float build_time_ms_ = 0.0f;
   float check_time_ms_ = 0.0f;
-  float weighting_time_ms_ = 0.0f;  ///< Current (v2) per-particle weighting, for comparison
+  float weighting_time_ms_ = 0.0f;  ///< Per-particle weighting (v2 or point-to-plane)
+  // POINT_TO_PLANE only
+  size_t used_ = 0;         ///< Correspondences in the cost (planes, plus lines with use_corners_)
+  float tempering_ = 0.0f;  ///< effective_features_ / used_
+  float ess_ = 0.0f;        ///< Effective sample size of the LiDAR factor alone, fraction of the particles
 };
 
 /**
@@ -254,6 +273,11 @@ private:
    * @brief Build the correspondences at the mean of the particles and fill diagnostics_
    */
   void buildCorrespondences(const std::vector<Particle>& particles);
+
+  /**
+   * @brief POINT_TO_PLANE weighting: w_p *= exp(-tempering * cost_p), cost from robustCost()
+   */
+  void applyPointToPlane(std::vector<Particle>& particles);
 
   CorrespondenceBuilder correspondence_builder_;
   std::vector<GeometricCorrespondence> correspondences_;

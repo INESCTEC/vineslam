@@ -133,6 +133,25 @@ struct AssociationCheckStats
   size_t failed_by_kind_[3] = {};   ///< particle_failed_ per FeatureKind
 };
 
+/** @brief Robust (Cauchy) cost of a pose given a set of correspondences (Fase 1, F1.3) */
+struct RobustCostConfig
+{
+  float sigma_sensor_ = 0.03f;  ///< Feature position noise [m]; each correspondence uses sqrt(sigma_sensor^2 + thickness^2)
+  float kernel_scale_ = 3.0f;   ///< Cauchy scale c, in units of that sigma: quadratic below ~c sigma, logarithmic above
+  bool use_corners_ = false;    ///< Include corner (point-to-line) correspondences
+};
+
+/**
+ * @brief Sum over the correspondences of rho(r_i / sigma_i), rho(u) = c^2 / 2 * log(1 + (u / c)^2)
+ *
+ * rho(u) ~ u^2 / 2 for small residuals (Gaussian), but grows only logarithmically for large ones,
+ * so no single outlier (a moving object, a wrong association) can dominate the cost.
+ *
+ * @param tf Robot to map transform of the evaluated pose (a particle)
+ * @param used Output: number of correspondences included (same for every pose)
+ */
+float robustCost(const std::vector<GeometricCorrespondence>& correspondences, const Tf& tf, const RobustCostConfig& config, size_t& used);
+
 /**
  * @class CorrespondenceBuilder
  * @brief Finds, for each scan feature, a local plane or line of the map

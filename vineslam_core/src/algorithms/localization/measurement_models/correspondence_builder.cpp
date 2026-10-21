@@ -109,6 +109,26 @@ float GeometricCorrespondence::residual(const Tf& tf) const
   return (d - direction_.dot(d) * direction_).norm();
 }
 
+float robustCost(const std::vector<GeometricCorrespondence>& correspondences, const Tf& tf, const RobustCostConfig& config, size_t& used)
+{
+  const float c2 = config.kernel_scale_ * config.kernel_scale_;
+  const float sigma_sensor2 = config.sigma_sensor_ * config.sigma_sensor_;
+  float cost = 0.0f;
+  used = 0;
+  for (const auto& corr : correspondences)
+  {
+    if (corr.kind_ == FeatureKind::CORNER && !config.use_corners_)
+    {
+      continue;
+    }
+    const float r = corr.residual(tf);
+    const float u2 = r * r / (sigma_sensor2 + corr.thickness_ * corr.thickness_);
+    cost += 0.5f * c2 * std::log1p(u2 / c2);
+    ++used;
+  }
+  return cost;
+}
+
 CorrespondenceBuilder::CorrespondenceBuilder(const CorrespondenceBuilderConfig& config) : config_(config)
 {
 }

@@ -172,7 +172,38 @@ void VineSLAMLocalization::loadParameters()
   this->get_parameter("lidar.search_radius_cells", lidar_config_.search_radius_cells_);
   RCLCPP_INFO(this->get_logger(), "lidar.search_radius_cells: %d", lidar_config_.search_radius_cells_);
 
-  // Plane/line correspondences at the mean predicted pose (Fase 1 F1.2, diagnostics only)
+  // LiDAR likelihood: v2 per-particle nearest point, or point-to-plane on shared correspondences (Fase 1 F1.3)
+  std::string lidar_likelihood = "v2";
+  this->declare_parameter("lidar.measurement_model", lidar_likelihood);
+  this->get_parameter("lidar.measurement_model", lidar_likelihood);
+  if (lidar_likelihood == "point_to_plane")
+  {
+    lidar_config_.likelihood_ = vineslam_core::LiDARLikelihood::POINT_TO_PLANE;
+  }
+  else if (lidar_likelihood != "v2")
+  {
+    RCLCPP_ERROR(this->get_logger(), "Unknown lidar.measurement_model '%s' (expected 'v2' or 'point_to_plane'), using 'v2'", lidar_likelihood.c_str());
+    lidar_likelihood = "v2";
+  }
+  this->declare_parameter("lidar.point_to_plane.sigma", lidar_config_.robust_cost_.sigma_sensor_);
+  this->get_parameter("lidar.point_to_plane.sigma", lidar_config_.robust_cost_.sigma_sensor_);
+  this->declare_parameter("lidar.point_to_plane.kernel_scale", lidar_config_.robust_cost_.kernel_scale_);
+  this->get_parameter("lidar.point_to_plane.kernel_scale", lidar_config_.robust_cost_.kernel_scale_);
+  this->declare_parameter("lidar.point_to_plane.effective_features", lidar_config_.effective_features_);
+  this->get_parameter("lidar.point_to_plane.effective_features", lidar_config_.effective_features_);
+  this->declare_parameter("lidar.point_to_plane.use_corners", lidar_config_.robust_cost_.use_corners_);
+  this->get_parameter("lidar.point_to_plane.use_corners", lidar_config_.robust_cost_.use_corners_);
+  if (lidar_config_.likelihood_ == vineslam_core::LiDARLikelihood::POINT_TO_PLANE)
+  {
+    RCLCPP_INFO(this->get_logger(), "lidar.measurement_model: point_to_plane (sigma %.3f m, Cauchy scale %.1f sigma, effective features %.0f, corners %s)", lidar_config_.robust_cost_.sigma_sensor_, lidar_config_.robust_cost_.kernel_scale_,
+                lidar_config_.effective_features_, lidar_config_.robust_cost_.use_corners_ ? "on" : "off");
+  }
+  else
+  {
+    RCLCPP_INFO(this->get_logger(), "lidar.measurement_model: v2");
+  }
+
+  // Plane/line correspondences at the mean predicted pose (Fase 1 F1.2; always built with point_to_plane)
   auto& corr = lidar_config_.correspondences_;
   this->declare_parameter("lidar.correspondences.diagnostics", lidar_config_.correspondence_diagnostics_);
   this->get_parameter("lidar.correspondences.diagnostics", lidar_config_.correspondence_diagnostics_);
@@ -1476,7 +1507,7 @@ std::string VineSLAMLocalization::generateStatsJson() const
   json << "\"max\":" << pf_stats.max_weight_ << ",";
   json << "\"variance\":" << pf_stats.weight_variance_;
   json << "}";
-  if (lidar_model_ && lidar_config_.correspondence_diagnostics_)
+  if (lidar_model_ && (lidar_config_.correspondence_diagnostics_ || lidar_config_.likelihood_ == vineslam_core::LiDARLikelihood::POINT_TO_PLANE))
   {
     const auto& d = lidar_model_->getCorrespondenceDiagnostics();
     auto kind = [&json](const char* name, const vineslam_core::CorrespondenceKindStats& k) {
@@ -1500,6 +1531,7 @@ std::string VineSLAMLocalization::generateStatsJson() const
       json << (k ? "," : "") << "\"" << kind_names[k] << "\":{\"pairs\":" << d.check_.pairs_by_kind_[k] << ",\"agree\":" << d.check_.agree_by_kind_[k] << ",\"particle_failed\":" << d.check_.failed_by_kind_[k] << "}";
     }
     json << "}}";
+    json << ",\"used\":" << d.used_ << std::setprecision(4) << ",\"tempering\":" << d.tempering_ << ",\"ess\":" << d.ess_ << std::setprecision(3);
     json << ",\"build_time_ms\":" << d.build_time_ms_ << ",\"check_time_ms\":" << d.check_time_ms_ << ",\"weighting_time_ms\":" << d.weighting_time_ms_;
     json << "}";
   }

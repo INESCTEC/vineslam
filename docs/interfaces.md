@@ -212,6 +212,11 @@ Multi-sensor particle filter localization with topological mapping.
 | `lidar.use_lidar` | bool | `true` | Enable LiDAR feature measurements |
 | `lidar.use_gpu` | bool | `false` | Enable GPU (CUDA) acceleration for the LiDAR measurement model |
 | `lidar.search_radius_cells` | int | `0` | Map cells searched around each feature for its correspondence: `0` = only its own cell (v2 behaviour), `1` = 3×3×3 neighbourhood. `1` is ~7× slower with the current nearest-neighbour model and does not run in real time on greenhouse dataset |
+| `lidar.measurement_model` | string | `"v2"` | LiDAR likelihood: `"v2"` (per-particle nearest map point, sum of Gaussians) or `"point_to_plane"` (Fase 1 F1.3: shared plane correspondences, Cauchy kernel, tempered). Unknown values fall back to `"v2"` with an error |
+| `lidar.point_to_plane.sigma` | double | `0.03` | Feature position noise [m]; each correspondence uses sqrt(sigma² + plane thickness²) |
+| `lidar.point_to_plane.kernel_scale` | double | `3.0` | Cauchy kernel scale in units of that sigma (quadratic below, logarithmic above) |
+| `lidar.point_to_plane.effective_features` | double | `50.0` | Tempering: the matched features count as this many independent measurements (lower = flatter weights, higher ESS) |
+| `lidar.point_to_plane.use_corners` | bool | `false` | Include corners as point-to-line correspondences |
 | `lidar.correspondences.diagnostics` | bool | `false` | Fase 1 F1.2: build plane/line correspondences once per update at the mean predicted pose and publish their statistics under `lidar_correspondences` in `/vineslam/localization/stats`. Diagnostics only, particle weights unchanged |
 | `lidar.correspondences.k_neighbours` | int | `5` | Map neighbours used to fit each plane/line |
 | `lidar.correspondences.min_neighbours` | int | `3` | Fewer neighbours within `max_neighbour_dist`: no correspondence |

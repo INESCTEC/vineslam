@@ -181,6 +181,10 @@ if(BUILD_TESTING)
     test/test_correspondence_builder.cpp
   )
   target_link_libraries(test_correspondence_builder ${PROJECT_NAME})
+  ament_add_gtest(test_point_to_plane_likelihood
+    test/test_point_to_plane_likelihood.cpp
+  )
+  target_link_libraries(test_point_to_plane_likelihood ${PROJECT_NAME})
 endif()
 
 # Generate package
