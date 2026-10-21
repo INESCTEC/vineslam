@@ -210,6 +210,7 @@ Multi-sensor particle filter localization with topological mapping.
 |-----------|------|---------|-------------|
 | `lidar.use_lidar` | bool | `true` | Enable LiDAR feature measurements |
 | `lidar.use_gpu` | bool | `false` | Enable GPU (CUDA) acceleration for the LiDAR measurement model |
+| `lidar.search_radius_cells` | int | `0` | Map cells searched around each feature for its correspondence: `0` = only its own cell (v2 behaviour), `1` = 3×3×3 neighbourhood. `1` is ~7× slower with the current nearest-neighbour model and does not run in real time on greenhouse dataset |
 
 ### Localization
 | Parameter | Type | Default | Description |

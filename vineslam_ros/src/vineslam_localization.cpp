@@ -165,6 +165,10 @@ void VineSLAMLocalization::loadParameters()
   this->declare_parameter("lidar.use_gpu", lidar_config_.use_gpu_);
   this->get_parameter("lidar.use_gpu", lidar_config_.use_gpu_);
 
+  this->declare_parameter("lidar.search_radius_cells", lidar_config_.search_radius_cells_);
+  this->get_parameter("lidar.search_radius_cells", lidar_config_.search_radius_cells_);
+  RCLCPP_INFO(this->get_logger(), "lidar.search_radius_cells: %d", lidar_config_.search_radius_cells_);
+
   // ========================================================================
   // TopologicalMap Parameters
   // ========================================================================

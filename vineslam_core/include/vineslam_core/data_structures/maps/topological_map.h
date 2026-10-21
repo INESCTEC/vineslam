@@ -291,6 +291,46 @@ public:
   std::vector<Point> getGroundPoints(const float& x, const float& y, const float& z, bool read_only = true);
 
   /**
+   * @brief Visit, without copies, the corner features around a map-frame point
+   *
+   * Read-only (never allocates or loads nodes). Node occupancy maps are stored in the node's
+   * aligned frame, so instead of rotating every candidate to the map frame (as getCorners()
+   * does) the query point is rotated once to the node frame: the visitor receives the feature
+   * and the query both in the node frame, and distances between them equal map-frame distances.
+   *
+   * @param query Point in the map frame
+   * @param radius_cells 0: only the cell of the point (same candidates as getCorners());
+   *                     1: also the 26 neighbouring cells (no misses at cell borders)
+   * @param visit Called as visit(const Corner& feature, const Point& query_in_node_frame);
+   *              return false to stop
+   */
+  template <typename Visitor>
+  void forEachCornerNear(const Point& query, int radius_cells, Visitor&& visit)
+  {
+    forEachCellNear(query, radius_cells, [&](const CellData& data, const Point& q) {
+      return data.corner_features_ == nullptr || visitAll(*data.corner_features_, q, visit);
+    });
+  }
+
+  /** @brief Same as forEachCornerNear() for planar features */
+  template <typename Visitor>
+  void forEachPlanarNear(const Point& query, int radius_cells, Visitor&& visit)
+  {
+    forEachCellNear(query, radius_cells, [&](const CellData& data, const Point& q) {
+      return data.planar_features_ == nullptr || visitAll(*data.planar_features_, q, visit);
+    });
+  }
+
+  /** @brief Same as forEachCornerNear() for ground points */
+  template <typename Visitor>
+  void forEachGroundPointNear(const Point& query, int radius_cells, Visitor&& visit)
+  {
+    forEachCellNear(query, radius_cells, [&](const CellData& data, const Point& q) {
+      return data.ground_plane_features_ == nullptr || visitAll(*data.ground_plane_features_, q, visit);
+    });
+  }
+
+  /**
    * @brief Get all planar features from the map
    * @return Vector containing all planar features
    */
@@ -494,6 +534,34 @@ private:
 
   /// @brief Mutex for thread-safe access to temporary grid map
   std::mutex mtx_;
+
+  /// @brief Rotates the query to its node frame and visits the cells around it (read-only)
+  template <typename CellVisitor>
+  void forEachCellNear(const Point& query, int radius_cells, CellVisitor&& visit)
+  {
+    vertex_t node;
+    if (!getNode(query, node) || map_[node].grid_map_ == nullptr)
+    {
+      return;
+    }
+    Point q;
+    alignPoint(query, Point(map_[node].center_.x_, map_[node].center_.y_, 0), map_[node].rectangle_orientation_, q);
+    q.z_ = query.z_;
+    map_[node].grid_map_->forEachCellNear(q.x_, q.y_, q.z_, radius_cells, [&](const CellData& data) { return visit(data, q); });
+  }
+
+  template <typename Feature, typename Visitor>
+  static bool visitAll(const std::vector<Feature>& features, const Point& q, Visitor& visit)
+  {
+    for (const auto& feature : features)
+    {
+      if (!visit(feature, q))
+      {
+        return false;
+      }
+    }
+    return true;
+  }
 
   /// @brief Protects pending_node_writes_
   mutable std::mutex pending_node_writes_mtx_;

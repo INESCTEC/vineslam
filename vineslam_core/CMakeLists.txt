@@ -172,6 +172,10 @@ if(BUILD_TESTING)
     test/test_deskewer.cpp
   )
   target_link_libraries(test_deskewer ${PROJECT_NAME})
+  ament_add_gtest(test_topological_map_query
+    test/test_topological_map_query.cpp
+  )
+  target_link_libraries(test_topological_map_query ${PROJECT_NAME})
 endif()
 
 # Generate package

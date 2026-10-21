@@ -164,6 +164,23 @@ void LiDARMeasurementModel::updateConfig(const LiDARMeasurementModelConfig& conf
   }
 }
 
+namespace
+{
+// Keeps the nearest squared distance below the current best
+inline void updateNearest(const Point& map_point, const Point& query, float& best_dist_sq, bool& found)
+{
+  const float dx = query.x_ - map_point.x_;
+  const float dy = query.y_ - map_point.y_;
+  const float dz = query.z_ - map_point.z_;
+  const float dist_sq = dx * dx + dy * dy + dz * dz;
+  if (dist_sq < best_dist_sq)
+  {
+    best_dist_sq = dist_sq;
+    found = true;
+  }
+}
+}  // namespace
+
 // ============================================================================
 // CPU Implementation - Simple Weight Calculation
 // ============================================================================
@@ -178,11 +195,10 @@ void LiDARMeasurementModel::calculateCornerWeightSimple(const Particle& particle
     // Transform feature to map reference frame using particle's transform
     Point X = corner.pos_ * particle.transform_;
 
-    // Get neighbor features from map
-    std::vector<Corner> map_corners = topological_map_->getCorners(X.x_, X.y_, X.z_);
-
     // Binary matching: +1 if any correspondence found
-    w_corners += (!map_corners.empty()) ? 1.0f : 0.0f;
+    bool any = false;
+    topological_map_->forEachCornerNear(X, config_.search_radius_cells_, [&](const Corner&, const Point&) { return !(any = true); });
+    w_corners += any ? 1.0f : 0.0f;
   }
 
   // Calculate final weight using Gaussian
@@ -202,11 +218,10 @@ void LiDARMeasurementModel::calculatePlanarWeightSimple(const Particle& particle
     // Transform feature to map reference frame using particle's transform
     Point X = planar.pos_ * particle.transform_;
 
-    // Get neighbor features from map
-    std::vector<Planar> map_planars = topological_map_->getPlanars(X.x_, X.y_, X.z_);
-
     // Binary matching: +1 if any correspondence found
-    w_planars += (!map_planars.empty()) ? 1.0f : 0.0f;
+    bool any = false;
+    topological_map_->forEachPlanarNear(X, config_.search_radius_cells_, [&](const Planar&, const Point&) { return !(any = true); });
+    w_planars += any ? 1.0f : 0.0f;
   }
 
   // Calculate final weight using Gaussian
@@ -229,26 +244,13 @@ void LiDARMeasurementModel::calculateCornerWeightDistance(const Particle& partic
     // Transform feature to map reference frame
     Point X = corner.pos_ * particle.transform_;
 
-    // Get neighbor features from map
-    std::vector<Corner> map_corners = topological_map_->getCorners(X.x_, X.y_, X.z_);
-
-    // Find best correspondence
+    // Find best correspondence (map features and query both in the node frame, no copies)
     float best_dist_sq = config_.max_correspondence_dist_ * config_.max_correspondence_dist_;
     bool found = false;
-
-    for (const auto& map_corner : map_corners)
-    {
-      float dx = X.x_ - map_corner.pos_.x_;
-      float dy = X.y_ - map_corner.pos_.y_;
-      float dz = X.z_ - map_corner.pos_.z_;
-      float dist_sq = dx * dx + dy * dy + dz * dz;
-
-      if (dist_sq < best_dist_sq)
-      {
-        best_dist_sq = dist_sq;
-        found = true;
-      }
-    }
+    topological_map_->forEachCornerNear(X, config_.search_radius_cells_, [&](const Corner& map_corner, const Point& q) {
+      updateNearest(map_corner.pos_, q, best_dist_sq, found);
+      return true;
+    });
 
     /*
     Corner nearest_corner;
@@ -276,26 +278,13 @@ void LiDARMeasurementModel::calculatePlanarWeightDistance(const Particle& partic
     // Transform feature to map reference frame
     Point X = planar.pos_ * particle.transform_;
 
-    // Get neighbor features from map
-    std::vector<Planar> map_planars = topological_map_->getPlanars(X.x_, X.y_, X.z_);
-
-    // Find best correspondence
+    // Find best correspondence (map features and query both in the node frame, no copies)
     float best_dist_sq = config_.max_correspondence_dist_ * config_.max_correspondence_dist_;
     bool found = false;
-
-    for (const auto& map_planar : map_planars)
-    {
-      float dx = X.x_ - map_planar.pos_.x_;
-      float dy = X.y_ - map_planar.pos_.y_;
-      float dz = X.z_ - map_planar.pos_.z_;
-      float dist_sq = dx * dx + dy * dy + dz * dz;
-
-      if (dist_sq < best_dist_sq)
-      {
-        best_dist_sq = dist_sq;
-        found = true;
-      }
-    }
+    topological_map_->forEachPlanarNear(X, config_.search_radius_cells_, [&](const Planar& map_planar, const Point& q) {
+      updateNearest(map_planar.pos_, q, best_dist_sq, found);
+      return true;
+    });
 
     // Add weight contribution if correspondence found
     if (found)
@@ -317,26 +306,13 @@ void LiDARMeasurementModel::calculateGroundPointsWeight(const Particle& particle
     // Transform feature to map reference frame
     Point X = point * particle.transform_;
 
-    // Get neighbor features from map
-    std::vector<Point> map_ground_points = topological_map_->getGroundPoints(X.x_, X.y_, X.z_);
-
-    // Find best correspondence
+    // Find best correspondence (map features and query both in the node frame, no copies)
     float best_dist_sq = config_.max_correspondence_dist_ * config_.max_correspondence_dist_;
     bool found = false;
-
-    for (const auto& map_ground_point : map_ground_points)
-    {
-      float dx = X.x_ - map_ground_point.x_;
-      float dy = X.y_ - map_ground_point.y_;
-      float dz = X.z_ - map_ground_point.z_;
-      float dist_sq = dx * dx + dy * dy + dz * dz;
-
-      if (dist_sq < best_dist_sq)
-      {
-        best_dist_sq = dist_sq;
-        found = true;
-      }
-    }
+    topological_map_->forEachGroundPointNear(X, config_.search_radius_cells_, [&](const Point& map_ground_point, const Point& q) {
+      updateNearest(map_ground_point, q, best_dist_sq, found);
+      return true;
+    });
 
     // Add weight contribution if correspondence found
     if (found)

@@ -30,6 +30,7 @@ struct LiDARMeasurementModelConfig
   float sigma_ground_plane_matching_ = 0.1f;  ///< Standard deviation for ground points matching
   float simple_weight_factor_ = 20.0f;        ///< Factor for simple weight calculation
   float max_correspondence_dist_ = 0.5f;      ///< Maximum distance for feature correspondence
+  int search_radius_cells_ = 0;               ///< Map cells searched around each feature: 0 = its own cell only (v2), 1 = 3x3x3 neighbourhood
 
   // Computation settings
   bool use_lidar_ = true;               ///< Enable LiDAR usage
