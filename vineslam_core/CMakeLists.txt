@@ -49,6 +49,7 @@ set(VINESLAM_CORE_SOURCES
   src/algorithms/localization/measurement_models/gnss_measurement_model.cpp
   src/algorithms/localization/measurement_models/imu_measurement_model.cpp
   src/algorithms/localization/measurement_models/lidar_measurement_model.cpp
+  src/algorithms/localization/measurement_models/correspondence_builder.cpp
   src/algorithms/localization/resampling/low_variance_resampling.cpp
   src/algorithms/localization/resampling/systematic_resampling.cpp
   
@@ -176,6 +177,10 @@ if(BUILD_TESTING)
     test/test_topological_map_query.cpp
   )
   target_link_libraries(test_topological_map_query ${PROJECT_NAME})
+  ament_add_gtest(test_correspondence_builder
+    test/test_correspondence_builder.cpp
+  )
+  target_link_libraries(test_correspondence_builder ${PROJECT_NAME})
 endif()
 
 # Generate package

@@ -7,6 +7,7 @@
 
 #include <cmath>
 #include <algorithm>
+#include <chrono>
 #include <iostream>
 
 namespace vineslam_core
@@ -16,7 +17,8 @@ namespace vineslam_core
 // Constructor / Destructor
 // ============================================================================
 
-LiDARMeasurementModel::LiDARMeasurementModel(const LiDARMeasurementModelConfig& config, TopologicalMap* topological_map) : config_(config), topological_map_(topological_map), has_features_(false), gpu_initialized_(false)
+LiDARMeasurementModel::LiDARMeasurementModel(const LiDARMeasurementModelConfig& config, TopologicalMap* topological_map)
+  : config_(config), topological_map_(topological_map), has_features_(false), correspondence_builder_(config.correspondences_), gpu_initialized_(false)
 {
   // Initialize normalizers
   normalizer_corner_ = 1.0f / (config_.sigma_corner_matching_ * std::sqrt(2.0f * M_PI));
@@ -85,6 +87,11 @@ void LiDARMeasurementModel::applyMeasurementModel(std::vector<Particle>& particl
   }
   else
   {
+    if (config_.correspondence_diagnostics_)
+    {
+      buildCorrespondences(particles);
+    }
+    const auto t0 = std::chrono::steady_clock::now();
     // CPU implementation
     for (auto& particle : particles)
     {
@@ -123,7 +130,70 @@ void LiDARMeasurementModel::applyMeasurementModel(std::vector<Particle>& particl
       // Combine weights
       particle.weight_ *= corner_weight * planar_weight * ground_plane_weight;
     }
+    diagnostics_.weighting_time_ms_ = std::chrono::duration<float, std::milli>(std::chrono::steady_clock::now() - t0).count();
   }
+}
+
+namespace
+{
+// Weighted mean of the particle poses (circular mean for the angles) and their spread
+Pose meanParticlePose(const std::vector<Particle>& particles, float& spread_xy, float& spread_yaw)
+{
+  double w_sum = 0.0, x = 0.0, y = 0.0, z = 0.0;
+  double cR = 0.0, sR = 0.0, cP = 0.0, sP = 0.0, cY = 0.0, sY = 0.0;
+  for (const auto& p : particles)
+  {
+    const double w = p.weight_;
+    w_sum += w;
+    x += w * p.pose_.x_;
+    y += w * p.pose_.y_;
+    z += w * p.pose_.z_;
+    cR += w * std::cos(p.pose_.R_);
+    sR += w * std::sin(p.pose_.R_);
+    cP += w * std::cos(p.pose_.P_);
+    sP += w * std::sin(p.pose_.P_);
+    cY += w * std::cos(p.pose_.Y_);
+    sY += w * std::sin(p.pose_.Y_);
+  }
+  if (w_sum <= 0.0)
+  {
+    spread_xy = spread_yaw = 0.0f;
+    return particles.front().pose_;
+  }
+  const Pose mean(x / w_sum, y / w_sum, z / w_sum, std::atan2(sR, cR), std::atan2(sP, cP), std::atan2(sY, cY));
+  double var_xy = 0.0, var_yaw = 0.0;
+  for (const auto& p : particles)
+  {
+    const double dx = p.pose_.x_ - mean.x_, dy = p.pose_.y_ - mean.y_;
+    const double dyaw = std::remainder(p.pose_.Y_ - mean.Y_, 2.0 * M_PI);
+    var_xy += p.weight_ * (dx * dx + dy * dy);
+    var_yaw += p.weight_ * dyaw * dyaw;
+  }
+  spread_xy = static_cast<float>(std::sqrt(var_xy / w_sum));
+  spread_yaw = static_cast<float>(std::sqrt(var_yaw / w_sum));
+  return mean;
+}
+}  // namespace
+
+void LiDARMeasurementModel::buildCorrespondences(const std::vector<Particle>& particles)
+{
+  if (particles.empty())
+  {
+    return;
+  }
+  const auto t0 = std::chrono::steady_clock::now();
+  diagnostics_.reference_pose_ = meanParticlePose(particles, diagnostics_.spread_xy_, diagnostics_.spread_yaw_);
+  static const std::vector<Corner> no_corners;
+  static const std::vector<Planar> no_planars;
+  static const std::vector<Point> no_ground;
+  correspondence_builder_.build(*topological_map_, diagnostics_.reference_pose_.toTf(), config_.use_corners_ ? current_corners_ : no_corners, config_.use_planars_ ? current_planars_ : no_planars,
+                                config_.use_ground_plane_ ? current_ground_points_ : no_ground, correspondences_, &diagnostics_.build_);
+  const auto t1 = std::chrono::steady_clock::now();
+  diagnostics_.check_ = correspondence_builder_.checkAssociations(*topological_map_, correspondences_, particles, config_.association_check_samples_);
+  const auto t2 = std::chrono::steady_clock::now();
+  diagnostics_.build_time_ms_ = std::chrono::duration<float, std::milli>(t1 - t0).count();
+  diagnostics_.check_time_ms_ = std::chrono::duration<float, std::milli>(t2 - t1).count();
+  diagnostics_.updates_++;
 }
 
 bool LiDARMeasurementModel::hasValidData() const
@@ -144,6 +214,7 @@ void LiDARMeasurementModel::updateConfig(const LiDARMeasurementModelConfig& conf
   bool gpu_state_changed = (config.use_gpu_ != config_.use_gpu_);
 
   config_ = config;
+  correspondence_builder_ = CorrespondenceBuilder(config_.correspondences_);
 
   // Reinitialize normalizers
   normalizer_corner_ = 1.0f / (config_.sigma_corner_matching_ * std::sqrt(2.0f * M_PI));

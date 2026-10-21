@@ -8,6 +8,7 @@
 
 #pragma once
 
+#include <vineslam_core/algorithms/localization/measurement_models/correspondence_builder.h>
 #include <vineslam_core/algorithms/localization/measurement_models/measurement_model_base.h>
 #include <vineslam_core/data_structures/features/feature.h>
 #include <vineslam_core/data_structures/maps/topological_map.h>
@@ -32,6 +33,12 @@ struct LiDARMeasurementModelConfig
   float max_correspondence_dist_ = 0.5f;      ///< Maximum distance for feature correspondence
   int search_radius_cells_ = 0;               ///< Map cells searched around each feature: 0 = its own cell only (v2), 1 = 3x3x3 neighbourhood
 
+  // Plane/line correspondences built once per update at the mean predicted pose (Fase 1, F1.2).
+  // Diagnostics only: the particle weights are still computed as above.
+  bool correspondence_diagnostics_ = false;      ///< Build the correspondences and fill getCorrespondenceDiagnostics()
+  CorrespondenceBuilderConfig correspondences_;  ///< Neighbourhood and primitive fit parameters
+  size_t association_check_samples_ = 0;         ///< Correspondences re-matched with every particle's pose (0 = off)
+
   // Computation settings
   bool use_lidar_ = true;               ///< Enable LiDAR usage
   bool use_gpu_ = false;                ///< Enable GPU acceleration via CUDA
@@ -43,6 +50,23 @@ struct LiDARMeasurementModelConfig
   // GPU settings
   int gpu_block_dim_ = 16;  ///< CUDA block dimension
   int gpu_device_id_ = 0;   ///< CUDA device ID
+};
+
+/**
+ * @struct LiDARCorrespondenceDiagnostics
+ * @brief What the correspondence builder found in the last update (see LiDARMeasurementModelConfig)
+ */
+struct LiDARCorrespondenceDiagnostics
+{
+  size_t updates_ = 0;              ///< Updates with correspondences built so far
+  CorrespondenceBuildStats build_;  ///< Per feature kind counters
+  AssociationCheckStats check_;     ///< Empty when association_check_samples_ is 0
+  Pose reference_pose_;             ///< Mean of the predicted particles, where the map was searched
+  float spread_xy_ = 0.0f;          ///< Std dev of the predicted particles in x/y (combined) [m]
+  float spread_yaw_ = 0.0f;         ///< Std dev of the predicted particles in yaw [rad]
+  float build_time_ms_ = 0.0f;
+  float check_time_ms_ = 0.0f;
+  float weighting_time_ms_ = 0.0f;  ///< Current (v2) per-particle weighting, for comparison
 };
 
 /**
@@ -124,6 +148,22 @@ public:
    * @brief Update configuration
    */
   void updateConfig(const LiDARMeasurementModelConfig& config);
+
+  /**
+   * @brief Diagnostics of the last update with correspondence_diagnostics_ enabled
+   */
+  const LiDARCorrespondenceDiagnostics& getCorrespondenceDiagnostics() const
+  {
+    return diagnostics_;
+  }
+
+  /**
+   * @brief Correspondences of the last update with correspondence_diagnostics_ enabled
+   */
+  const std::vector<GeometricCorrespondence>& getCorrespondences() const
+  {
+    return correspondences_;
+  }
 
 private:
   // ========================================================================
@@ -209,6 +249,15 @@ private:
   float normalizer_ground_plane_;  ///< Normalizer for ground plane weights
 
   size_t measurement_count_ = 0;  ///> Measurement counter
+
+  /**
+   * @brief Build the correspondences at the mean of the particles and fill diagnostics_
+   */
+  void buildCorrespondences(const std::vector<Particle>& particles);
+
+  CorrespondenceBuilder correspondence_builder_;
+  std::vector<GeometricCorrespondence> correspondences_;
+  LiDARCorrespondenceDiagnostics diagnostics_;
 
   // GPU-related members (only allocated if GPU is enabled)
   // TODO (André Aguiar): is this needed???

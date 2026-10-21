@@ -251,6 +251,19 @@ public:
   bool getNode(const Point& point, vertex_t& node);
 
   /**
+   * @brief Orientation of the frame of the node containing a map-frame point
+   *
+   * The frame used by the forEach*Near() visitors: a rotation about z by this angle (map to
+   * node frame). Offsets between points in that frame map back to the map frame by rotating
+   * them by -angle.
+   *
+   * @param point Query point in the map frame
+   * @param angle Output rotation [rad]
+   * @return True if the point lies in an allocated node
+   */
+  bool getNodeOrientation(const Point& point, float& angle);
+
+  /**
    * @brief Get cell containing a specific point
    * @param point Query point
    * @param cell Output cell reference
@@ -307,27 +320,21 @@ public:
   template <typename Visitor>
   void forEachCornerNear(const Point& query, int radius_cells, Visitor&& visit)
   {
-    forEachCellNear(query, radius_cells, [&](const CellData& data, const Point& q) {
-      return data.corner_features_ == nullptr || visitAll(*data.corner_features_, q, visit);
-    });
+    forEachCellNear(query, radius_cells, [&](const CellData& data, const Point& q) { return data.corner_features_ == nullptr || visitAll(*data.corner_features_, q, visit); });
   }
 
   /** @brief Same as forEachCornerNear() for planar features */
   template <typename Visitor>
   void forEachPlanarNear(const Point& query, int radius_cells, Visitor&& visit)
   {
-    forEachCellNear(query, radius_cells, [&](const CellData& data, const Point& q) {
-      return data.planar_features_ == nullptr || visitAll(*data.planar_features_, q, visit);
-    });
+    forEachCellNear(query, radius_cells, [&](const CellData& data, const Point& q) { return data.planar_features_ == nullptr || visitAll(*data.planar_features_, q, visit); });
   }
 
   /** @brief Same as forEachCornerNear() for ground points */
   template <typename Visitor>
   void forEachGroundPointNear(const Point& query, int radius_cells, Visitor&& visit)
   {
-    forEachCellNear(query, radius_cells, [&](const CellData& data, const Point& q) {
-      return data.ground_plane_features_ == nullptr || visitAll(*data.ground_plane_features_, q, visit);
-    });
+    forEachCellNear(query, radius_cells, [&](const CellData& data, const Point& q) { return data.ground_plane_features_ == nullptr || visitAll(*data.ground_plane_features_, q, visit); });
   }
 
   /**

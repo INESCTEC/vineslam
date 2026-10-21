@@ -593,6 +593,17 @@ bool TopologicalMap::getNodeDeprecated(const Point& point, vertex_t& node)
   return found_solution;
 }
 
+bool TopologicalMap::getNodeOrientation(const Point& point, float& angle)
+{
+  vertex_t node;
+  if (!getNode(point, node) || map_[node].grid_map_ == nullptr)
+  {
+    return false;
+  }
+  angle = map_[node].rectangle_orientation_;
+  return true;
+}
+
 bool TopologicalMap::getNode(const Point& point, vertex_t& node)
 {
   // Get lookup table indexes

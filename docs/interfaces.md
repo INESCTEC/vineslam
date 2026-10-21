@@ -212,6 +212,16 @@ Multi-sensor particle filter localization with topological mapping.
 | `lidar.use_lidar` | bool | `true` | Enable LiDAR feature measurements |
 | `lidar.use_gpu` | bool | `false` | Enable GPU (CUDA) acceleration for the LiDAR measurement model |
 | `lidar.search_radius_cells` | int | `0` | Map cells searched around each feature for its correspondence: `0` = only its own cell (v2 behaviour), `1` = 3×3×3 neighbourhood. `1` is ~7× slower with the current nearest-neighbour model and does not run in real time on greenhouse dataset |
+| `lidar.correspondences.diagnostics` | bool | `false` | Fase 1 F1.2: build plane/line correspondences once per update at the mean predicted pose and publish their statistics under `lidar_correspondences` in `/vineslam/localization/stats`. Diagnostics only, particle weights unchanged |
+| `lidar.correspondences.k_neighbours` | int | `5` | Map neighbours used to fit each plane/line |
+| `lidar.correspondences.min_neighbours` | int | `3` | Fewer neighbours within `max_neighbour_dist`: no correspondence |
+| `lidar.correspondences.search_radius_cells` | int | `1` | Map cells searched around each feature (as `lidar.search_radius_cells`) |
+| `lidar.correspondences.max_neighbour_dist` | double | `0.5` | Neighbours farther than this from the feature are ignored [m] |
+| `lidar.correspondences.min_extent` | double | `0.02` | Minimum spread (std dev) of the neighbours within the plane / along the line [m] |
+| `lidar.correspondences.max_plane_thickness` | double | `0.05` | Maximum RMS distance of the neighbours to their plane [m] |
+| `lidar.correspondences.max_line_thickness` | double | `0.05` | Maximum RMS distance of the neighbours to their line [m] |
+| `lidar.correspondences.max_thickness_ratio` | double | `0.5` | Maximum thickness / spread of the neighbours (rejects compact non-planar clusters such as vegetation) |
+| `lidar.correspondences.association_check_samples` | int | `0` | Correspondences per update re-matched with every particle's own pose to measure association agreement (`0` = off; costs ~4 ms per update with 20 on greenhouse dataset) |
 
 ### Localization
 | Parameter | Type | Default | Description |

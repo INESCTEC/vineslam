@@ -172,6 +172,36 @@ void VineSLAMLocalization::loadParameters()
   this->get_parameter("lidar.search_radius_cells", lidar_config_.search_radius_cells_);
   RCLCPP_INFO(this->get_logger(), "lidar.search_radius_cells: %d", lidar_config_.search_radius_cells_);
 
+  // Plane/line correspondences at the mean predicted pose (Fase 1 F1.2, diagnostics only)
+  auto& corr = lidar_config_.correspondences_;
+  this->declare_parameter("lidar.correspondences.diagnostics", lidar_config_.correspondence_diagnostics_);
+  this->get_parameter("lidar.correspondences.diagnostics", lidar_config_.correspondence_diagnostics_);
+  this->declare_parameter("lidar.correspondences.k_neighbours", corr.k_neighbours_);
+  this->get_parameter("lidar.correspondences.k_neighbours", corr.k_neighbours_);
+  this->declare_parameter("lidar.correspondences.min_neighbours", corr.min_neighbours_);
+  this->get_parameter("lidar.correspondences.min_neighbours", corr.min_neighbours_);
+  this->declare_parameter("lidar.correspondences.search_radius_cells", corr.search_radius_cells_);
+  this->get_parameter("lidar.correspondences.search_radius_cells", corr.search_radius_cells_);
+  this->declare_parameter("lidar.correspondences.max_neighbour_dist", corr.max_neighbour_dist_);
+  this->get_parameter("lidar.correspondences.max_neighbour_dist", corr.max_neighbour_dist_);
+  this->declare_parameter("lidar.correspondences.min_extent", corr.min_extent_);
+  this->get_parameter("lidar.correspondences.min_extent", corr.min_extent_);
+  this->declare_parameter("lidar.correspondences.max_plane_thickness", corr.max_plane_thickness_);
+  this->get_parameter("lidar.correspondences.max_plane_thickness", corr.max_plane_thickness_);
+  this->declare_parameter("lidar.correspondences.max_line_thickness", corr.max_line_thickness_);
+  this->get_parameter("lidar.correspondences.max_line_thickness", corr.max_line_thickness_);
+  this->declare_parameter("lidar.correspondences.max_thickness_ratio", corr.max_thickness_ratio_);
+  this->get_parameter("lidar.correspondences.max_thickness_ratio", corr.max_thickness_ratio_);
+  int association_check_samples = static_cast<int>(lidar_config_.association_check_samples_);
+  this->declare_parameter("lidar.correspondences.association_check_samples", association_check_samples);
+  this->get_parameter("lidar.correspondences.association_check_samples", association_check_samples);
+  lidar_config_.association_check_samples_ = static_cast<size_t>(std::max(0, association_check_samples));
+  if (lidar_config_.correspondence_diagnostics_)
+  {
+    RCLCPP_INFO(this->get_logger(), "lidar.correspondences: diagnostics on (k %d, radius %d cells, max thickness plane %.3f / line %.3f m, ratio %.2f, association check %zu samples)", corr.k_neighbours_, corr.search_radius_cells_,
+                corr.max_plane_thickness_, corr.max_line_thickness_, corr.max_thickness_ratio_, lidar_config_.association_check_samples_);
+  }
+
   // ========================================================================
   // TopologicalMap Parameters
   // ========================================================================
@@ -1446,6 +1476,33 @@ std::string VineSLAMLocalization::generateStatsJson() const
   json << "\"max\":" << pf_stats.max_weight_ << ",";
   json << "\"variance\":" << pf_stats.weight_variance_;
   json << "}";
+  if (lidar_model_ && lidar_config_.correspondence_diagnostics_)
+  {
+    const auto& d = lidar_model_->getCorrespondenceDiagnostics();
+    auto kind = [&json](const char* name, const vineslam_core::CorrespondenceKindStats& k) {
+      json << "\"" << name << "\":{\"queried\":" << k.queried_ << ",\"matched\":" << k.matched_ << ",\"outside_map\":" << k.outside_map_ << ",\"few_neighbours\":" << k.few_neighbours_ << ",\"degenerate\":" << k.degenerate_
+           << ",\"too_thick\":" << k.too_thick_ << ",\"median_thickness\":" << std::setprecision(4) << k.median_thickness_ << std::setprecision(3) << "}";
+    };
+    json << ",\"lidar_correspondences\":{";
+    json << "\"updates\":" << d.updates_ << ",";
+    kind("corners", d.build_.corners_);
+    json << ",";
+    kind("planars", d.build_.planars_);
+    json << ",";
+    kind("ground", d.build_.ground_);
+    json << ",\"spread_xy\":" << std::setprecision(4) << d.spread_xy_ << ",\"spread_yaw\":" << d.spread_yaw_ << std::setprecision(3);
+    json << ",\"check\":{\"features\":" << d.check_.features_ << ",\"pairs\":" << d.check_.pairs_ << ",\"agree\":" << d.check_.agree_ << ",\"differ\":" << d.check_.differ_ << ",\"particle_failed\":" << d.check_.particle_failed_
+         << std::setprecision(4) << ",\"residual_diff_p50\":" << d.check_.residual_diff_p50_ << ",\"residual_diff_p95\":" << d.check_.residual_diff_p95_ << ",\"residual_diff_max\":" << d.check_.residual_diff_max_ << std::setprecision(3)
+         << ",\"by_kind\":{";
+    const char* kind_names[3] = { "corners", "planars", "ground" };
+    for (int k = 0; k < 3; ++k)
+    {
+      json << (k ? "," : "") << "\"" << kind_names[k] << "\":{\"pairs\":" << d.check_.pairs_by_kind_[k] << ",\"agree\":" << d.check_.agree_by_kind_[k] << ",\"particle_failed\":" << d.check_.failed_by_kind_[k] << "}";
+    }
+    json << "}}";
+    json << ",\"build_time_ms\":" << d.build_time_ms_ << ",\"check_time_ms\":" << d.check_time_ms_ << ",\"weighting_time_ms\":" << d.weighting_time_ms_;
+    json << "}";
+  }
   json << "}";
 
   return json.str();
