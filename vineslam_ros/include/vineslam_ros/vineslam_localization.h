@@ -288,6 +288,10 @@ private:
 
   std::vector<std::future<void>> node_write_tasks_;  ///< Background writes of detached topological nodes
 
+  double imu_max_gap_ = 0.5;           ///< Largest IMU message gap whose rotation is still integrated [s]
+  double expected_imu_period_ = 0.05;  ///< Running estimate of the nominal IMU period [s]
+  size_t imu_period_samples_ = 0;      ///< Samples used for the initial IMU period estimate
+
   std::string map_folder_;  ///> Folder where all map files are stored
 
   vineslam_core::Parameters core_params_;  ///> Core VineSLAM parameters

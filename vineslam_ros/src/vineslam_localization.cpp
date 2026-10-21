@@ -143,6 +143,9 @@ void VineSLAMLocalization::loadParameters()
   this->declare_parameter("imu.attitude_compensate_centripetal", attitude_compensate_centripetal_);
   this->get_parameter("imu.attitude_compensate_centripetal", attitude_compensate_centripetal_);
 
+  this->declare_parameter("imu.max_gap", imu_max_gap_);
+  this->get_parameter("imu.max_gap", imu_max_gap_);
+
   this->declare_parameter("imu.gyro_bias_estimation", attitude_config_.estimate_gyro_bias_);
   this->get_parameter("imu.gyro_bias_estimation", attitude_config_.estimate_gyro_bias_);
 
@@ -700,18 +703,35 @@ void VineSLAMLocalization::imuCallback(const sensor_msgs::msg::Imu::SharedPtr ms
     rclcpp::Time current_imu_time(imu_msg_enu.header.stamp);
     double dt_imu = (current_imu_time - last_imu_time_).seconds();
 
-    if (dt_imu > 0.0 && dt_imu < 0.1)
+    // Integrate every plausible gap: a dropped IMU message (e.g. CPU overload) must not discard
+    // the rotation that happened meanwhile (v2 discarded every dt >= 0.1 s)
+    if (dt_imu > 0.0 && dt_imu <= imu_max_gap_)
     {
+      if (imu_period_samples_ >= 50 && dt_imu > 2.5 * expected_imu_period_)
+      {
+        RCLCPP_WARN_THROTTLE(this->get_logger(), *this->get_clock(), 5000, "IMU messages missing (gap %.3f s, expected ~%.3f s): integrating the gap with the latest rate", dt_imu, expected_imu_period_);
+      }
       float roll_increment = wx * static_cast<float>(dt_imu);
       float pitch_increment = wy * static_cast<float>(dt_imu);
       float yaw_increment = wz * static_cast<float>(dt_imu);
       accumulated_gyro_roll_ += roll_increment;
       accumulated_gyro_pitch_ += pitch_increment;
       accumulated_gyro_yaw_ += yaw_increment;
+      // Nominal IMU period (for the warning above): mean of the first samples, then only gaps close
+      // to it, so that dropped messages do not inflate it
+      if (imu_period_samples_ < 50)
+      {
+        ++imu_period_samples_;
+        expected_imu_period_ += (dt_imu - expected_imu_period_) / static_cast<double>(imu_period_samples_);
+      }
+      else if (dt_imu < 1.5 * expected_imu_period_)
+      {
+        expected_imu_period_ += 0.01 * (dt_imu - expected_imu_period_);
+      }
     }
     else
     {
-      RCLCPP_WARN(this->get_logger(), "Invalid IMU dt: %.6f s", dt_imu);
+      RCLCPP_WARN_THROTTLE(this->get_logger(), *this->get_clock(), 5000, "IMU dt %.3f s not integrated (outside (0, %.2f] s): yaw from the gyro loses this interval", dt_imu, imu_max_gap_);
     }
 
     last_imu_time_ = current_imu_time;
