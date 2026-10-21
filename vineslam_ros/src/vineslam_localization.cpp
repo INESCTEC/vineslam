@@ -1531,7 +1531,7 @@ std::string VineSLAMLocalization::generateStatsJson() const
       json << (k ? "," : "") << "\"" << kind_names[k] << "\":{\"pairs\":" << d.check_.pairs_by_kind_[k] << ",\"agree\":" << d.check_.agree_by_kind_[k] << ",\"particle_failed\":" << d.check_.failed_by_kind_[k] << "}";
     }
     json << "}}";
-    json << ",\"used\":" << d.used_ << std::setprecision(4) << ",\"tempering\":" << d.tempering_ << ",\"ess\":" << d.ess_ << std::setprecision(3);
+    json << ",\"used\":" << d.used_ << std::setprecision(4) << ",\"tempering\":" << d.tempering_ << ",\"ess\":" << d.ess_ << ",\"outlier_fraction\":" << d.outlier_fraction_ << ",\"median_residual\":" << d.median_residual_ << std::setprecision(3);
     json << ",\"build_time_ms\":" << d.build_time_ms_ << ",\"check_time_ms\":" << d.check_time_ms_ << ",\"weighting_time_ms\":" << d.weighting_time_ms_;
     json << "}";
   }

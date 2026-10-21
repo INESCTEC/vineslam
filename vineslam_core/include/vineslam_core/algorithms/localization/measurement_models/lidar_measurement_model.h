@@ -83,9 +83,11 @@ struct LiDARCorrespondenceDiagnostics
   float check_time_ms_ = 0.0f;
   float weighting_time_ms_ = 0.0f;  ///< Per-particle weighting (v2 or point-to-plane)
   // POINT_TO_PLANE only
-  size_t used_ = 0;         ///< Correspondences in the cost (planes, plus lines with use_corners_)
-  float tempering_ = 0.0f;  ///< effective_features_ / used_
-  float ess_ = 0.0f;        ///< Effective sample size of the LiDAR factor alone, fraction of the particles
+  size_t used_ = 0;                ///< Correspondences in the cost (planes, plus lines with use_corners_)
+  float tempering_ = 0.0f;         ///< effective_features_ / used_
+  float ess_ = 0.0f;               ///< Effective sample size of the LiDAR factor alone, fraction of the particles
+  float outlier_fraction_ = 0.0f;  ///< Used correspondences beyond the kernel scale (|r| > c sigma_i) at the reference pose
+  float median_residual_ = 0.0f;   ///< Median |r| of the used correspondences at the reference pose [m]
 };
 
 /**

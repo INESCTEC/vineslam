@@ -212,6 +212,27 @@ void LiDARMeasurementModel::applyPointToPlane(std::vector<Particle>& particles)
     sum += factor;
     sum_sq += factor * factor;
   }
+  // Outliers at the reference pose: how much of the scan the kernel is protecting against
+  const Tf reference = diagnostics_.reference_pose_.toTf();
+  const float c = config_.robust_cost_.kernel_scale_;
+  const float sigma2 = config_.robust_cost_.sigma_sensor_ * config_.robust_cost_.sigma_sensor_;
+  std::vector<float> abs_residuals;
+  abs_residuals.reserve(used);
+  size_t outliers = 0;
+  for (const auto& corr : correspondences_)
+  {
+    if (corr.kind_ == FeatureKind::CORNER && !config_.robust_cost_.use_corners_)
+    {
+      continue;
+    }
+    const float r = std::abs(corr.residual(reference));
+    abs_residuals.push_back(r);
+    outliers += r * r > c * c * (sigma2 + corr.thickness_ * corr.thickness_) ? 1 : 0;
+  }
+  std::nth_element(abs_residuals.begin(), abs_residuals.begin() + abs_residuals.size() / 2, abs_residuals.end());
+  diagnostics_.median_residual_ = abs_residuals[abs_residuals.size() / 2];
+  diagnostics_.outlier_fraction_ = static_cast<float>(outliers) / static_cast<float>(used);
+
   diagnostics_.tempering_ = tempering;
   diagnostics_.ess_ = static_cast<float>(sum * sum / (sum_sq * static_cast<double>(particles.size())));
   diagnostics_.weighting_time_ms_ = std::chrono::duration<float, std::milli>(std::chrono::steady_clock::now() - t0).count();
