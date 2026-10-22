@@ -62,8 +62,11 @@ void Particle::applyTransformIncrement(const Tf& transform_increment, bool store
   rotation_array = transform_.R_array_;
   translation_array = transform_.t_array_;
 
-  // Create pose from transformation components
+  // Create pose from transformation components, then rebuild the transform from it: the float
+  // product above is not exactly orthonormal and would accumulate over thousands of increments
   pose_ = Pose(rotation_array, translation_array);
+  pose_.normalize();
+  updateTransform();
 }
 
 void Particle::reset()

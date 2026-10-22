@@ -11,6 +11,7 @@ namespace vineslam_core
 
 ParticleFilter::ParticleFilter(const ParticleFilterConfig& config) : config_(config), initialized_(false), motion_step_count_(0)
 {
+  seedGenerator();
   initializeMotionModels();
   initializeResamplingAlgorithms();
 }
@@ -223,6 +224,7 @@ void ParticleFilter::updateConfig(const ParticleFilterConfig& config)
   config_ = config;
 
   // Reinitialize components
+  seedGenerator();
   initializeMotionModels();
   initializeResamplingAlgorithms();
 
@@ -252,10 +254,6 @@ bool ParticleFilter::isInitialized() const
 void ParticleFilter::initializeParticles(const Pose& initial_pose, const Pose& uncertainty)
 {
   particles_.resize(config_.num_particles_);
-
-  // Set up random number generator
-  std::random_device rd;
-  std::mt19937 gen(config_.random_seed_ != 0 ? config_.random_seed_ : rd());
 
   for (size_t i = 0; i < config_.num_particles_; ++i)
   {
@@ -524,11 +522,15 @@ void ParticleFilter::calculatePoseEstimate(Pose& pose, Pose& uncertainty) const
   }
 }
 
+void ParticleFilter::seedGenerator()
+{
+  generator_.seed(config_.random_seed_ != 0 ? config_.random_seed_ : std::random_device{}());
+}
+
 float ParticleFilter::sampleNormal(float mean, float std_dev) const
 {
-  static thread_local std::mt19937 generator(config_.random_seed_);
   std::normal_distribution<float> distribution(mean, std_dev);
-  return distribution(generator);
+  return distribution(generator_);
 }
 
 }  // namespace vineslam_core

@@ -199,5 +199,60 @@ TEST(ShiftParticles, MovesPosesAndTransforms)
   }
 }
 
+// ---------------------------------------------------------------------------
+// Fase 1 cleanup: transform orthonormality, random seed
+// ---------------------------------------------------------------------------
+
+TEST(Cleanup, TransformStaysOrthonormalOverManyIncrements)
+{
+  // Plain 2D model (composes transforms): 10000 noiseless increments of 1 cm and 0.01 rad
+  OdometryMotionModel2DConfig config;
+  config.sigma_xx_ = config.sigma_yy_ = config.sigma_yaw_trans_ = config.sigma_yaw_yaw_ = 0.0f;
+  config.sigma_zz_ = config.sigma_roll_ = config.sigma_pitch_ = 0.0f;
+  OdometryMotionModel2D model(config);
+  std::vector<Particle> particles{ Particle(0, Pose(), 1.0f) };
+  double x = 0.0, y = 0.0, yaw = 0.0;
+  for (int k = 0; k < 10000; ++k)
+  {
+    model.applyMotionModel(Pose(0.01f, 0.0f, 0.0f, 0.0f, 0.0f, 0.01f), particles);
+    x += 0.01 * std::cos(yaw);
+    y += 0.01 * std::sin(yaw);
+    yaw += 0.01;
+  }
+  const auto& R = particles[0].transform_.R_array_;
+  for (int i = 0; i < 3; ++i)
+  {
+    for (int j = 0; j < 3; ++j)
+    {
+      const float dot = R[i] * R[j] + R[3 + i] * R[3 + j] + R[6 + i] * R[6 + j];
+      EXPECT_NEAR(dot, i == j ? 1.0f : 0.0f, 1e-6f) << "columns " << i << ", " << j;
+    }
+  }
+  EXPECT_NEAR(particles[0].pose_.x_, x, 0.01);
+  EXPECT_NEAR(particles[0].pose_.y_, y, 0.01);
+  EXPECT_NEAR(std::remainder(particles[0].pose_.Y_ - yaw, 2.0 * M_PI), 0.0, 1e-3);
+}
+
+std::vector<float> initialXs(unsigned int seed)
+{
+  ParticleFilterConfig config;
+  config.num_particles_ = 20;
+  config.random_seed_ = seed;
+  ParticleFilter pf(config);
+  pf.initialize(Pose(), nullptr);
+  std::vector<float> xs;
+  for (const auto& p : pf.getParticlesRef())
+  {
+    xs.push_back(p.pose_.x_);
+  }
+  return xs;
+}
+
+TEST(Cleanup, RandomSeedZeroMeansRandom)
+{
+  EXPECT_NE(initialXs(0), initialXs(0));
+  EXPECT_EQ(initialXs(5), initialXs(5));
+}
+
 }  // namespace
 }  // namespace vineslam_core

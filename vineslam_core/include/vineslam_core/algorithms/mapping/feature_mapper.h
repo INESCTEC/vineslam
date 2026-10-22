@@ -63,7 +63,7 @@ struct FeatureMappingStats
   // Planar statistics
   int ground_points_processed_ = 0;
   int ground_points_inserted_ = 0;
-  int ground_points_updated_ = 0;
+  // Ground points are only inserted or rejected (never merged): no updated counter
   int ground_points_rejected_ = 0;
 
   // Overall
@@ -74,7 +74,7 @@ struct FeatureMappingStats
   {
     corners_processed_ = corners_inserted_ = corners_updated_ = corners_rejected_ = 0;
     planars_processed_ = planars_inserted_ = planars_updated_ = planars_rejected_ = 0;
-    ground_points_processed_ = ground_points_inserted_ = ground_points_updated_ = ground_points_rejected_ = 0;
+    ground_points_processed_ = ground_points_inserted_ = ground_points_rejected_ = 0;
     total_map_queries_ = failed_map_queries_ = 0;
   }
 

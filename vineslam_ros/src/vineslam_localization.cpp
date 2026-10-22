@@ -452,6 +452,11 @@ VineSLAMLocalization::~VineSLAMLocalization()
   }
   else if (!config_.enable_mapping_)
   {
+    if (!particle_filter_ || !initialized_)
+    {
+      RCLCPP_WARN(this->get_logger(), "Stopped before the particle filter was initialised: last pose not saved");
+      return;
+    }
     vineslam_core::Pose robot_pose = particle_filter_->getEstimatedPose();
 
     std::ofstream file;
@@ -1642,6 +1647,11 @@ void VineSLAMLocalization::publishMappingStats()
   json << "\"inserted\":" << stats.planars_inserted_ << ",";
   json << "\"updated\":" << stats.planars_updated_ << ",";
   json << "\"rejected\":" << stats.planars_rejected_;
+  json << "},";
+  json << "\"ground\":{";
+  json << "\"processed\":" << stats.ground_points_processed_ << ",";
+  json << "\"inserted\":" << stats.ground_points_inserted_ << ",";
+  json << "\"rejected\":" << stats.ground_points_rejected_;
   json << "},";
   json << "\"map_queries\":{";
   json << "\"total\":" << stats.total_map_queries_ << ",";

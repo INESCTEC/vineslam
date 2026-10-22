@@ -39,6 +39,11 @@ routine `Updated README`/`Updated gitlab-ci` commits are omitted.
 - Launch files brought up to date with current node/parameter names.
 
 ### Fixed
+- Particle transforms composed by the `2d`/`3d` motion models accumulated float products without re-orthonormalisation (the pose was then read from a non-orthonormal rotation); the transform is now rebuilt from the pose after every increment.
+- `random_seed: 0` (meant as "random") seeded the initial particle spread with the fixed seed 0; it now uses a random seed, like the motion models and resamplers already did.
+- `LiDARMeasurementModel::getName()` returned `"IMUMeasurementModel"`.
+- `/vineslam/mapping/stats` did not report ground points (now `ground`: processed, inserted, rejected); the never-incremented ground `updated` counter was removed.
+- `vineslam_localization_node` crashed on shutdown in localization-only mode when stopped before the particle filter was initialised.
 - `scripts/benchmark/compare_runs.py`: the input cache symlink pointed to itself when run prefixes were relative paths.
 - Gyro yaw integration in `vineslam_localization_node` discarded every IMU interval of 0.1 s or more, so dropped IMU messages (e.g. CPU overload) silently lost real rotation; on greenhouse dataset under overload 1141 increments (132 s of rotation) were lost and the yaw diverged by 163°. Gaps up to `imu.max_gap` (0.5 s) are now integrated, with a throttled warning; same overload: final yaw error vs LiDAR-only reference 13.5°.
 - Ground detector accepted descending ring pairs (signed angle test), e.g. an obstacle edge followed by the floor behind it; the ground height filter was a tautology (`abs(z) > -h/2`). The height filter now requires ground points to be more than half the configured sensor height below the sensor and stays disabled by default (`ground_height_threshold_ = 0`).

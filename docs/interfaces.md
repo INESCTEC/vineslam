@@ -136,7 +136,7 @@ Multi-sensor particle filter localization with topological mapping.
 | `/vineslam/mapping/planars` | [sensor_msgs/PointCloud2](https://docs.ros2.org/humble/api/sensor_msgs/msg/PointCloud2.html) | Global planar feature map |
 | `/vineslam/mapping/ground` | [sensor_msgs/PointCloud2](https://docs.ros2.org/humble/api/sensor_msgs/msg/PointCloud2.html) | Global ground plane map |
 | `/vineslam/mapping/topological` | [visualization_msgs/MarkerArray](https://docs.ros2.org/humble/api/visualization_msgs/msg/MarkerArray.html) | Topological map visualization |
-| `/vineslam/mapping/stats` | [std_msgs/String](https://docs.ros2.org/humble/api/std_msgs/msg/String.html) | Mapping statistics (published every 5s) |
+| `/vineslam/mapping/stats` | [std_msgs/String](https://docs.ros2.org/humble/api/std_msgs/msg/String.html) | Mapping statistics (published every 5s): JSON with `corners`/`planars` (processed, inserted, updated, rejected), `ground` (processed, inserted, rejected) and `map_queries` (total, failed) |
 
 **Debug Outputs:**
 | Topic | Message Type | Description |

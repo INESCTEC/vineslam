@@ -26,6 +26,12 @@ GeometricCorrespondence planeCorrespondence(const Eigen::Vector3f& feature, cons
   return c;
 }
 
+TEST(LiDARMeasurementModel, Name)
+{
+  LiDARMeasurementModel model(LiDARMeasurementModelConfig{}, nullptr);
+  EXPECT_EQ(model.getName(), "LiDARMeasurementModel");
+}
+
 TEST(RobustCost, GaussianForSmallResidualsLogarithmicForLarge)
 {
   RobustCostConfig config;

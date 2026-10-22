@@ -465,7 +465,7 @@ size_t LiDARMeasurementModel::getMeasurementCount() const
 
 std::string LiDARMeasurementModel::getName() const
 {
-  return "IMUMeasurementModel";
+  return "LiDARMeasurementModel";
 }
 
 // ============================================================================

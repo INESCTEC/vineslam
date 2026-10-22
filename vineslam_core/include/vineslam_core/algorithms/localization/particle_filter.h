@@ -17,6 +17,7 @@
 #include <vector>
 #include <memory>
 #include <functional>
+#include <random>
 
 namespace vineslam_core
 {
@@ -307,6 +308,12 @@ private:
 
   /** @brief Statistics */
   mutable ParticleFilterStats stats_;
+
+  /** @brief Generator of sampleNormal(): random_seed_, or a random seed when it is 0 */
+  mutable std::mt19937 generator_;
+
+  /** @brief Seeds generator_ from config_.random_seed_ (0 = random) */
+  void seedGenerator();
 
   /**
    * @brief Initialize particles around initial pose with uncertainty
