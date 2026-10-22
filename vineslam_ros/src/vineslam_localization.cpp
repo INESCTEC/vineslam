@@ -319,6 +319,73 @@ void VineSLAMLocalization::loadParameters()
                 map_from_keyframes_ ? "true" : "false");
   }
 
+  // Pose graph back-end (Fase 2 F2.2)
+  std::string backend = "none";
+  this->declare_parameter("mapping.backend", backend);
+  this->get_parameter("mapping.backend", backend);
+  vineslam_core::PoseGraphConfig graph_config;
+  {
+    double v;
+    auto param = [this](const std::string& name, float& value) {
+      double d = value;
+      this->declare_parameter(name, d);
+      this->get_parameter(name, d);
+      value = static_cast<float>(d);
+    };
+    param("mapping.backend.edge_sigma_xy", graph_config.edge_sigma_xy_);
+    param("mapping.backend.edge_sigma_xy_per_m", graph_config.edge_sigma_xy_per_m_);
+    param("mapping.backend.edge_sigma_z", graph_config.edge_sigma_z_);
+    param("mapping.backend.edge_sigma_z_per_m", graph_config.edge_sigma_z_per_m_);
+    param("mapping.backend.edge_sigma_tilt", graph_config.edge_sigma_tilt_);
+    param("mapping.backend.edge_sigma_tilt_per_m", graph_config.edge_sigma_tilt_per_m_);
+    param("mapping.backend.edge_sigma_yaw", graph_config.edge_sigma_yaw_);
+    param("mapping.backend.edge_sigma_yaw_per_m", graph_config.edge_sigma_yaw_per_m_);
+    param("mapping.backend.attitude_sigma", graph_config.attitude_sigma_);
+    param("mapping.backend.gnss_huber_k", graph_config.gnss_huber_k_);
+    (void)v;
+  }
+  std::vector<double> gnss_lever_arm{ 0.0, 0.0, 0.0 };
+  this->declare_parameter("mapping.backend.gnss_lever_arm", gnss_lever_arm);
+  this->get_parameter("mapping.backend.gnss_lever_arm", gnss_lever_arm);
+  if (gnss_lever_arm.size() == 3)
+  {
+    graph_config.gnss_lever_arm_ = Eigen::Vector3f(static_cast<float>(gnss_lever_arm[0]), static_cast<float>(gnss_lever_arm[1]), static_cast<float>(gnss_lever_arm[2]));
+  }
+  else
+  {
+    RCLCPP_ERROR(this->get_logger(), "mapping.backend.gnss_lever_arm must have 3 values [x, y, z]: using zero");
+  }
+  this->declare_parameter("mapping.backend.gnss_sigma_xy", backend_gnss_sigma_xy_);
+  this->get_parameter("mapping.backend.gnss_sigma_xy", backend_gnss_sigma_xy_);
+  this->declare_parameter("mapping.backend.gnss_sigma_z", backend_gnss_sigma_z_);
+  this->get_parameter("mapping.backend.gnss_sigma_z", backend_gnss_sigma_z_);
+  this->declare_parameter("mapping.backend.gnss_min_status", backend_gnss_min_status_);
+  this->get_parameter("mapping.backend.gnss_min_status", backend_gnss_min_status_);
+  this->declare_parameter("mapping.backend.gnss_max_age", backend_gnss_max_age_);
+  this->get_parameter("mapping.backend.gnss_max_age", backend_gnss_max_age_);
+  if (backend == "shadow")
+  {
+#ifdef VINESLAM_WITH_GTSAM
+    if (!keyframes_enabled_)
+    {
+      RCLCPP_ERROR(this->get_logger(), "mapping.backend shadow requires mapping.keyframes.enabled: back-end disabled");
+    }
+    else
+    {
+      backend_shadow_ = true;
+      pose_graph_ = std::make_unique<vineslam_core::PoseGraph>(graph_config);
+      RCLCPP_INFO(this->get_logger(), "mapping.backend: shadow (pose graph optimised and published, not fed back); GNSS factors: sigma xy %.3f / z %.3f m when the fix has no covariance, min status %d", backend_gnss_sigma_xy_, backend_gnss_sigma_z_,
+                  backend_gnss_min_status_);
+    }
+#else
+    RCLCPP_ERROR(this->get_logger(), "mapping.backend shadow: built without GTSAM (vineslam_backend not available): back-end disabled");
+#endif
+  }
+  else if (backend != "none")
+  {
+    RCLCPP_ERROR(this->get_logger(), "Unknown mapping.backend '%s' (expected 'none' or 'shadow'), using 'none'", backend.c_str());
+  }
+
   // Ground observation (G1): z, roll and pitch from the ground planes
   std::string ground_observation = "off";
   this->declare_parameter("ground.observation", ground_observation);
@@ -547,6 +614,12 @@ void VineSLAMLocalization::initializeRosInterface()
   if (keyframes_enabled_)
   {
     keyframes_publisher_ = this->create_publisher<geometry_msgs::msg::PoseArray>("vineslam/keyframes", rclcpp::QoS(1).transient_local());
+  }
+  if (backend_shadow_)
+  {
+    graph_markers_publisher_ = this->create_publisher<visualization_msgs::msg::MarkerArray>("vineslam/graph/markers", rclcpp::QoS(1).transient_local());
+    graph_path_publisher_ = this->create_publisher<nav_msgs::msg::Path>("vineslam/graph/path", rclcpp::QoS(1).transient_local());
+    graph_pf_path_publisher_ = this->create_publisher<nav_msgs::msg::Path>("vineslam/graph/pf_path", rclcpp::QoS(1).transient_local());
   }
   particles_publisher_ = this->create_publisher<geometry_msgs::msg::PoseArray>("vineslam/localization/particles", config_.queue_size_);
   path_publisher_ = this->create_publisher<nav_msgs::msg::Path>("vineslam/path", config_.queue_size_);
@@ -1108,6 +1181,17 @@ void VineSLAMLocalization::gpsCallback(const sensor_msgs::msg::NavSatFix::Shared
       return;
     }
 
+    // Last fix for the pose graph (the map frame is the ENU frame of the datum when the PF was
+    // initialised from GNSS)
+    last_gnss_fix_.stamp_ = rclcpp::Time(msg->header.stamp).seconds();
+    last_gnss_fix_.position_ = Eigen::Vector3d(e, n, -d);
+    last_gnss_fix_.status_ = msg->status.status;
+    last_gnss_fix_.sigma_xy_ = backend_gnss_sigma_xy_;
+    if (msg->position_covariance_type != sensor_msgs::msg::NavSatFix::COVARIANCE_TYPE_UNKNOWN && msg->position_covariance[0] > 0.0)
+    {
+      last_gnss_fix_.sigma_xy_ = std::sqrt(std::max(msg->position_covariance[0], msg->position_covariance[4]));
+    }
+
     // Create GNSS pose in ENU frame
     vineslam_core::Pose gps_position_enu(static_cast<float>(e), static_cast<float>(n), static_cast<float>(-d), 0.0f, 0.0f, static_cast<float>(heading_data_));
 
@@ -1453,6 +1537,10 @@ bool VineSLAMLocalization::maybeCreateKeyframe(const rclcpp::Time& timestamp, bo
   keyframe.spread_yaw_ = spread.Y_;
   keyframes_.add(std::move(keyframe));
   keyframe_selector_->accepted(pose);
+  if (backend_shadow_)
+  {
+    addKeyframeToGraph(timestamp);
+  }
 
   if (keyframes_publisher_)
   {
@@ -1474,6 +1562,144 @@ bool VineSLAMLocalization::maybeCreateKeyframe(const rclcpp::Time& timestamp, bo
     keyframes_publisher_->publish(msg);
   }
   return true;
+}
+
+void VineSLAMLocalization::addKeyframeToGraph(const rclcpp::Time& timestamp)
+{
+#ifdef VINESLAM_WITH_GTSAM
+  const vineslam_core::Keyframe& keyframe = keyframes_.back();
+  pose_graph_->addKeyframe(keyframe.id_, keyframe.pose_);
+  // Gravity factor from the PF roll/pitch at the keyframe (IMU attitude refined by the LiDAR): the raw
+  // IMU attitude differs from it by its mounting error (~0.2 deg on greenhouse dataset), which tilts the
+  // relative translations of the chain (z drift) and leaks into yaw
+  pose_graph_->addAttitude(keyframe.id_, keyframe.pose_.R_, keyframe.pose_.P_);
+  if (last_gnss_fix_.stamp_ > 0.0 && std::abs(last_gnss_fix_.stamp_ - timestamp.seconds()) <= backend_gnss_max_age_ && last_gnss_fix_.status_ >= backend_gnss_min_status_)
+  {
+    pose_graph_->addGnss(keyframe.id_, last_gnss_fix_.position_, last_gnss_fix_.sigma_xy_, backend_gnss_sigma_z_);
+  }
+  pose_graph_->update();
+  publishGraph(timestamp);
+#else
+  (void)timestamp;
+#endif
+}
+
+void VineSLAMLocalization::publishGraph(const rclcpp::Time& timestamp)
+{
+#ifdef VINESLAM_WITH_GTSAM
+  const std::vector<vineslam_core::Pose> optimised = pose_graph_->estimates();
+  const auto& keyframes = keyframes_.all();
+  const std::string& frame = core_params_.world_frame_id_;
+  auto point = [](float x, float y, float z) {
+    geometry_msgs::msg::Point p;
+    p.x = x;
+    p.y = y;
+    p.z = z;
+    return p;
+  };
+  auto color = [](float r, float g, float b, float a) {
+    std_msgs::msg::ColorRGBA c;
+    c.r = r;
+    c.g = g;
+    c.b = b;
+    c.a = a;
+    return c;
+  };
+  auto marker = [&](const std::string& ns, int type, double scale) {
+    visualization_msgs::msg::Marker m;
+    m.header.stamp = timestamp;
+    m.header.frame_id = frame;
+    m.ns = ns;
+    m.id = 0;
+    m.type = type;
+    m.action = visualization_msgs::msg::Marker::ADD;
+    m.pose.orientation.w = 1.0;
+    m.scale.x = m.scale.y = m.scale.z = scale;
+    return m;
+  };
+
+  visualization_msgs::msg::MarkerArray array;
+  // Nodes coloured by the correction the graph applies to the PF pose (green 0 -> red >= 0.5 m)
+  auto nodes = marker("nodes", visualization_msgs::msg::Marker::SPHERE_LIST, 0.15);
+  auto edges = marker("pf_edges", visualization_msgs::msg::Marker::LINE_LIST, 0.03);
+  edges.color = color(0.7f, 0.7f, 0.7f, 0.8f);
+  auto corrections = marker("corrections", visualization_msgs::msg::Marker::LINE_LIST, 0.03);
+  corrections.color = color(1.0f, 0.5f, 0.0f, 1.0f);
+  for (size_t i = 0; i < optimised.size(); ++i)
+  {
+    const auto& o = optimised[i];
+    const auto& p = keyframes[i].pose_;
+    const float correction = std::sqrt((o.x_ - p.x_) * (o.x_ - p.x_) + (o.y_ - p.y_) * (o.y_ - p.y_) + (o.z_ - p.z_) * (o.z_ - p.z_));
+    const float t = std::min(1.0f, correction / 0.5f);
+    nodes.points.push_back(point(o.x_, o.y_, o.z_));
+    nodes.colors.push_back(color(t, 1.0f - t, 0.0f, 1.0f));
+    if (i > 0)
+    {
+      edges.points.push_back(point(optimised[i - 1].x_, optimised[i - 1].y_, optimised[i - 1].z_));
+      edges.points.push_back(point(o.x_, o.y_, o.z_));
+    }
+    corrections.points.push_back(point(p.x_, p.y_, p.z_));
+    corrections.points.push_back(point(o.x_, o.y_, o.z_));
+  }
+  array.markers.push_back(nodes);
+  array.markers.push_back(edges);
+  array.markers.push_back(corrections);
+
+  // GNSS: measurement points, lines to the node, 2-sigma discs
+  const auto& gnss = pose_graph_->gnssFactors();
+  if (!gnss.empty())
+  {
+    auto fixes = marker("gnss", visualization_msgs::msg::Marker::SPHERE_LIST, 0.12);
+    fixes.color = color(0.0f, 0.9f, 0.3f, 1.0f);
+    auto links = marker("gnss_links", visualization_msgs::msg::Marker::LINE_LIST, 0.02);
+    links.color = color(0.0f, 0.9f, 0.3f, 0.8f);
+    for (const auto& f : gnss)
+    {
+      const auto& o = optimised.at(f.keyframe_);
+      fixes.points.push_back(point(static_cast<float>(f.position_.x()), static_cast<float>(f.position_.y()), o.z_));
+      links.points.push_back(point(o.x_, o.y_, o.z_));
+      links.points.push_back(point(static_cast<float>(f.position_.x()), static_cast<float>(f.position_.y()), o.z_));
+    }
+    array.markers.push_back(fixes);
+    array.markers.push_back(links);
+    int id = 0;
+    for (const auto& f : gnss)
+    {
+      auto disc = marker("gnss_sigma", visualization_msgs::msg::Marker::CYLINDER, 1.0);
+      disc.id = id++;
+      disc.pose.position = point(static_cast<float>(f.position_.x()), static_cast<float>(f.position_.y()), optimised.at(f.keyframe_).z_);
+      disc.scale.x = disc.scale.y = 4.0 * f.sigma_xy_;
+      disc.scale.z = 0.01;
+      disc.color = color(0.0f, 0.9f, 0.3f, 0.25f);
+      array.markers.push_back(disc);
+    }
+  }
+  graph_markers_publisher_->publish(array);
+
+  // Paths: optimised and PF keyframe poses
+  nav_msgs::msg::Path path, pf_path;
+  path.header.stamp = pf_path.header.stamp = timestamp;
+  path.header.frame_id = pf_path.header.frame_id = frame;
+  auto stamped = [&](const vineslam_core::Pose& p, double stamp) {
+    geometry_msgs::msg::PoseStamped s;
+    s.header.frame_id = frame;
+    s.header.stamp = rclcpp::Time(static_cast<int64_t>(stamp * 1e9));
+    s.pose.position = point(p.x_, p.y_, p.z_);
+    tf2::Quaternion q;
+    q.setRPY(p.R_, p.P_, p.Y_);
+    s.pose.orientation = tf2::toMsg(q);
+    return s;
+  };
+  for (size_t i = 0; i < optimised.size(); ++i)
+  {
+    path.poses.push_back(stamped(optimised[i], keyframes[i].stamp_));
+    pf_path.poses.push_back(stamped(keyframes[i].pose_, keyframes[i].stamp_));
+  }
+  graph_path_publisher_->publish(path);
+  graph_pf_path_publisher_->publish(pf_path);
+#else
+  (void)timestamp;
+#endif
 }
 
 bool VineSLAMLocalization::takeSyncedScan(const vineslam_core::Pose& odom_increment, const rclcpp::Time& timestamp)
@@ -1899,6 +2125,17 @@ std::string VineSLAMLocalization::generateStatsJson() const
     json << ",\"keyframes\":{\"count\":" << keyframes_.size() << ",\"postponed\":" << keyframes_postponed_ << std::setprecision(4) << ",\"distance_since_last\":" << keyframe_selector_->distanceSinceLast(pose)
          << ",\"rotation_since_last\":" << keyframe_selector_->rotationSinceLast(pose) << std::setprecision(3) << "}";
   }
+#ifdef VINESLAM_WITH_GTSAM
+  if (pose_graph_ && pose_graph_->size() > 0)
+  {
+    const auto& g = pose_graph_->getStats();
+    const vineslam_core::Pose last = pose_graph_->estimate(pose_graph_->size() - 1);
+    const vineslam_core::Pose& pf = keyframes_.at(pose_graph_->size() - 1).pose_;
+    json << ",\"graph\":{\"nodes\":" << g.nodes_ << ",\"pf_edges\":" << g.pf_edges_ << ",\"attitude\":" << g.attitude_factors_ << ",\"gnss\":" << g.gnss_factors_ << std::setprecision(4) << ",\"error\":" << g.error_
+         << ",\"update_ms\":" << g.last_update_ms_ << ",\"last_dx\":" << last.x_ - pf.x_ << ",\"last_dy\":" << last.y_ - pf.y_ << ",\"last_dz\":" << last.z_ - pf.z_ << ",\"last_dyaw\":" << std::remainder(last.Y_ - pf.Y_, 2.0 * M_PI)
+         << std::setprecision(3) << "}";
+  }
+#endif
   if (ground_estimator_)
   {
     const auto& r = last_ground_;

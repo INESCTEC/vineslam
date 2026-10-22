@@ -56,8 +56,8 @@ Visualization Manager:
         - Alpha: 0.6000000238418579
           Autocompute Intensity Bounds: true
           Autocompute Value Bounds:
-            Max Value: 7.649313926696777
-            Min Value: -0.24326512217521667
+            Max Value: 0.8609160780906677
+            Min Value: -0.5581408739089966
             Value: true
           Axis: Z
           Channel Name: intensity
@@ -90,8 +90,8 @@ Visualization Manager:
         - Alpha: 1
           Autocompute Intensity Bounds: true
           Autocompute Value Bounds:
-            Max Value: 15.443744659423828
-            Min Value: -0.021802011877298355
+            Max Value: 3.282771587371826
+            Min Value: -0.20594018697738647
             Value: true
           Axis: Z
           Channel Name: intensity
@@ -425,7 +425,7 @@ Visualization Manager:
         - Alpha: 1
           Arrow Length: 0.6000000238418579
           Axes Length: 0.6000000238418579
-          Axes Radius: 0.15000000596046448
+          Axes Radius: 0.07999999821186066
           Class: rviz_default_plugins/PoseArray
           Color: 255; 170; 0
           Enabled: true
@@ -442,6 +442,76 @@ Visualization Manager:
             History Policy: Keep Last
             Reliability Policy: Reliable
             Value: /vineslam/keyframes
+          Value: true
+        - Class: rviz_default_plugins/MarkerArray
+          Enabled: true
+          Name: Graph (nodes, edges, GNSS, corrections)
+          Namespaces:
+            corrections: true
+            nodes: true
+            pf_edges: true
+          Topic:
+            Depth: 1
+            Durability Policy: Transient Local
+            History Policy: Keep Last
+            Reliability Policy: Reliable
+            Value: /vineslam/graph/markers
+          Value: true
+        - Alpha: 1
+          Buffer Length: 1
+          Class: rviz_default_plugins/Path
+          Color: 0; 120; 255
+          Enabled: true
+          Head Diameter: 0.30000001192092896
+          Head Length: 0.20000000298023224
+          Length: 0.30000001192092896
+          Line Style: Billboards
+          Line Width: 0.05000000074505806
+          Name: Optimised path
+          Offset:
+            X: 0
+            Y: 0
+            Z: 0
+          Pose Color: 255; 85; 255
+          Pose Style: None
+          Radius: 0.029999999329447746
+          Shaft Diameter: 0.10000000149011612
+          Shaft Length: 0.10000000149011612
+          Topic:
+            Depth: 1
+            Durability Policy: Transient Local
+            Filter size: 10
+            History Policy: Keep Last
+            Reliability Policy: Reliable
+            Value: /vineslam/graph/path
+          Value: true
+        - Alpha: 1
+          Buffer Length: 1
+          Class: rviz_default_plugins/Path
+          Color: 160; 160; 160
+          Enabled: true
+          Head Diameter: 0.30000001192092896
+          Head Length: 0.20000000298023224
+          Length: 0.30000001192092896
+          Line Style: Lines
+          Line Width: 0.029999999329447746
+          Name: PF keyframe path
+          Offset:
+            X: 0
+            Y: 0
+            Z: 0
+          Pose Color: 255; 85; 255
+          Pose Style: None
+          Radius: 0.029999999329447746
+          Shaft Diameter: 0.10000000149011612
+          Shaft Length: 0.10000000149011612
+          Topic:
+            Depth: 1
+            Durability Policy: Transient Local
+            Filter size: 10
+            History Policy: Keep Last
+            Reliability Policy: Reliable
+            Value: /vineslam/graph/pf_path
           Value: true
       Enabled: true
       Name: Graph
@@ -466,16 +536,16 @@ Visualization Manager:
   Views:
     Current:
       Class: rviz_default_plugins/Orbit
-      Distance: 39.089839935302734
+      Distance: 42.73438262939453
       Enable Stereo Rendering:
         Stereo Eye Separation: 0.05999999865889549
         Stereo Focal Distance: 1
         Swap Stereo Eyes: false
         Value: false
       Focal Point:
-        X: 27.950027465820312
-        Y: 44.41965866088867
-        Z: 0.04354896768927574
+        X: 4.922691822052002
+        Y: -1.8600075244903564
+        Z: -0.002197535242885351
       Focal Shape Fixed Size: true
       Focal Shape Size: 0.05000000074505806
       Invert Z Axis: false

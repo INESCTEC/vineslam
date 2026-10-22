@@ -110,8 +110,39 @@ set_target_properties(${PROJECT_NAME} PROPERTIES
   POSITION_INDEPENDENT_CODE ON
 )
 
+# Optional pose graph back-end (Fase 2): only with GTSAM, for the mapping (SLAM) builds. The
+# robots' localization-only build does not need it.
+option(VINESLAM_WITH_GTSAM "Build the GTSAM pose graph back-end (vineslam_backend) if GTSAM is found" ON)
+set(VINESLAM_BACKEND_BUILT OFF)
+if(VINESLAM_WITH_GTSAM)
+  find_package(GTSAM QUIET)
+  if(GTSAM_FOUND)
+    add_library(vineslam_backend src/backend/pose_graph.cpp)
+    target_include_directories(vineslam_backend PUBLIC
+      $<BUILD_INTERFACE:${CMAKE_CURRENT_SOURCE_DIR}/include>
+      $<INSTALL_INTERFACE:include>
+    )
+    target_link_libraries(vineslam_backend PUBLIC ${PROJECT_NAME} gtsam)
+    target_compile_definitions(vineslam_backend PUBLIC VINESLAM_WITH_GTSAM)
+    set_target_properties(vineslam_backend PROPERTIES CXX_STANDARD 17 CXX_STANDARD_REQUIRED ON POSITION_INDEPENDENT_CODE ON)
+    install(TARGETS vineslam_backend
+      EXPORT export_${PROJECT_NAME}
+      ARCHIVE DESTINATION lib
+      LIBRARY DESTINATION lib
+      RUNTIME DESTINATION bin
+    )
+    set(VINESLAM_BACKEND_BUILT ON)
+    message(STATUS "vineslam_backend: GTSAM ${GTSAM_VERSION} found, pose graph back-end built")
+  else()
+    message(STATUS "vineslam_backend: GTSAM not found, pose graph back-end not built")
+  endif()
+endif()
+
 # Export targets and dependencies
 ament_export_targets(export_${PROJECT_NAME} HAS_LIBRARY_TARGET)
+if(VINESLAM_BACKEND_BUILT)
+  ament_export_dependencies(GTSAM)
+endif()
 ament_export_dependencies(
   ament_cmake
   Eigen3
@@ -209,6 +240,12 @@ if(BUILD_TESTING)
     test/test_keyframes.cpp
   )
   target_link_libraries(test_keyframes ${PROJECT_NAME})
+  if(VINESLAM_BACKEND_BUILT)
+    ament_add_gtest(test_pose_graph
+      test/test_pose_graph.cpp
+    )
+    target_link_libraries(test_pose_graph vineslam_backend)
+  endif()
 endif()
 
 # Generate package

@@ -107,6 +107,11 @@ target_link_libraries(vineslam_localization_node
 
 # Apply ament dependencies for executable
 ament_target_dependencies(vineslam_localization_node ${dependencies})
+# Pose graph back-end (mapping.backend), only when vineslam_core was built with GTSAM
+if(TARGET vineslam_core::vineslam_backend)
+  target_link_libraries(vineslam_localization_node vineslam_core::vineslam_backend)
+  message(STATUS "vineslam_localization_node: pose graph back-end enabled")
+endif()
 
 install(TARGETS vineslam_localization_node
   DESTINATION lib/${PROJECT_NAME}

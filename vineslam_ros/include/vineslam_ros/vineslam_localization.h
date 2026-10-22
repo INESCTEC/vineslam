@@ -63,6 +63,7 @@
 #include <vineslam_core/algorithms/localization/motion_buffer.h>
 #include <vineslam_core/algorithms/mapping/feature_mapper.h>
 #include <vineslam_core/algorithms/mapping/keyframes.h>
+#include <vineslam_core/backend/pose_graph.h>  // no GTSAM types; PoseGraph itself is only linked with VINESLAM_WITH_GTSAM
 #include <vineslam_core/serialization/topological_map_writer.h>
 #include <vineslam_core/serialization/topological_map_parser.h>
 #include <vineslam_core/data_structures/features/feature.h>
@@ -226,6 +227,32 @@ private:
    * @return true if a keyframe was created
    */
   bool maybeCreateKeyframe(const rclcpp::Time& timestamp, bool force);
+
+  // Pose graph back-end (Fase 2 F2.2): mapping.backend ("none" | "shadow")
+  bool backend_shadow_ = false;  ///< Keyframe graph optimised and published; nothing fed back to the PF or the map
+  struct GnssFix
+  {
+    double stamp_ = -1.0;                                 ///< [s]
+    Eigen::Vector3d position_ = Eigen::Vector3d::Zero();  ///< Map frame (ENU from the datum) [m]
+    double sigma_xy_ = 0.0;                               ///< From the message covariance, or the parameter
+    int status_ = -1;
+  } last_gnss_fix_;
+  double backend_gnss_sigma_xy_ = 0.05;                                                         ///< When the fix has no covariance [m]
+  double backend_gnss_sigma_z_ = 0.1;                                                           ///< Vertical sigma [m] (large when the receiver gives no altitude)
+  int backend_gnss_min_status_ = 0;                                                             ///< Minimum NavSatStatus.status for a GNSS factor
+  double backend_gnss_max_age_ = 0.15;                                                          ///< Maximum time between the fix and the keyframe [s]
+  rclcpp::Publisher<visualization_msgs::msg::MarkerArray>::SharedPtr graph_markers_publisher_;  ///< /vineslam/graph/markers
+  rclcpp::Publisher<nav_msgs::msg::Path>::SharedPtr graph_path_publisher_;                      ///< /vineslam/graph/path (optimised keyframes)
+  rclcpp::Publisher<nav_msgs::msg::Path>::SharedPtr graph_pf_path_publisher_;                   ///< /vineslam/graph/pf_path (PF keyframe poses)
+#ifdef VINESLAM_WITH_GTSAM
+  std::unique_ptr<vineslam_core::PoseGraph> pose_graph_;
+#endif
+
+  /** @brief Adds the keyframe just created to the graph (attitude and GNSS factors), optimises, publishes */
+  void addKeyframeToGraph(const rclcpp::Time& timestamp);
+
+  /** @brief Graph markers and paths for RViz */
+  void publishGraph(const rclcpp::Time& timestamp);
   std::unique_ptr<vineslam_core::Geodetic> geodetic_converter_;  ///< Geodetic coordinate converter
 
   // ============================================================================
