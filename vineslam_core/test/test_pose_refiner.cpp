@@ -219,6 +219,74 @@ TEST_F(PoseRefinerTest, FewCorrespondencesOutsideTheMap)
   EXPECT_EQ(r.used_, 0u);
 }
 
+PoseRefinerConfig groundConfig()
+{
+  PoseRefinerConfig config;
+  config.dofs_ = { false, false, true, true, true, false };
+  config.min_normal_z_ = std::cos(20.0f * DEG);
+  return config;
+}
+
+TEST_F(PoseRefinerTest, GroundObservesZRollPitch)
+{
+  const Pose truth(0.2f, 0.1f, 0.05f, 0.6f * DEG, -1.2f * DEG, 0.03f);
+  std::vector<Planar> planars;
+  std::vector<Point> ground;
+  makeScan(truth, true, planars, ground);
+
+  PoseRefiner refiner(groundConfig());
+  const Pose start(truth.x_, truth.y_, truth.z_ + 0.08f, truth.R_ - 1.0f * DEG, truth.P_ + 1.0f * DEG, truth.Y_);
+  const RefineResult r = refiner.refine(*map_, start, {}, ground);
+  ASSERT_EQ(r.outcome_, RefineOutcome::ACCEPTED);
+  EXPECT_EQ(r.degenerate_dirs_, 0);
+  EXPECT_NEAR(r.pose_.z_, truth.z_, 0.005f);
+  EXPECT_NEAR(r.pose_.R_, truth.R_, 0.1f * DEG);
+  EXPECT_NEAR(r.pose_.P_, truth.P_, 0.1f * DEG);
+  EXPECT_NEAR(r.dz_, -0.08f, 0.005f);
+  // x, y and yaw are not touched
+  EXPECT_EQ(r.pose_.x_, start.x_);
+  EXPECT_EQ(r.pose_.y_, start.y_);
+  EXPECT_EQ(r.pose_.Y_, start.Y_);
+  EXPECT_LE(r.used_, ground.size());
+}
+
+TEST_F(PoseRefinerTest, GroundIgnoresWalls)
+{
+  // Only walls in the scan: no ground plane passes the normal test
+  const Pose truth(0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f);
+  std::vector<Planar> planars;
+  std::vector<Point> ground;
+  makeScan(truth, true, planars, ground);
+  std::vector<Point> wall_points;
+  for (const auto& p : planars)
+  {
+    if (p.pos_.z_ > 0.0f)  // well above the floor (z = -1 m): only wall planes nearby
+    {
+      wall_points.push_back(p.pos_);
+    }
+  }
+  ASSERT_GT(wall_points.size(), 30u);
+  PoseRefiner refiner(groundConfig());
+  const RefineResult r = refiner.refine(*map_, Pose(0.0f, 0.0f, 0.05f, 0.0f, 0.0f, 0.0f), {}, wall_points);
+  EXPECT_EQ(r.outcome_, RefineOutcome::FEW_CORRESPONDENCES);
+}
+
+TEST_F(PoseRefinerTest, GroundRejectsLargeSteps)
+{
+  const Pose truth(0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f);
+  std::vector<Planar> planars;
+  std::vector<Point> ground;
+  makeScan(truth, true, planars, ground);
+  PoseRefinerConfig config = groundConfig();
+  config.max_correction_z_ = 0.05f;
+  PoseRefiner refiner(config);
+  const Pose start(0.0f, 0.0f, 0.1f, 0.0f, 0.0f, 0.0f);
+  const RefineResult r = refiner.refine(*map_, start, {}, ground);
+  EXPECT_EQ(r.outcome_, RefineOutcome::TOO_LARGE);
+  EXPECT_NEAR(r.dz_, -0.1f, 0.01f);
+  EXPECT_EQ(r.pose_.z_, start.z_);
+}
+
 TEST(DominantCluster, PicksTheHeavierMode)
 {
   // Two modes 1 m apart (repeated vine rows): 70 % / 30 % of the particles, uniform weights

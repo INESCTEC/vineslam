@@ -175,6 +175,13 @@ Multi-sensor particle filter localization with topological mapping.
 | `refinement.max_correction_xy` | double | `0.15` | Larger x/y corrections are rejected [m] |
 | `refinement.max_correction_yaw` | double | `0.0262` | Larger yaw corrections are rejected [rad] |
 | `refinement.degeneracy_max_std` | double | `0.15` | Directions whose tempered std dev exceeds this are not corrected (left at the particle filter value) [m, yaw scaled by 10 m] |
+| `ground.observation` | string | `"off"` | Ground observation (step G1) after every LiDAR update: z, roll and pitch of the estimate refined against the map ground planes (Gauss-Newton, Cauchy kernel; noise from `lidar.point_to_plane.*`) and every particle shifted by `ground.gain` times the correction. `"off"` (v2), `"z"` (z only; roll/pitch stay with the IMU and the ground roll/pitch are only reported) or `"z_roll_pitch"` (for robots without IMU). Statistics under `ground` in `/vineslam/localization/stats`; unknown values fall back to `"off"` with an error |
+| `ground.gain` | double | `0.3` | Fraction of the observed correction applied per update (0–1) |
+| `ground.iterations` | int | `3` | Gauss-Newton iterations (planes re-associated at each one) |
+| `ground.min_correspondences` | int | `30` | Fewer ground planes: no correction |
+| `ground.max_correction_z` | double | `0.3` | Larger z corrections are rejected [m] |
+| `ground.max_correction_tilt` | double | `0.0524` | Larger roll or pitch corrections are rejected [rad] |
+| `ground.max_normal_angle` | double | `0.349` | Only map planes whose normal is within this angle of the vertical are used [rad] |
 
 ### Motion Model (2D)
 | Parameter | Type | Default | Description |

@@ -172,5 +172,32 @@ TEST(AdaptiveResampling, LowVarianceStillResamplesEveryUpdate)
   EXPECT_EQ(pf.getStats().resample_count_, 2u);
 }
 
+// ---------------------------------------------------------------------------
+// G1. Deterministic shift of the particle set (ground observation)
+// ---------------------------------------------------------------------------
+
+TEST(ShiftParticles, MovesPosesAndTransforms)
+{
+  ParticleFilter pf = makeFilter(ResamplingType::LOW_VARIANCE);
+  const std::vector<Particle> before = pf.getParticlesRef();
+  pf.shiftParticles(Pose(0.0f, 0.0f, -0.15f, 0.01f, -0.02f, 0.0f));
+  const auto& after = pf.getParticlesRef();
+  ASSERT_EQ(after.size(), before.size());
+  for (size_t i = 0; i < after.size(); ++i)
+  {
+    EXPECT_FLOAT_EQ(after[i].pose_.x_, before[i].pose_.x_);
+    EXPECT_NEAR(after[i].pose_.z_, before[i].pose_.z_ - 0.15f, 1e-6f);
+    EXPECT_NEAR(after[i].pose_.R_, before[i].pose_.R_ + 0.01f, 1e-6f);
+    EXPECT_NEAR(after[i].pose_.P_, before[i].pose_.P_ - 0.02f, 1e-6f);
+    EXPECT_FLOAT_EQ(after[i].weight_, before[i].weight_);
+    const Tf expected = after[i].pose_.toTf();
+    for (int k = 0; k < 9; ++k)
+    {
+      EXPECT_FLOAT_EQ(after[i].transform_.R_array_[k], expected.R_array_[k]);
+    }
+    EXPECT_FLOAT_EQ(after[i].transform_.t_array_[2], expected.t_array_[2]);
+  }
+}
+
 }  // namespace
 }  // namespace vineslam_core

@@ -185,6 +185,14 @@ public:
   bool update(bool force_update = false);
 
   /**
+   * @brief Shift every particle by the same increment (deterministic observation, e.g. the ground)
+   *
+   * Adds delta to x, y, z, roll, pitch and yaw of each particle (angles wrapped) and updates its
+   * transform. Weights and the spread of the particle set are unchanged.
+   */
+  void shiftParticles(const Pose& delta);
+
+  /**
    * @brief Add measurement model for current update cycle
    *
    * @param measurement_model Shared pointer to measurement model

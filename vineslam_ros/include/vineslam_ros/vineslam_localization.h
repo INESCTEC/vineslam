@@ -188,13 +188,28 @@ private:
     DIAGNOSTICS,  ///< Run after every LiDAR update and reported in the stats; the estimate is unchanged
   };
   RefinementMode refinement_mode_ = RefinementMode::OFF;
-  vineslam_core::PoseRefinerConfig refiner_config_;              ///< refinement.* parameters (noise and kernel from lidar.point_to_plane.*)
-  std::unique_ptr<vineslam_core::PoseRefiner> pose_refiner_;     ///< Created when refinement_mode_ is not OFF
-  vineslam_core::RefineResult last_refinement_;                  ///< Result of the last refinement
-  float last_refinement_cluster_mass_ = 0.0f;                    ///< Weight fraction of the dominant cluster it started from
-  size_t refinement_count_ = 0;                                  ///< Refinements run
-  size_t refinement_outcomes_[5] = {};                           ///< Per vineslam_core::RefineOutcome
-  std::unique_ptr<vineslam_core::Geodetic> geodetic_converter_;  ///< Geodetic coordinate converter
+  vineslam_core::PoseRefinerConfig refiner_config_;           ///< refinement.* parameters (noise and kernel from lidar.point_to_plane.*)
+  std::unique_ptr<vineslam_core::PoseRefiner> pose_refiner_;  ///< Created when refinement_mode_ is not OFF
+  vineslam_core::RefineResult last_refinement_;               ///< Result of the last refinement
+  float last_refinement_cluster_mass_ = 0.0f;                 ///< Weight fraction of the dominant cluster it started from
+  size_t refinement_count_ = 0;                               ///< Refinements run
+  size_t refinement_outcomes_[5] = {};                        ///< Per vineslam_core::RefineOutcome
+
+  /** @brief ground.observation: z/roll/pitch observed from the ground planes after each LiDAR update (G1) */
+  enum class GroundObservation
+  {
+    OFF,           ///< Not run (v2)
+    Z,             ///< Shift the particles' z (roll/pitch from the IMU; the ground roll/pitch only reported)
+    Z_ROLL_PITCH,  ///< Shift z, roll and pitch (without an IMU attitude)
+  };
+  GroundObservation ground_observation_ = GroundObservation::OFF;
+  vineslam_core::PoseRefinerConfig ground_config_;                ///< ground.* parameters: z/roll/pitch against the ground planes only
+  float ground_gain_ = 0.3f;                                      ///< Fraction of the observed correction applied per update
+  std::unique_ptr<vineslam_core::PoseRefiner> ground_estimator_;  ///< Created when ground_observation_ is not OFF
+  vineslam_core::RefineResult last_ground_;                       ///< Last ground observation
+  size_t ground_count_ = 0;                                       ///< Ground observations run
+  size_t ground_outcomes_[5] = {};                                ///< Per vineslam_core::RefineOutcome
+  std::unique_ptr<vineslam_core::Geodetic> geodetic_converter_;   ///< Geodetic coordinate converter
 
   // ============================================================================
   // MAPPING COMPONENTS

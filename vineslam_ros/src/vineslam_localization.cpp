@@ -290,6 +290,52 @@ void VineSLAMLocalization::loadParameters()
   this->get_parameter("refinement.degeneracy_max_std", refiner_config_.degeneracy_max_std_);
   refiner_config_.robust_cost_ = lidar_config_.robust_cost_;
   refiner_config_.effective_features_ = lidar_config_.effective_features_;
+
+  // Ground observation (G1): z, roll and pitch from the ground planes
+  std::string ground_observation = "off";
+  this->declare_parameter("ground.observation", ground_observation);
+  this->get_parameter("ground.observation", ground_observation);
+  if (ground_observation == "z")
+  {
+    ground_observation_ = GroundObservation::Z;
+  }
+  else if (ground_observation == "z_roll_pitch")
+  {
+    ground_observation_ = GroundObservation::Z_ROLL_PITCH;
+  }
+  else if (ground_observation != "off")
+  {
+    RCLCPP_ERROR(this->get_logger(), "Unknown ground.observation '%s' (expected 'off', 'z' or 'z_roll_pitch'), using 'off'", ground_observation.c_str());
+  }
+  ground_config_.dofs_ = { false, false, true, true, true, false };
+  ground_config_.robust_cost_ = lidar_config_.robust_cost_;
+  ground_config_.effective_features_ = lidar_config_.effective_features_;
+  double ground_max_normal_angle = 0.349;
+  int ground_min_correspondences = static_cast<int>(ground_config_.min_used_);
+  this->declare_parameter("ground.gain", ground_gain_);
+  this->get_parameter("ground.gain", ground_gain_);
+  this->declare_parameter("ground.iterations", ground_config_.iterations_);
+  this->get_parameter("ground.iterations", ground_config_.iterations_);
+  this->declare_parameter("ground.min_correspondences", ground_min_correspondences);
+  this->get_parameter("ground.min_correspondences", ground_min_correspondences);
+  this->declare_parameter("ground.max_correction_z", ground_config_.max_correction_z_);
+  this->get_parameter("ground.max_correction_z", ground_config_.max_correction_z_);
+  this->declare_parameter("ground.max_correction_tilt", ground_config_.max_correction_tilt_);
+  this->get_parameter("ground.max_correction_tilt", ground_config_.max_correction_tilt_);
+  this->declare_parameter("ground.max_normal_angle", ground_max_normal_angle);
+  this->get_parameter("ground.max_normal_angle", ground_max_normal_angle);
+  ground_config_.min_used_ = static_cast<size_t>(std::max(1, ground_min_correspondences));
+  ground_config_.min_normal_z_ = static_cast<float>(std::cos(ground_max_normal_angle));
+  ground_gain_ = std::clamp(ground_gain_, 0.0f, 1.0f);
+  if (ground_observation_ != GroundObservation::OFF)
+  {
+    RCLCPP_INFO(this->get_logger(), "ground.observation: %s (gain %.2f, %d iterations, min %zu correspondences, max correction %.3f m / %.4f rad, normals within %.3f rad of vertical)", ground_observation.c_str(), ground_gain_,
+                ground_config_.iterations_, ground_config_.min_used_, ground_config_.max_correction_z_, ground_config_.max_correction_tilt_, ground_max_normal_angle);
+    if (ground_observation_ == GroundObservation::Z_ROLL_PITCH && pf_config_.motion_model_type_ == vineslam_core::MotionModelType::ODOMETRY_2D_IMU_ATTITUDE)
+    {
+      RCLCPP_WARN(this->get_logger(), "ground.observation z_roll_pitch with motion_model.type 2d_imu_attitude: roll/pitch are reset to the IMU attitude at every prediction, only z has a lasting effect");
+    }
+  }
   if (refinement_mode_ != RefinementMode::OFF)
   {
     RCLCPP_INFO(this->get_logger(), "refinement.mode: %s (%d iterations, max correction %.3f m / %.4f rad, degenerate above %.3f m)", refinement_mode.c_str(), refiner_config_.iterations_, refiner_config_.max_correction_xy_,
@@ -554,6 +600,10 @@ void VineSLAMLocalization::loadTopologicalMap()
       if (refinement_mode_ != RefinementMode::OFF)
       {
         pose_refiner_ = std::make_unique<vineslam_core::PoseRefiner>(refiner_config_, lidar_config_.correspondences_);
+      }
+      if (ground_observation_ != GroundObservation::OFF)
+      {
+        ground_estimator_ = std::make_unique<vineslam_core::PoseRefiner>(ground_config_, lidar_config_.correspondences_);
       }
       RCLCPP_INFO(this->get_logger(), "LiDAR measurement model initialized (GPU: %s, Simple weights: %s)", lidar_config_.use_gpu_ ? "ON" : "OFF", lidar_config_.use_simple_weights_ ? "ON" : "OFF");
     }
@@ -1473,6 +1523,23 @@ void VineSLAMLocalization::performLocalizationUpdate(vineslam_core::Pose current
   // Only update map when the PF is updated
   if (updated)
   {
+    // Ground observation (G1): z (and roll/pitch without IMU) of every particle shifted towards the ground planes
+    if (ground_estimator_ && lidar_in_update)
+    {
+      last_ground_ = ground_estimator_->refine(*map_, particle_filter_->getEstimatedPose(), {}, latest_ground_plane_.points_);
+      ++ground_count_;
+      ++ground_outcomes_[static_cast<int>(last_ground_.outcome_)];
+      if (last_ground_.outcome_ == vineslam_core::RefineOutcome::ACCEPTED)
+      {
+        vineslam_core::Pose delta(0.0f, 0.0f, ground_gain_ * last_ground_.dz_, 0.0f, 0.0f, 0.0f);
+        if (ground_observation_ == GroundObservation::Z_ROLL_PITCH)
+        {
+          delta.R_ = ground_gain_ * last_ground_.droll_;
+          delta.P_ = ground_gain_ * last_ground_.dpitch_;
+        }
+        particle_filter_->shiftParticles(delta);
+      }
+    }
     // Gauss-Newton refinement against the same scan (diagnostics only: the estimate is unchanged)
     if (pose_refiner_ && lidar_in_update)
     {
@@ -1724,6 +1791,19 @@ std::string VineSLAMLocalization::generateStatsJson() const
     json << ",\"lidar_sync\":{\"scans\":" << a.taken_ << ",\"completed\":" << a.completed_ << ",\"incomplete\":" << a.incomplete_ << ",\"skipped\":" << a.skipped_ << ",\"out_of_order\":" << a.out_of_order_ << ",\"waits\":" << sync_stats_.waits_
          << ",\"aligned\":" << sync_stats_.aligned_ << ",\"unaligned\":" << sync_stats_.unaligned_ << std::setprecision(5) << ",\"age_ms\":" << sync_stats_.age_ms_ << ",\"align_dxy\":" << sync_stats_.align_dxy_
          << ",\"align_dyaw\":" << sync_stats_.align_dyaw_ << std::setprecision(3) << "}";
+  }
+  if (ground_estimator_)
+  {
+    const auto& r = last_ground_;
+    const char* outcome_names[5] = { "accepted", "few_correspondences", "all_degenerate", "too_large", "cost_increased" };
+    json << ",\"ground\":{\"count\":" << ground_count_ << ",\"outcome\":\"" << outcome_names[static_cast<int>(r.outcome_)] << "\",\"outcomes\":{";
+    for (int k = 0; k < 5; ++k)
+    {
+      json << (k ? "," : "") << "\"" << outcome_names[k] << "\":" << ground_outcomes_[k];
+    }
+    json << "}" << std::setprecision(6) << ",\"z0\":" << r.initial_pose_.z_ << ",\"roll0\":" << r.initial_pose_.R_ << ",\"pitch0\":" << r.initial_pose_.P_;
+    json << std::setprecision(5) << ",\"dz\":" << r.dz_ << ",\"droll\":" << r.droll_ << ",\"dpitch\":" << r.dpitch_ << ",\"std\":[" << r.std_(0) << "," << r.std_(1) << "," << r.std_(2) << "]";
+    json << std::setprecision(4) << ",\"degenerate\":" << r.degenerate_dirs_ << ",\"used\":" << r.used_ << std::setprecision(3) << ",\"time_ms\":" << r.time_ms_ << "}";
   }
   if (pose_refiner_)
   {

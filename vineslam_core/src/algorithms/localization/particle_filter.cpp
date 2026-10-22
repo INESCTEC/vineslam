@@ -192,6 +192,21 @@ std::vector<Particle> ParticleFilter::getParticles() const
   return particles_;
 }
 
+void ParticleFilter::shiftParticles(const Pose& delta)
+{
+  for (auto& particle : particles_)
+  {
+    Pose& p = particle.pose_;
+    p.x_ += delta.x_;
+    p.y_ += delta.y_;
+    p.z_ += delta.z_;
+    p.R_ = std::remainder(p.R_ + delta.R_, 2.0f * static_cast<float>(M_PI));
+    p.P_ = std::remainder(p.P_ + delta.P_, 2.0f * static_cast<float>(M_PI));
+    p.Y_ = std::remainder(p.Y_ + delta.Y_, 2.0f * static_cast<float>(M_PI));
+    particle.updateTransform();
+  }
+}
+
 const std::vector<Particle>& ParticleFilter::getParticlesRef() const
 {
   return particles_;
