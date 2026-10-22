@@ -168,6 +168,8 @@ Multi-sensor particle filter localization with topological mapping.
 | `num_particles` | int | `100` | Number of particles |
 | `min_translation_update` | double | `0.1` | Minimum translation to trigger a filter update (m) |
 | `min_rotation_update` | double | `0.05` | Minimum rotation to trigger a filter update (rad) |
+| `resampling.type` | string | `"low_variance"` | `"low_variance"` (v2: resample after every update) or `"systematic"` (resample only when the ESS drops below `resampling.ess_threshold`, weights accumulate in between); unknown values fall back to `"low_variance"` with an error |
+| `resampling.ess_threshold` | double | `0.5` | `systematic` only: ESS fraction of the number of particles below which the set is resampled |
 
 ### Motion Model (2D)
 | Parameter | Type | Default | Description |
@@ -176,13 +178,14 @@ Multi-sensor particle filter localization with topological mapping.
 | `motion_model.sigma_yy` | double | `0.02` | Noise in Y per unit translation distance |
 | `motion_model.sigma_xy` | double | `0.01` | Additional Y noise per unit rotation (drift during turns) |
 | `motion_model.sigma_yaw_yaw` | double | `0.02` | Rotation noise per unit rotation |
-| `motion_model.sigma_yaw_trans` | double | `0.01` | Additional rotation noise per unit translation (heading drift) |
+| `motion_model.sigma_yaw_trans` | double | `0.01` | Additional x/y noise per unit rotation [m/rad] (despite the name, it does not act on yaw) |
 | `motion_model.sigma_zz` | double | `0.01` | Fixed Z noise, not proportional to translation (for rough terrain) |
 | `motion_model.sigma_roll` | double | `0.005` | Roll noise per unit translation |
 | `motion_model.sigma_pitch` | double | `0.005` | Pitch noise per unit translation |
 | `motion_model.type` | string | `"2d"` | Motion model: `"2d"` (v2 behaviour) or `"2d_imu_attitude"` (roll/pitch of every particle set to the IMU attitude estimate plus `sigma_attitude` noise instead of random-walking; z follows the slope; requires the IMU → base TF) |
 | `motion_model.sigma_attitude` | double | `0.01` | `2d_imu_attitude` only: std dev of roll/pitch around the IMU attitude [rad] |
 | `motion_model.sigma_z_per_m` | double | `0.02` | `2d_imu_attitude` only: std dev of z noise per meter travelled [m/m] |
+| `motion_model.sigma_yaw_per_m` | double | `0.0` | Yaw noise per meter travelled [rad/m], added in quadrature to the rotation noise: keeps the particle yaw spread from collapsing when driving straight (`0` = v2 behaviour) |
 
 ### GNSS Configuration
 | Parameter | Type | Default | Description |

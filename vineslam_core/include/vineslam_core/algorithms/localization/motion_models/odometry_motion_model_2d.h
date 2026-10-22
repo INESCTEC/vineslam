@@ -36,8 +36,11 @@ struct OdometryMotionModel2DConfig
   /** @brief Rotation noise per unit rotation */
   float sigma_yaw_yaw_ = 0.02f;
 
-  /** @brief Additional rotation noise per unit translation (heading drift) */
+  /** @brief Additional x/y noise per unit rotation [m/rad] (despite the name, it does not act on yaw) */
   float sigma_yaw_trans_ = 0.01f;
+
+  /** @brief Yaw noise per meter travelled [rad/m]: keeps yaw uncertainty when driving straight (0 = v2) */
+  float sigma_yaw_per_m_ = 0.0f;
 
   // ========== Z-axis Parameters ==========
   /** @brief Fixed Z noise (for rough terrain) */

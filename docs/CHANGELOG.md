@@ -11,6 +11,7 @@ routine `Updated README`/`Updated gitlab-ci` commits are omitted.
 ## [Unreleased]
 
 ### Added
+- Particle filter robustness (Fase 1 step F1.4): yaw noise proportional to distance travelled (`motion_model.sigma_yaw_per_m`, added in quadrature to the rotation noise) and adaptive systematic resampling (`resampling.type: "systematic"`, `resampling.ess_threshold`); code defaults keep v2 (0, `"low_variance"`). On greenhouse dataset 0.002 rad/m removes the yaw-spread collapse while driving straight (4.6 % → 0 % of updates) with walls, attitude, z and yaw RPE unchanged, and is now in `the greenhouse dataset set-up`; systematic resampling halves the resamplings with no measurable gain (experiment config only). `/vineslam/localization/stats` gains `resamples`, `ess` and `spread_yaw`.
 - v3 architecture proposal (`docs/architecture/v3_proposal.md`): hybrid particle filter front-end, pose-graph back-end, future trunk landmarks.
 - Ground-truth-free benchmark on the `greenhouse dataset` reference bag: run/evaluation scripts (`scripts/benchmark/`), bag config/launch, RViz profile and v2 baseline results (`the greenhouse dataset set-up`).
 - IMU attitude estimator (roll/pitch from gyro + accelerometer, IMU mounting from TF, centripetal compensation) in `vineslam_localization_node`, published on `/vineslam/imu/attitude`; parameters `imu.attitude_tau` and `imu.attitude_compensate_centripetal`. Does not change the filter yet.

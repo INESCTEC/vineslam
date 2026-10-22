@@ -105,6 +105,27 @@ void VineSLAMLocalization::loadParameters()
   this->declare_parameter("motion_model.sigma_z_per_m", pf_config_.motion_2d_config_.sigma_z_per_m_);
   this->get_parameter("motion_model.sigma_z_per_m", pf_config_.motion_2d_config_.sigma_z_per_m_);
 
+  this->declare_parameter("motion_model.sigma_yaw_per_m", pf_config_.motion_2d_config_.sigma_yaw_per_m_);
+  this->get_parameter("motion_model.sigma_yaw_per_m", pf_config_.motion_2d_config_.sigma_yaw_per_m_);
+
+  // Resampling: v2 low variance after every update, or systematic only when the ESS is low (Fase 1 F1.4)
+  std::string resampling = "low_variance";
+  this->declare_parameter("resampling.type", resampling);
+  this->get_parameter("resampling.type", resampling);
+  if (resampling == "systematic")
+  {
+    pf_config_.resampling_type_ = vineslam_core::ResamplingType::SYSTEMATIC;
+  }
+  else if (resampling != "low_variance")
+  {
+    RCLCPP_ERROR(this->get_logger(), "Unknown resampling.type '%s' (expected 'low_variance' or 'systematic'), using 'low_variance'", resampling.c_str());
+    resampling = "low_variance";
+  }
+  this->declare_parameter("resampling.ess_threshold", pf_config_.systematic_resampling_config_.eff_sample_size_threshold_);
+  this->get_parameter("resampling.ess_threshold", pf_config_.systematic_resampling_config_.eff_sample_size_threshold_);
+  RCLCPP_INFO(this->get_logger(), "motion_model.sigma_yaw_per_m: %f, resampling.type: %s (ESS threshold %.2f, systematic only)", pf_config_.motion_2d_config_.sigma_yaw_per_m_, resampling.c_str(),
+              pf_config_.systematic_resampling_config_.eff_sample_size_threshold_);
+
   // GNSS configuration
   this->declare_parameter("gnss.datum_latitude", gnss_config_.datum_latitude_);
   this->get_parameter("gnss.datum_latitude", gnss_config_.datum_latitude_);
@@ -1495,6 +1516,9 @@ std::string VineSLAMLocalization::generateStatsJson() const
   json << "{";
   json << "\"processed_updates\":" << processed_updates_ << ",";
   json << "\"successful_updates\":" << successful_updates_ << ",";
+  json << "\"resamples\":" << pf_stats.resample_count_ << ",";
+  json << "\"ess\":" << pf_stats.effective_sample_size_ / static_cast<float>(std::max<size_t>(1, pf_config_.num_particles_)) << ",";
+  json << "\"spread_yaw\":" << std::setprecision(7) << pf_stats.pose_uncertainty_.Y_ << std::setprecision(3) << ",";
   json << "\"success_rate\":" << (processed_updates_ > 0 ? (double)successful_updates_ / processed_updates_ : 0.0) << ",";
   json << "\"last_processing_time_ms\":" << last_processing_time_ << ",";
   json << "\"pose_uncertainty\":{";
@@ -1521,7 +1545,7 @@ std::string VineSLAMLocalization::generateStatsJson() const
     kind("planars", d.build_.planars_);
     json << ",";
     kind("ground", d.build_.ground_);
-    json << ",\"spread_xy\":" << std::setprecision(4) << d.spread_xy_ << ",\"spread_yaw\":" << d.spread_yaw_ << std::setprecision(3);
+    json << ",\"spread_xy\":" << std::setprecision(5) << d.spread_xy_ << ",\"spread_yaw\":" << std::setprecision(7) << d.spread_yaw_ << std::setprecision(3);
     json << ",\"check\":{\"features\":" << d.check_.features_ << ",\"pairs\":" << d.check_.pairs_ << ",\"agree\":" << d.check_.agree_ << ",\"differ\":" << d.check_.differ_ << ",\"particle_failed\":" << d.check_.particle_failed_
          << std::setprecision(4) << ",\"residual_diff_p50\":" << d.check_.residual_diff_p50_ << ",\"residual_diff_p95\":" << d.check_.residual_diff_p95_ << ",\"residual_diff_max\":" << d.check_.residual_diff_max_ << std::setprecision(3)
          << ",\"by_kind\":{";

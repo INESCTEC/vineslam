@@ -137,7 +137,10 @@ Pose OdometryMotionModel2D::generateNoisePose(float translation_dist, float rota
   noise_pose.z_ = config_.sigma_zz_ * sampleGaussian(1.0);                                                                                           // zz
   noise_pose.R_ = config_.sigma_roll_ * sampleGaussian(1.0);                                                                                         // RR
   noise_pose.P_ = config_.sigma_pitch_ * sampleGaussian(1.0);                                                                                        // PP
-  noise_pose.Y_ = config_.sigma_yaw_yaw_ * rotation_magnitude * sampleGaussian(1.0);                                                                 // YY
+  // YY: proportional to rotation, plus a floor proportional to distance (heading drift)
+  const float sigma_yaw_rot = config_.sigma_yaw_yaw_ * rotation_magnitude;
+  const float sigma_yaw_dist = config_.sigma_yaw_per_m_ * translation_dist;
+  noise_pose.Y_ = std::sqrt(sigma_yaw_rot * sigma_yaw_rot + sigma_yaw_dist * sigma_yaw_dist) * sampleGaussian(1.0);
 
   return noise_pose;
 }

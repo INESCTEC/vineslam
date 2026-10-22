@@ -117,6 +117,7 @@ bool ParticleFilter::update(bool force_update)
 
   // Update statistics
   stats_.total_updates_++;
+  stats_.resample_count_ += resampled ? 1 : 0;
   if (force_update || (config_.force_update_interval_ > 0 && motion_step_count_ % config_.force_update_interval_ == 0))
   {
     stats_.forced_updates_++;

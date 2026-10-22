@@ -185,6 +185,10 @@ if(BUILD_TESTING)
     test/test_point_to_plane_likelihood.cpp
   )
   target_link_libraries(test_point_to_plane_likelihood ${PROJECT_NAME})
+  ament_add_gtest(test_pf_robustness
+    test/test_pf_robustness.cpp
+  )
+  target_link_libraries(test_pf_robustness ${PROJECT_NAME})
 endif()
 
 # Generate package

@@ -107,6 +107,9 @@ struct ParticleFilterStats
   /** @brief Total number of updates performed */
   size_t total_updates_ = 0;
 
+  /** @brief Updates that resampled the particle set */
+  size_t resample_count_ = 0;
+
   /** @brief Number of forced updates (due to interval) */
   size_t forced_updates_ = 0;
 
