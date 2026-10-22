@@ -62,6 +62,7 @@
 #include <vineslam_core/algorithms/localization/feature_scan_assembler.h>
 #include <vineslam_core/algorithms/localization/motion_buffer.h>
 #include <vineslam_core/algorithms/mapping/feature_mapper.h>
+#include <vineslam_core/algorithms/mapping/keyframes.h>
 #include <vineslam_core/serialization/topological_map_writer.h>
 #include <vineslam_core/serialization/topological_map_parser.h>
 #include <vineslam_core/data_structures/features/feature.h>
@@ -209,7 +210,23 @@ private:
   vineslam_core::RefineResult last_ground_;                       ///< Last ground observation
   size_t ground_count_ = 0;                                       ///< Ground observations run
   size_t ground_outcomes_[5] = {};                                ///< Per vineslam_core::RefineOutcome
-  std::unique_ptr<vineslam_core::Geodetic> geodetic_converter_;   ///< Geodetic coordinate converter
+
+  // Keyframes (Fase 2 F2.1): mapping.keyframes.* / mapping.map_from_keyframes
+  bool keyframes_enabled_ = false;                         ///< Create and store keyframes (no effect on the map by itself)
+  bool map_from_keyframes_ = false;                        ///< Only keyframe scans are inserted into the map
+  vineslam_core::KeyframeSelectorConfig keyframe_config_;  ///< Creation thresholds
+  std::unique_ptr<vineslam_core::KeyframeSelector> keyframe_selector_;
+  vineslam_core::KeyframeStore keyframes_;                                           ///< Keyframes of the session
+  std::unique_ptr<vineslam_core::PoseRefiner> keyframe_clusters_;                    ///< Only its dominantClusterPose() (unimodality test)
+  size_t keyframes_postponed_ = 0;                                                   ///< Updates where a keyframe was due but the PF was multimodal
+  rclcpp::Publisher<geometry_msgs::msg::PoseArray>::SharedPtr keyframes_publisher_;  ///< /vineslam/keyframes
+
+  /**
+   * @brief Creates a keyframe from the current scan if the selector says so (or always when force)
+   * @return true if a keyframe was created
+   */
+  bool maybeCreateKeyframe(const rclcpp::Time& timestamp, bool force);
+  std::unique_ptr<vineslam_core::Geodetic> geodetic_converter_;  ///< Geodetic coordinate converter
 
   // ============================================================================
   // MAPPING COMPONENTS

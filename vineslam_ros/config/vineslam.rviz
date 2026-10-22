@@ -1,281 +1,450 @@
 Panels:
   - Class: rviz_common/Displays
-    Name: Displays
     Help Height: 0
-    Splitter Ratio: 0.55
-    Tree Height: 700
+    Name: Displays
+    Property Tree Widget:
+      Expanded: ~
+      Splitter Ratio: 0.3403416574001312
+    Tree Height: 460
   - Class: rviz_common/Views
+    Expanded:
+      - /Current View1
     Name: Views
+    Splitter Ratio: 0.5
   - Class: rviz_common/Time
+    Experimental: false
     Name: Time
     SyncMode: 0
-    SyncSource: ""
+    SyncSource: Planars
 Visualization Manager:
   Class: ""
   Displays:
-    - Class: rviz_default_plugins/Grid
-      Name: Grid
-      Enabled: true
-      Reference Frame: <Fixed Frame>
+    - Alpha: 0.30000001192092896
       Cell Size: 10
-      Plane Cell Count: 60
+      Class: rviz_default_plugins/Grid
       Color: 160; 160; 164
-      Alpha: 0.3
+      Enabled: true
       Line Style:
-        Line Width: 0.03
+        Line Width: 0.029999999329447746
         Value: Lines
+      Name: Grid
       Normal Cell Count: 0
       Offset:
         X: 0
         Y: 0
         Z: 0
       Plane: XY
+      Plane Cell Count: 60
+      Reference Frame: <Fixed Frame>
+      Value: true
     - Class: rviz_default_plugins/TF
-      Name: TF
       Enabled: false
+      Frame Timeout: 15
+      Frames:
+        All Enabled: false
+      Marker Scale: 2
+      Name: TF
       Show Arrows: false
       Show Axes: true
       Show Names: true
-      Marker Scale: 2
+      Tree:
+        {}
       Update Interval: 0
-      Frames:
-        All Enabled: false
-        base_link:
-          Value: true
-        map:
-          Value: true
-        velodyne:
-          Value: true
+      Value: false
     - Class: rviz_common/Group
-      Name: Map
-      Enabled: true
       Displays:
-        - Class: rviz_default_plugins/PointCloud2
-          Name: Ground map
-          Enabled: true
-          Topic:
-            Value: /vineslam/mapping/ground
-            Depth: 1
-            Durability Policy: Volatile
-            History Policy: Keep Last
-            Reliability Policy: Reliable
-          Style: Points
-          Size (Pixels): 2
-          Size (m): 0.05
-          Alpha: 0.6
-          Color Transformer: AxisColor
-          Axis: Z
-          Use Fixed Frame: true
-          Autocompute Value Bounds: true
-          Decay Time: 0
-          Position Transformer: XYZ
-          Selectable: false
-        - Class: rviz_default_plugins/PointCloud2
-          Name: Planar map
-          Enabled: true
-          Topic:
-            Value: /vineslam/mapping/planars
-            Depth: 1
-            Durability Policy: Volatile
-            History Policy: Keep Last
-            Reliability Policy: Reliable
-          Style: Points
-          Size (Pixels): 2
-          Size (m): 0.05
-          Alpha: 1
-          Color Transformer: AxisColor
-          Axis: Z
-          Use Fixed Frame: true
-          Autocompute Value Bounds: true
-          Decay Time: 0
-          Position Transformer: XYZ
-          Selectable: false
-        - Class: rviz_default_plugins/PointCloud2
-          Name: Corner map
-          Enabled: true
-          Topic:
-            Value: /vineslam/mapping/corners
-            Depth: 1
-            Durability Policy: Volatile
-            History Policy: Keep Last
-            Reliability Policy: Reliable
-          Style: Points
-          Size (Pixels): 4
-          Size (m): 0.05
-          Alpha: 1
-          Color Transformer: FlatColor
-          Color: 255; 85; 0
-          Decay Time: 0
-          Position Transformer: XYZ
-          Selectable: false
-        - Class: rviz_default_plugins/MarkerArray
-          Name: Topological map
-          Enabled: false
-          Topic:
-            Value: /vineslam/mapping/topological
-            Depth: 1
-            Durability Policy: Volatile
-            History Policy: Keep Last
-            Reliability Policy: Reliable
-          Namespaces: {}
-    - Class: rviz_common/Group
-      Name: Localization
-      Enabled: true
-      Displays:
-        - Class: rviz_default_plugins/PoseArray
-          Name: Particles
-          Enabled: true
-          Topic:
-            Value: /vineslam/localization/particles
-            Depth: 1
-            Durability Policy: Volatile
-            History Policy: Keep Last
-            Reliability Policy: Reliable
-          Shape: Arrow (Flat)
-          Color: 0; 170; 255
-          Alpha: 0.8
-          Arrow Length: 0.3
-          Head Length: 0.07
-          Head Radius: 0.03
-          Shaft Length: 0.23
-          Shaft Radius: 0.01
-        - Class: rviz_default_plugins/PoseWithCovariance
-          Name: Estimated pose
-          Enabled: true
-          Topic:
-            Value: /vineslam/localization/pose
-            Depth: 5
-            Durability Policy: Volatile
-            History Policy: Keep Last
-            Reliability Policy: Reliable
-          Shape: Axes
-          Axes Length: 1
-          Axes Radius: 0.08
-          Covariance:
+        - Alpha: 0.6000000238418579
+          Autocompute Intensity Bounds: true
+          Autocompute Value Bounds:
+            Max Value: 7.649313926696777
+            Min Value: -0.24326512217521667
             Value: true
-            Position:
-              Value: true
-              Alpha: 0.3
-              Color: 204; 51; 204
-              Scale: 1
+          Axis: Z
+          Channel Name: intensity
+          Class: rviz_default_plugins/PointCloud2
+          Color: 255; 255; 255
+          Color Transformer: AxisColor
+          Decay Time: 0
+          Enabled: true
+          Invert Rainbow: false
+          Max Color: 255; 255; 255
+          Max Intensity: 4096
+          Min Color: 0; 0; 0
+          Min Intensity: 0
+          Name: Ground map
+          Position Transformer: XYZ
+          Selectable: false
+          Size (Pixels): 2
+          Size (m): 0.05000000074505806
+          Style: Points
+          Topic:
+            Depth: 1
+            Durability Policy: Volatile
+            Filter size: 10
+            History Policy: Keep Last
+            Reliability Policy: Reliable
+            Value: /vineslam/mapping/ground
+          Use Fixed Frame: true
+          Use rainbow: true
+          Value: true
+        - Alpha: 1
+          Autocompute Intensity Bounds: true
+          Autocompute Value Bounds:
+            Max Value: 15.443744659423828
+            Min Value: -0.021802011877298355
+            Value: true
+          Axis: Z
+          Channel Name: intensity
+          Class: rviz_default_plugins/PointCloud2
+          Color: 255; 255; 255
+          Color Transformer: AxisColor
+          Decay Time: 0
+          Enabled: true
+          Invert Rainbow: false
+          Max Color: 255; 255; 255
+          Max Intensity: 4096
+          Min Color: 0; 0; 0
+          Min Intensity: 0
+          Name: Planar map
+          Position Transformer: XYZ
+          Selectable: false
+          Size (Pixels): 2
+          Size (m): 0.05000000074505806
+          Style: Points
+          Topic:
+            Depth: 1
+            Durability Policy: Volatile
+            Filter size: 10
+            History Policy: Keep Last
+            Reliability Policy: Reliable
+            Value: /vineslam/mapping/planars
+          Use Fixed Frame: true
+          Use rainbow: true
+          Value: true
+        - Alpha: 1
+          Autocompute Intensity Bounds: true
+          Autocompute Value Bounds:
+            Max Value: 10
+            Min Value: -10
+            Value: true
+          Axis: Z
+          Channel Name: intensity
+          Class: rviz_default_plugins/PointCloud2
+          Color: 255; 85; 0
+          Color Transformer: FlatColor
+          Decay Time: 0
+          Enabled: true
+          Invert Rainbow: false
+          Max Color: 255; 255; 255
+          Max Intensity: 4096
+          Min Color: 0; 0; 0
+          Min Intensity: 0
+          Name: Corner map
+          Position Transformer: XYZ
+          Selectable: false
+          Size (Pixels): 4
+          Size (m): 0.05000000074505806
+          Style: Points
+          Topic:
+            Depth: 1
+            Durability Policy: Volatile
+            Filter size: 10
+            History Policy: Keep Last
+            Reliability Policy: Reliable
+            Value: /vineslam/mapping/corners
+          Use Fixed Frame: true
+          Use rainbow: true
+          Value: true
+        - Class: rviz_default_plugins/MarkerArray
+          Enabled: false
+          Name: Topological map
+          Namespaces:
+            {}
+          Topic:
+            Depth: 1
+            Durability Policy: Volatile
+            History Policy: Keep Last
+            Reliability Policy: Reliable
+            Value: /vineslam/mapping/topological
+          Value: false
+      Enabled: true
+      Name: Map
+    - Class: rviz_common/Group
+      Displays:
+        - Alpha: 0.800000011920929
+          Arrow Length: 0.30000001192092896
+          Axes Length: 0.30000001192092896
+          Axes Radius: 0.009999999776482582
+          Class: rviz_default_plugins/PoseArray
+          Color: 0; 170; 255
+          Enabled: true
+          Head Length: 0.07000000029802322
+          Head Radius: 0.029999999329447746
+          Name: Particles
+          Shaft Length: 0.23000000417232513
+          Shaft Radius: 0.009999999776482582
+          Shape: Arrow (Flat)
+          Topic:
+            Depth: 1
+            Durability Policy: Volatile
+            Filter size: 10
+            History Policy: Keep Last
+            Reliability Policy: Reliable
+            Value: /vineslam/localization/particles
+          Value: true
+        - Alpha: 1
+          Axes Length: 1
+          Axes Radius: 0.07999999821186066
+          Class: rviz_default_plugins/PoseWithCovariance
+          Color: 255; 25; 0
+          Covariance:
             Orientation:
-              Value: false
               Alpha: 0.5
               Color: 255; 255; 127
               Color Style: Unique
               Frame: Local
               Offset: 1
               Scale: 1
-        - Class: rviz_default_plugins/Odometry
-          Name: Odometry input (map frame)
-          Enabled: false
+              Value: false
+            Position:
+              Alpha: 0.30000001192092896
+              Color: 204; 51; 204
+              Scale: 1
+              Value: true
+            Value: true
+          Enabled: true
+          Head Length: 0.30000001192092896
+          Head Radius: 0.10000000149011612
+          Name: Estimated pose
+          Shaft Length: 1
+          Shaft Radius: 0.05000000074505806
+          Shape: Axes
           Topic:
-            Value: /vineslam/input/odom
             Depth: 5
             Durability Policy: Volatile
+            Filter size: 10
             History Policy: Keep Last
             Reliability Policy: Reliable
-          Keep: 200
-          Position Tolerance: 0.2
-          Angle Tolerance: 0.1
-          Shape:
-            Value: Arrow
-            Color: 255; 255; 0
-            Alpha: 1
-            Shaft Length: 0.5
-            Shaft Radius: 0.03
-            Head Length: 0.15
-            Head Radius: 0.08
+            Value: /vineslam/localization/pose
+          Value: true
+        - Angle Tolerance: 0.10000000149011612
+          Class: rviz_default_plugins/Odometry
           Covariance:
+            Orientation:
+              Alpha: 0.5
+              Color: 255; 255; 127
+              Color Style: Unique
+              Frame: Local
+              Offset: 1
+              Scale: 1
+              Value: true
+            Position:
+              Alpha: 0.30000001192092896
+              Color: 204; 51; 204
+              Scale: 1
+              Value: true
             Value: false
-        - Class: rviz_default_plugins/MarkerArray
-          Name: Correspondences
           Enabled: false
+          Keep: 200
+          Name: Odometry input (map frame)
+          Position Tolerance: 0.20000000298023224
+          Shape:
+            Alpha: 1
+            Axes Length: 1
+            Axes Radius: 0.10000000149011612
+            Color: 255; 255; 0
+            Head Length: 0.15000000596046448
+            Head Radius: 0.07999999821186066
+            Shaft Length: 0.5
+            Shaft Radius: 0.029999999329447746
+            Value: Arrow
           Topic:
-            Value: /vineslam/localization/correspondences
+            Depth: 5
+            Durability Policy: Volatile
+            Filter size: 10
+            History Policy: Keep Last
+            Reliability Policy: Reliable
+            Value: /vineslam/input/odom
+          Value: false
+        - Class: rviz_default_plugins/MarkerArray
+          Enabled: false
+          Name: Correspondences
+          Namespaces:
+            {}
+          Topic:
             Depth: 1
             Durability Policy: Volatile
             History Policy: Keep Last
             Reliability Policy: Reliable
-          Namespaces: {}
-    - Class: rviz_common/Group
-      Name: Current scan (base_link)
+            Value: /vineslam/localization/correspondences
+          Value: false
       Enabled: true
+      Name: Localization
+    - Class: rviz_common/Group
       Displays:
-        - Class: rviz_default_plugins/PointCloud2
-          Name: Ground plane
-          Enabled: true
-          Topic:
-            Value: /vineslam/features/ground_plane
-            Depth: 5
-            Durability Policy: Volatile
-            History Policy: Keep Last
-            Reliability Policy: Reliable
-          Style: Points
-          Size (Pixels): 3
-          Size (m): 0.05
-          Alpha: 1
-          Color Transformer: FlatColor
+        - Alpha: 1
+          Autocompute Intensity Bounds: true
+          Autocompute Value Bounds:
+            Max Value: 10
+            Min Value: -10
+            Value: true
+          Axis: Z
+          Channel Name: intensity
+          Class: rviz_default_plugins/PointCloud2
           Color: 0; 200; 0
+          Color Transformer: FlatColor
           Decay Time: 0
+          Enabled: true
+          Invert Rainbow: false
+          Max Color: 255; 255; 255
+          Max Intensity: 4096
+          Min Color: 0; 0; 0
+          Min Intensity: 0
+          Name: Ground plane
           Position Transformer: XYZ
           Selectable: false
-        - Class: rviz_default_plugins/PointCloud2
-          Name: Planars
-          Enabled: true
-          Topic:
-            Value: /vineslam/features/planars
-            Depth: 5
-            Durability Policy: Volatile
-            History Policy: Keep Last
-            Reliability Policy: Reliable
-          Style: Points
           Size (Pixels): 3
-          Size (m): 0.05
-          Alpha: 1
-          Color Transformer: FlatColor
-          Color: 255; 255; 255
-          Decay Time: 0
-          Position Transformer: XYZ
-          Selectable: false
-        - Class: rviz_default_plugins/PointCloud2
-          Name: Corners
-          Enabled: true
+          Size (m): 0.05000000074505806
+          Style: Points
           Topic:
-            Value: /vineslam/features/corners
             Depth: 5
             Durability Policy: Volatile
+            Filter size: 10
             History Policy: Keep Last
             Reliability Policy: Reliable
-          Style: Points
-          Size (Pixels): 5
-          Size (m): 0.05
-          Alpha: 1
+            Value: /vineslam/features/ground_plane
+          Use Fixed Frame: true
+          Use rainbow: true
+          Value: true
+        - Alpha: 1
+          Autocompute Intensity Bounds: true
+          Autocompute Value Bounds:
+            Max Value: 10
+            Min Value: -10
+            Value: true
+          Axis: Z
+          Channel Name: intensity
+          Class: rviz_default_plugins/PointCloud2
+          Color: 255; 255; 255
           Color Transformer: FlatColor
-          Color: 255; 0; 0
           Decay Time: 0
+          Enabled: true
+          Invert Rainbow: false
+          Max Color: 255; 255; 255
+          Max Intensity: 4096
+          Min Color: 0; 0; 0
+          Min Intensity: 0
+          Name: Planars
           Position Transformer: XYZ
           Selectable: false
-        - Class: rviz_default_plugins/PointCloud2
-          Name: Raw LiDAR
-          Enabled: false
+          Size (Pixels): 3
+          Size (m): 0.05000000074505806
+          Style: Points
           Topic:
-            Value: /robot/velodyne_points
             Depth: 5
             Durability Policy: Volatile
+            Filter size: 10
+            History Policy: Keep Last
+            Reliability Policy: Reliable
+            Value: /vineslam/features/planars
+          Use Fixed Frame: true
+          Use rainbow: true
+          Value: true
+        - Alpha: 1
+          Autocompute Intensity Bounds: true
+          Autocompute Value Bounds:
+            Max Value: 10
+            Min Value: -10
+            Value: true
+          Axis: Z
+          Channel Name: intensity
+          Class: rviz_default_plugins/PointCloud2
+          Color: 255; 0; 0
+          Color Transformer: FlatColor
+          Decay Time: 0
+          Enabled: true
+          Invert Rainbow: false
+          Max Color: 255; 255; 255
+          Max Intensity: 4096
+          Min Color: 0; 0; 0
+          Min Intensity: 0
+          Name: Corners
+          Position Transformer: XYZ
+          Selectable: false
+          Size (Pixels): 5
+          Size (m): 0.05000000074505806
+          Style: Points
+          Topic:
+            Depth: 5
+            Durability Policy: Volatile
+            Filter size: 10
+            History Policy: Keep Last
+            Reliability Policy: Reliable
+            Value: /vineslam/features/corners
+          Use Fixed Frame: true
+          Use rainbow: true
+          Value: true
+        - Alpha: 0.5
+          Autocompute Intensity Bounds: true
+          Autocompute Value Bounds:
+            Max Value: 10
+            Min Value: -10
+            Value: true
+          Axis: Z
+          Channel Name: intensity
+          Class: rviz_default_plugins/PointCloud2
+          Color: 255; 255; 255
+          Color Transformer: Intensity
+          Decay Time: 0
+          Enabled: false
+          Invert Rainbow: false
+          Max Color: 255; 255; 255
+          Max Intensity: 4096
+          Min Color: 0; 0; 0
+          Min Intensity: 0
+          Name: Raw LiDAR
+          Position Transformer: XYZ
+          Selectable: false
+          Size (Pixels): 1
+          Size (m): 0.05000000074505806
+          Style: Points
+          Topic:
+            Depth: 5
+            Durability Policy: Volatile
+            Filter size: 10
             History Policy: Keep Last
             Reliability Policy: Best Effort
-          Style: Points
-          Size (Pixels): 1
-          Size (m): 0.05
-          Alpha: 0.5
-          Color Transformer: Intensity
-          Channel Name: intensity
+            Value: /robot/velodyne_points
           Use Fixed Frame: true
-          Autocompute Intensity Bounds: true
-          Decay Time: 0
-          Position Transformer: XYZ
-          Selectable: false
+          Use rainbow: true
+          Value: false
+      Enabled: true
+      Name: Current scan (base_link)
+    - Class: rviz_common/Group
+      Displays:
+        - Alpha: 1
+          Arrow Length: 0.6000000238418579
+          Axes Length: 0.6000000238418579
+          Axes Radius: 0.15000000596046448
+          Class: rviz_default_plugins/PoseArray
+          Color: 255; 170; 0
+          Enabled: true
+          Head Length: 0.07000000029802322
+          Head Radius: 0.029999999329447746
+          Name: Keyframes
+          Shaft Length: 0.23000000417232513
+          Shaft Radius: 0.009999999776482582
+          Shape: Axes
+          Topic:
+            Depth: 1
+            Durability Policy: Transient Local
+            Filter size: 10
+            History Policy: Keep Last
+            Reliability Policy: Reliable
+            Value: /vineslam/keyframes
+          Value: true
+      Enabled: true
+      Name: Graph
   Enabled: true
   Global Options:
     Background Color: 30; 30; 36
@@ -297,20 +466,37 @@ Visualization Manager:
   Views:
     Current:
       Class: rviz_default_plugins/Orbit
-      Name: Current View
-      Target Frame: base_link
+      Distance: 39.089839935302734
+      Enable Stereo Rendering:
+        Stereo Eye Separation: 0.05999999865889549
+        Stereo Focal Distance: 1
+        Swap Stereo Eyes: false
+        Value: false
       Focal Point:
-        X: 0
-        Y: 0
-        Z: 0
-      Distance: 40
-      Pitch: 0.75
-      Yaw: 3.9
-      Near Clip Distance: 0.01
+        X: 27.950027465820312
+        Y: 44.41965866088867
+        Z: 0.04354896768927574
+      Focal Shape Fixed Size: true
+      Focal Shape Size: 0.05000000074505806
+      Invert Z Axis: false
+      Name: Current View
+      Near Clip Distance: 0.009999999776482582
+      Pitch: 1.5697963237762451
+      Target Frame: base_link
       Value: Orbit (rviz)
+      Yaw: 4.735011100769043
     Saved: ~
 Window Geometry:
-  Width: 1600
-  Height: 950
+  Displays:
+    collapsed: false
+  Height: 1043
   Hide Left Dock: false
   Hide Right Dock: true
+  QMainWindow State: 000000ff00000000fd0000000100000000000002fb000003b9fc0200000003fb000000100044006900730070006c006100790073010000003d00000209000000c900fffffffb0000000a00560069006500770073010000024c00000151000000a400fffffffb0000000800540069006d006501000003a3000000530000003900ffffff0000047f000003b900000004000000040000000800000008fc0000000100000002000000010000000a0054006f006f006c00730100000000ffffffff0000000000000000
+  Time:
+    collapsed: false
+  Views:
+    collapsed: false
+  Width: 1920
+  X: 0
+  Y: 0

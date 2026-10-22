@@ -128,6 +128,7 @@ Multi-sensor particle filter localization with topological mapping.
 | `/vineslam/localization/stats` | [std_msgs/String](https://docs.ros2.org/humble/api/std_msgs/msg/String.html) | Particle filter statistics (JSON) |
 | `/vineslam/localization/current_state` | [std_msgs/String](https://docs.ros2.org/humble/api/std_msgs/msg/String.html) | Current localization state |
 | `/vineslam/localization/correspondences` | [visualization_msgs/MarkerArray](https://docs.ros2.org/humble/api/visualization_msgs/msg/MarkerArray.html) | Feature correspondences visualization |
+| `/vineslam/keyframes` | [geometry_msgs/PoseArray](https://docs.ros2.org/humble/api/geometry_msgs/msg/PoseArray.html) | Only with `mapping.keyframes.enabled`: poses of all keyframes, republished when one is created (transient local) |
 
 **Mapping Outputs:**
 | Topic | Message Type | Description |
@@ -255,6 +256,11 @@ Multi-sensor particle filter localization with topological mapping.
 | Parameter | Type | Default | Description |
 |-----------|------|---------|-------------|
 | `mapping.enable_mapping` | bool | `false` | Enable **map building**, or perform **Localization-only** with a previously built map |
+| `mapping.keyframes.enabled` | bool | `false` | Create and store keyframes (pose + scan) after LiDAR updates, published on `/vineslam/keyframes`; `keyframes` object in `/vineslam/localization/stats` (Fase 2 F2.1) |
+| `mapping.keyframes.min_distance` | double | `1.0` | Translation since the last keyframe that creates a new one [m] |
+| `mapping.keyframes.min_rotation` | double | `0.1745` | Yaw change since the last keyframe that creates a new one [rad] |
+| `mapping.keyframes.min_cluster_mass` | double | `0.9` | Keyframes only while the particle filter is unimodal (dominant cluster weight fraction); otherwise postponed |
+| `mapping.map_from_keyframes` | bool | `false` | Requires `mapping.keyframes.enabled`: only keyframe scans are inserted into the map (LeGO-LOAM-like; the map becomes a function of the keyframes). `false`: every scan (v2) |
 | `topological_map.folder` | string | `""` | Directory for map storage — must be set explicitly (no in-code default) |
 | `topological_map.dimensions.x` | double | `50.0` | Map size in x (meters) |
 | `topological_map.dimensions.y` | double | `50.0` | Map size in y (meters) |

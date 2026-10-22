@@ -58,6 +58,7 @@ set(VINESLAM_CORE_SOURCES
   
   # Algorithms - Mapping
   src/algorithms/mapping/feature_mapper.cpp
+  src/algorithms/mapping/keyframes.cpp
 
   # Data Structures - Features
   src/data_structures/features/feature.cpp
@@ -204,6 +205,10 @@ if(BUILD_TESTING)
     test/test_motion_buffer.cpp
   )
   target_link_libraries(test_motion_buffer ${PROJECT_NAME})
+  ament_add_gtest(test_keyframes
+    test/test_keyframes.cpp
+  )
+  target_link_libraries(test_keyframes ${PROJECT_NAME})
 endif()
 
 # Generate package

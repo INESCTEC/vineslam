@@ -291,6 +291,34 @@ void VineSLAMLocalization::loadParameters()
   refiner_config_.robust_cost_ = lidar_config_.robust_cost_;
   refiner_config_.effective_features_ = lidar_config_.effective_features_;
 
+  // Keyframes (Fase 2 F2.1)
+  double keyframe_min_distance = keyframe_config_.min_distance_, keyframe_min_rotation = keyframe_config_.min_rotation_, keyframe_min_cluster_mass = keyframe_config_.min_cluster_mass_;
+  this->declare_parameter("mapping.keyframes.enabled", keyframes_enabled_);
+  this->get_parameter("mapping.keyframes.enabled", keyframes_enabled_);
+  this->declare_parameter("mapping.keyframes.min_distance", keyframe_min_distance);
+  this->get_parameter("mapping.keyframes.min_distance", keyframe_min_distance);
+  this->declare_parameter("mapping.keyframes.min_rotation", keyframe_min_rotation);
+  this->get_parameter("mapping.keyframes.min_rotation", keyframe_min_rotation);
+  this->declare_parameter("mapping.keyframes.min_cluster_mass", keyframe_min_cluster_mass);
+  this->get_parameter("mapping.keyframes.min_cluster_mass", keyframe_min_cluster_mass);
+  this->declare_parameter("mapping.map_from_keyframes", map_from_keyframes_);
+  this->get_parameter("mapping.map_from_keyframes", map_from_keyframes_);
+  keyframe_config_.min_distance_ = static_cast<float>(keyframe_min_distance);
+  keyframe_config_.min_rotation_ = static_cast<float>(keyframe_min_rotation);
+  keyframe_config_.min_cluster_mass_ = static_cast<float>(keyframe_min_cluster_mass);
+  if (map_from_keyframes_ && !keyframes_enabled_)
+  {
+    RCLCPP_ERROR(this->get_logger(), "mapping.map_from_keyframes requires mapping.keyframes.enabled: mapping every scan");
+    map_from_keyframes_ = false;
+  }
+  if (keyframes_enabled_)
+  {
+    keyframe_selector_ = std::make_unique<vineslam_core::KeyframeSelector>(keyframe_config_);
+    keyframe_clusters_ = std::make_unique<vineslam_core::PoseRefiner>();
+    RCLCPP_INFO(this->get_logger(), "mapping.keyframes: every %.2f m or %.3f rad, PF dominant cluster >= %.2f; map from keyframes: %s", keyframe_config_.min_distance_, keyframe_config_.min_rotation_, keyframe_config_.min_cluster_mass_,
+                map_from_keyframes_ ? "true" : "false");
+  }
+
   // Ground observation (G1): z, roll and pitch from the ground planes
   std::string ground_observation = "off";
   this->declare_parameter("ground.observation", ground_observation);
@@ -516,6 +544,10 @@ void VineSLAMLocalization::initializeRosInterface()
 
   // Publishers
   pose_publisher_ = this->create_publisher<geometry_msgs::msg::PoseWithCovarianceStamped>("vineslam/localization/pose", config_.queue_size_);
+  if (keyframes_enabled_)
+  {
+    keyframes_publisher_ = this->create_publisher<geometry_msgs::msg::PoseArray>("vineslam/keyframes", rclcpp::QoS(1).transient_local());
+  }
   particles_publisher_ = this->create_publisher<geometry_msgs::msg::PoseArray>("vineslam/localization/particles", config_.queue_size_);
   path_publisher_ = this->create_publisher<nav_msgs::msg::Path>("vineslam/path", config_.queue_size_);
   gps_publisher_ = this->create_publisher<geometry_msgs::msg::PoseStamped>("vineslam/input/gps", config_.queue_size_);
@@ -1392,6 +1424,58 @@ void VineSLAMLocalization::initializeLocalizationOnlyMode()
 // LOCALIZATION UPDATE
 // ============================================================================
 
+bool VineSLAMLocalization::maybeCreateKeyframe(const rclcpp::Time& timestamp, bool force)
+{
+  const vineslam_core::Pose pose = particle_filter_->getEstimatedPose();
+  float cluster_mass = 1.0f;
+  keyframe_clusters_->dominantClusterPose(particle_filter_->getParticlesRef(), cluster_mass);
+  if (!force)
+  {
+    const vineslam_core::KeyframeDecision decision = keyframe_selector_->decide(pose, cluster_mass);
+    if (decision == vineslam_core::KeyframeDecision::POSTPONED)
+    {
+      ++keyframes_postponed_;
+    }
+    if (decision != vineslam_core::KeyframeDecision::CREATE)
+    {
+      return false;
+    }
+  }
+  vineslam_core::Keyframe keyframe;
+  keyframe.stamp_ = timestamp.seconds();
+  keyframe.pose_ = pose;
+  keyframe.corners_ = latest_corners_;
+  keyframe.planars_ = latest_planars_;
+  keyframe.ground_ = latest_ground_plane_.points_;
+  keyframe.cluster_mass_ = cluster_mass;
+  const vineslam_core::Pose spread = particle_filter_->getStats().pose_uncertainty_;
+  keyframe.spread_xy_ = std::hypot(spread.x_, spread.y_);
+  keyframe.spread_yaw_ = spread.Y_;
+  keyframes_.add(std::move(keyframe));
+  keyframe_selector_->accepted(pose);
+
+  if (keyframes_publisher_)
+  {
+    geometry_msgs::msg::PoseArray msg;
+    msg.header.stamp = timestamp;
+    msg.header.frame_id = core_params_.world_frame_id_;
+    msg.poses.reserve(keyframes_.size());
+    for (const auto& k : keyframes_.all())
+    {
+      geometry_msgs::msg::Pose p;
+      p.position.x = k.pose_.x_;
+      p.position.y = k.pose_.y_;
+      p.position.z = k.pose_.z_;
+      tf2::Quaternion q;
+      q.setRPY(k.pose_.R_, k.pose_.P_, k.pose_.Y_);
+      p.orientation = tf2::toMsg(q);
+      msg.poses.push_back(p);
+    }
+    keyframes_publisher_->publish(msg);
+  }
+  return true;
+}
+
 bool VineSLAMLocalization::takeSyncedScan(const vineslam_core::Pose& odom_increment, const rclcpp::Time& timestamp)
 {
   const double t_update = timestamp.seconds();
@@ -1555,8 +1639,11 @@ void VineSLAMLocalization::performLocalizationUpdate(vineslam_core::Pose current
       ++refinement_count_;
       ++refinement_outcomes_[static_cast<int>(last_refinement_.outcome_)];
     }
-    // Perform mapping if enabled (with lidar.sync_features, each scan once, with the pose of its update)
-    if (config_.enable_mapping_ && has_lidar_features_ && (!sync_features_ || new_scan))
+    // Keyframe from the scan of this update (F2.1)
+    const bool new_keyframe = keyframe_selector_ && lidar_in_update && maybeCreateKeyframe(timestamp, false);
+    // Perform mapping if enabled (with lidar.sync_features, each scan once, with the pose of its update;
+    // with mapping.map_from_keyframes, keyframe scans only)
+    if (config_.enable_mapping_ && has_lidar_features_ && (!sync_features_ || new_scan) && (!map_from_keyframes_ || new_keyframe))
     {
       performMapping();
     }
@@ -1565,6 +1652,10 @@ void VineSLAMLocalization::performLocalizationUpdate(vineslam_core::Pose current
   // Initialize map before localization
   if (config_.enable_mapping_ && map_is_empty_ && has_lidar_features_)
   {
+    if (keyframe_selector_)
+    {
+      maybeCreateKeyframe(timestamp, true);  // keyframe 0: the scan that initialises the map
+    }
     performMapping(true);
     map_is_empty_ = false;
   }
@@ -1801,6 +1892,12 @@ std::string VineSLAMLocalization::generateStatsJson() const
     json << ",\"lidar_sync\":{\"scans\":" << a.taken_ << ",\"completed\":" << a.completed_ << ",\"incomplete\":" << a.incomplete_ << ",\"skipped\":" << a.skipped_ << ",\"out_of_order\":" << a.out_of_order_ << ",\"waits\":" << sync_stats_.waits_
          << ",\"aligned\":" << sync_stats_.aligned_ << ",\"unaligned\":" << sync_stats_.unaligned_ << std::setprecision(5) << ",\"age_ms\":" << sync_stats_.age_ms_ << ",\"align_dxy\":" << sync_stats_.align_dxy_
          << ",\"align_dyaw\":" << sync_stats_.align_dyaw_ << std::setprecision(3) << "}";
+  }
+  if (keyframe_selector_)
+  {
+    const vineslam_core::Pose pose = particle_filter_->getEstimatedPose();
+    json << ",\"keyframes\":{\"count\":" << keyframes_.size() << ",\"postponed\":" << keyframes_postponed_ << std::setprecision(4) << ",\"distance_since_last\":" << keyframe_selector_->distanceSinceLast(pose)
+         << ",\"rotation_since_last\":" << keyframe_selector_->rotationSinceLast(pose) << std::setprecision(3) << "}";
   }
   if (ground_estimator_)
   {
