@@ -170,6 +170,11 @@ Multi-sensor particle filter localization with topological mapping.
 | `min_rotation_update` | double | `0.05` | Minimum rotation to trigger a filter update (rad) |
 | `resampling.type` | string | `"low_variance"` | `"low_variance"` (v2: resample after every update) or `"systematic"` (resample only when the ESS drops below `resampling.ess_threshold`, weights accumulate in between); unknown values fall back to `"low_variance"` with an error |
 | `resampling.ess_threshold` | double | `0.5` | `systematic` only: ESS fraction of the number of particles below which the set is resampled |
+| `refinement.mode` | string | `"off"` | Gauss-Newton x/y/yaw point-to-plane refinement of the dominant particle cluster after every LiDAR update (Fase 1 F1.5): `"off"` (v2) or `"diagnostics"` (run and reported under `refinement` in `/vineslam/localization/stats`; pose and map unchanged); unknown values fall back to `"off"` with an error. Noise, kernel and tempering from `lidar.point_to_plane.*`, neighbourhoods from `lidar.correspondences.*` |
+| `refinement.iterations` | int | `3` | Gauss-Newton iterations (planes re-associated at each one) |
+| `refinement.max_correction_xy` | double | `0.15` | Larger x/y corrections are rejected [m] |
+| `refinement.max_correction_yaw` | double | `0.0262` | Larger yaw corrections are rejected [rad] |
+| `refinement.degeneracy_max_std` | double | `0.15` | Directions whose tempered std dev exceeds this are not corrected (left at the particle filter value) [m, yaw scaled by 10 m] |
 
 ### Motion Model (2D)
 | Parameter | Type | Default | Description |

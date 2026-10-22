@@ -58,6 +58,7 @@
 #include <vineslam_core/algorithms/localization/measurement_models/imu_measurement_model.h>
 #include <vineslam_core/algorithms/localization/measurement_models/lidar_measurement_model.h>
 #include <vineslam_core/algorithms/localization/map_interface.h>
+#include <vineslam_core/algorithms/localization/pose_refiner.h>
 #include <vineslam_core/algorithms/mapping/feature_mapper.h>
 #include <vineslam_core/serialization/topological_map_writer.h>
 #include <vineslam_core/serialization/topological_map_parser.h>
@@ -177,7 +178,21 @@ private:
   std::shared_ptr<vineslam_core::GNSSMeasurementModel> gnss_model_;    ///< GNSS measurement model
   std::shared_ptr<vineslam_core::IMUMeasurementModel> imu_model_;      ///< IMU measurement model
   std::shared_ptr<vineslam_core::LiDARMeasurementModel> lidar_model_;  ///< LiDAR measurement model
-  std::unique_ptr<vineslam_core::Geodetic> geodetic_converter_;        ///< Geodetic coordinate converter
+
+  /** @brief refinement.mode: Gauss-Newton refinement of the estimate (Fase 1, F1.5) */
+  enum class RefinementMode
+  {
+    OFF,          ///< Not run (v2)
+    DIAGNOSTICS,  ///< Run after every LiDAR update and reported in the stats; the estimate is unchanged
+  };
+  RefinementMode refinement_mode_ = RefinementMode::OFF;
+  vineslam_core::PoseRefinerConfig refiner_config_;              ///< refinement.* parameters (noise and kernel from lidar.point_to_plane.*)
+  std::unique_ptr<vineslam_core::PoseRefiner> pose_refiner_;     ///< Created when refinement_mode_ is not OFF
+  vineslam_core::RefineResult last_refinement_;                  ///< Result of the last refinement
+  float last_refinement_cluster_mass_ = 0.0f;                    ///< Weight fraction of the dominant cluster it started from
+  size_t refinement_count_ = 0;                                  ///< Refinements run
+  size_t refinement_outcomes_[5] = {};                           ///< Per vineslam_core::RefineOutcome
+  std::unique_ptr<vineslam_core::Geodetic> geodetic_converter_;  ///< Geodetic coordinate converter
 
   // ============================================================================
   // MAPPING COMPONENTS

@@ -254,6 +254,34 @@ void VineSLAMLocalization::loadParameters()
                 corr.max_plane_thickness_, corr.max_line_thickness_, corr.max_thickness_ratio_, lidar_config_.association_check_samples_);
   }
 
+  // Gauss-Newton refinement of the estimate (Fase 1 F1.5): off (v2) or diagnostics only
+  std::string refinement_mode = "off";
+  this->declare_parameter("refinement.mode", refinement_mode);
+  this->get_parameter("refinement.mode", refinement_mode);
+  if (refinement_mode == "diagnostics")
+  {
+    refinement_mode_ = RefinementMode::DIAGNOSTICS;
+  }
+  else if (refinement_mode != "off")
+  {
+    RCLCPP_ERROR(this->get_logger(), "Unknown refinement.mode '%s' (expected 'off' or 'diagnostics'), using 'off'", refinement_mode.c_str());
+  }
+  this->declare_parameter("refinement.iterations", refiner_config_.iterations_);
+  this->get_parameter("refinement.iterations", refiner_config_.iterations_);
+  this->declare_parameter("refinement.max_correction_xy", refiner_config_.max_correction_xy_);
+  this->get_parameter("refinement.max_correction_xy", refiner_config_.max_correction_xy_);
+  this->declare_parameter("refinement.max_correction_yaw", refiner_config_.max_correction_yaw_);
+  this->get_parameter("refinement.max_correction_yaw", refiner_config_.max_correction_yaw_);
+  this->declare_parameter("refinement.degeneracy_max_std", refiner_config_.degeneracy_max_std_);
+  this->get_parameter("refinement.degeneracy_max_std", refiner_config_.degeneracy_max_std_);
+  refiner_config_.robust_cost_ = lidar_config_.robust_cost_;
+  refiner_config_.effective_features_ = lidar_config_.effective_features_;
+  if (refinement_mode_ != RefinementMode::OFF)
+  {
+    RCLCPP_INFO(this->get_logger(), "refinement.mode: %s (%d iterations, max correction %.3f m / %.4f rad, degenerate above %.3f m)", refinement_mode.c_str(), refiner_config_.iterations_, refiner_config_.max_correction_xy_,
+                refiner_config_.max_correction_yaw_, refiner_config_.degeneracy_max_std_);
+  }
+
   // ========================================================================
   // TopologicalMap Parameters
   // ========================================================================
@@ -509,6 +537,10 @@ void VineSLAMLocalization::loadTopologicalMap()
     if (map_)
     {
       lidar_model_ = std::make_shared<vineslam_core::LiDARMeasurementModel>(lidar_config_, map_.get());
+      if (refinement_mode_ != RefinementMode::OFF)
+      {
+        pose_refiner_ = std::make_unique<vineslam_core::PoseRefiner>(refiner_config_, lidar_config_.correspondences_);
+      }
       RCLCPP_INFO(this->get_logger(), "LiDAR measurement model initialized (GPU: %s, Simple weights: %s)", lidar_config_.use_gpu_ ? "ON" : "OFF", lidar_config_.use_simple_weights_ ? "ON" : "OFF");
     }
     else
@@ -1299,6 +1331,7 @@ void VineSLAMLocalization::performLocalizationUpdate(vineslam_core::Pose current
     has_new_gnss_data_ = false;
   }
   // ===== ADD LIDAR MEASUREMENT MODEL =====
+  bool lidar_in_update = false;
   if (lidar_config_.use_lidar_ && lidar_model_ && has_new_lidar_features_ && map_->is_initialized_)
   {
     // Update features in the LiDAR model
@@ -1315,6 +1348,7 @@ void VineSLAMLocalization::performLocalizationUpdate(vineslam_core::Pose current
     {
       particle_filter_->addMeasurementModel(lidar_model_);
       has_new_lidar_features_ = false;
+      lidar_in_update = true;
       RCLCPP_DEBUG(this->get_logger(), "LiDAR measurement model added (corners: %zu, planars: %zu, ground: %zu)", latest_corners_.size(), latest_planars_.size(), latest_ground_plane_.points_.size());
     }
   }
@@ -1324,6 +1358,16 @@ void VineSLAMLocalization::performLocalizationUpdate(vineslam_core::Pose current
   // Only update map when the PF is updated
   if (updated)
   {
+    // Gauss-Newton refinement against the same scan (diagnostics only: the estimate is unchanged)
+    if (pose_refiner_ && lidar_in_update)
+    {
+      static const std::vector<vineslam_core::Planar> no_planars;
+      static const std::vector<vineslam_core::Point> no_ground;
+      const vineslam_core::Pose start = pose_refiner_->dominantClusterPose(particle_filter_->getParticlesRef(), last_refinement_cluster_mass_);
+      last_refinement_ = pose_refiner_->refine(*map_, start, lidar_config_.use_planars_ ? latest_planars_ : no_planars, lidar_config_.use_ground_plane_ ? latest_ground_plane_.points_ : no_ground);
+      ++refinement_count_;
+      ++refinement_outcomes_[static_cast<int>(last_refinement_.outcome_)];
+    }
     // Perform mapping if enabled
     if (config_.enable_mapping_ && has_lidar_features_)
     {
@@ -1558,6 +1602,20 @@ std::string VineSLAMLocalization::generateStatsJson() const
     json << ",\"used\":" << d.used_ << std::setprecision(4) << ",\"tempering\":" << d.tempering_ << ",\"ess\":" << d.ess_ << ",\"outlier_fraction\":" << d.outlier_fraction_ << ",\"median_residual\":" << d.median_residual_ << std::setprecision(3);
     json << ",\"build_time_ms\":" << d.build_time_ms_ << ",\"check_time_ms\":" << d.check_time_ms_ << ",\"weighting_time_ms\":" << d.weighting_time_ms_;
     json << "}";
+  }
+  if (pose_refiner_)
+  {
+    const auto& r = last_refinement_;
+    const char* outcome_names[5] = { "accepted", "few_correspondences", "all_degenerate", "too_large", "cost_increased" };
+    json << ",\"refinement\":{\"count\":" << refinement_count_ << ",\"outcome\":\"" << outcome_names[static_cast<int>(r.outcome_)] << "\",\"outcomes\":{";
+    for (int k = 0; k < 5; ++k)
+    {
+      json << (k ? "," : "") << "\"" << outcome_names[k] << "\":" << refinement_outcomes_[k];
+    }
+    json << "}" << std::setprecision(6) << ",\"x0\":" << r.initial_pose_.x_ << ",\"y0\":" << r.initial_pose_.y_ << ",\"yaw0\":" << r.initial_pose_.Y_;
+    json << std::setprecision(5) << ",\"dx\":" << r.dx_ << ",\"dy\":" << r.dy_ << ",\"dyaw\":" << r.dyaw_ << ",\"std\":[" << r.std_(0) << "," << r.std_(1) << "," << r.std_(2) << "]";
+    json << std::setprecision(4) << ",\"weak_dir_heading\":" << r.weak_dir_heading_ << ",\"degenerate\":" << r.degenerate_dirs_ << ",\"iterations\":" << r.iterations_ << ",\"used\":" << r.used_;
+    json << ",\"cost0\":" << r.initial_cost_ << ",\"cost\":" << r.final_cost_ << ",\"cluster_mass\":" << last_refinement_cluster_mass_ << std::setprecision(3) << ",\"time_ms\":" << r.time_ms_ << "}";
   }
   json << "}";
 

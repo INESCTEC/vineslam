@@ -50,6 +50,7 @@ set(VINESLAM_CORE_SOURCES
   src/algorithms/localization/measurement_models/imu_measurement_model.cpp
   src/algorithms/localization/measurement_models/lidar_measurement_model.cpp
   src/algorithms/localization/measurement_models/correspondence_builder.cpp
+  src/algorithms/localization/pose_refiner.cpp
   src/algorithms/localization/resampling/low_variance_resampling.cpp
   src/algorithms/localization/resampling/systematic_resampling.cpp
   
@@ -189,6 +190,10 @@ if(BUILD_TESTING)
     test/test_pf_robustness.cpp
   )
   target_link_libraries(test_pf_robustness ${PROJECT_NAME})
+  ament_add_gtest(test_pose_refiner
+    test/test_pose_refiner.cpp
+  )
+  target_link_libraries(test_pose_refiner ${PROJECT_NAME})
 endif()
 
 # Generate package
