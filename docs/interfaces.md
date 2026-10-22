@@ -219,6 +219,9 @@ Multi-sensor particle filter localization with topological mapping.
 |-----------|------|---------|-------------|
 | `lidar.use_lidar` | bool | `true` | Enable LiDAR feature measurements |
 | `lidar.use_gpu` | bool | `false` | Enable GPU (CUDA) acceleration for the LiDAR measurement model |
+| `lidar.sync_features` | bool | `false` | Use only complete scans (corners, planars and ground with the same stamp), each in one update and mapped once with the pose of that update; `false` keeps the latest message of each feature topic (v2). Counters under `lidar_sync` in `/vineslam/localization/stats` |
+| `lidar.align_to_update_time` | bool | `false` | Requires `lidar.sync_features`: move each scan from its stamp to the robot frame at the update (odometry) time with the dead-reckoning motion in between (odometry, gyro yaw; roll/pitch/z changes neglected). Scans newer than the odometry wait for the next update; scans outside the 2 s history are used as they are, with a warning |
+| `lidar.scan_time_offset` | double | `0.0` | Added to the scan stamp for the alignment [s] (e.g. the mean point time relative to the stamp without deskew) |
 | `lidar.search_radius_cells` | int | `0` | Map cells searched around each feature for its correspondence: `0` = only its own cell (v2 behaviour), `1` = 3×3×3 neighbourhood. `1` is ~7× slower with the current nearest-neighbour model and does not run in real time on greenhouse dataset |
 | `lidar.measurement_model` | string | `"v2"` | LiDAR likelihood: `"v2"` (per-particle nearest map point, sum of Gaussians) or `"point_to_plane"` (Fase 1 F1.3: shared plane correspondences, Cauchy kernel, tempered). Unknown values fall back to `"v2"` with an error |
 | `lidar.point_to_plane.sigma` | double | `0.03` | Feature position noise [m]; each correspondence uses sqrt(sigma² + plane thickness²) |

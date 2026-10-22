@@ -59,6 +59,8 @@
 #include <vineslam_core/algorithms/localization/measurement_models/lidar_measurement_model.h>
 #include <vineslam_core/algorithms/localization/map_interface.h>
 #include <vineslam_core/algorithms/localization/pose_refiner.h>
+#include <vineslam_core/algorithms/localization/feature_scan_assembler.h>
+#include <vineslam_core/algorithms/localization/motion_buffer.h>
 #include <vineslam_core/algorithms/mapping/feature_mapper.h>
 #include <vineslam_core/serialization/topological_map_writer.h>
 #include <vineslam_core/serialization/topological_map_parser.h>
@@ -319,6 +321,29 @@ private:
   std::vector<vineslam_core::Planar> latest_planars_;            ///< Latest planar features from LiDAR
   std::vector<vineslam_core::Planar> latest_planars_less_flat_;  ///< Latest less-flat planar features
   vineslam_core::SemiPlane latest_ground_plane_;                 ///< Latest ground plane from LiDAR
+
+  // LiDAR scan synchronisation (lidar.sync_features / lidar.align_to_update_time)
+  bool sync_features_ = false;                          ///< Use only complete scans (all feature topics with the same stamp), each once
+  bool align_to_update_time_ = false;                   ///< Move the scan to the robot frame at the odometry (update) time
+  double scan_time_offset_ = 0.0;                       ///< Added to the scan stamp for the alignment [s]
+  vineslam_core::FeatureScanAssembler scan_assembler_;  ///< Groups the feature topics by stamp
+  vineslam_core::MotionBuffer motion_buffer_{ 2.0 };    ///< Dead-reckoning history (odometry + gyro yaw) for the alignment
+  double dr_x_ = 0.0, dr_y_ = 0.0, dr_yaw_ = 0.0;       ///< Dead-reckoning pose fed to motion_buffer_
+  struct LidarSyncStats
+  {
+    size_t waits_ = 0;         ///< Updates where the scan was newer than the odometry (kept for the next one)
+    size_t aligned_ = 0;       ///< Scans moved to the update time
+    size_t unaligned_ = 0;     ///< Scans outside the motion history (used as they are)
+    double age_ms_ = 0.0;      ///< Update time minus scan time of the last scan [ms]
+    double align_dxy_ = 0.0;   ///< Translation applied to the last scan [m]
+    double align_dyaw_ = 0.0;  ///< Rotation applied to the last scan [rad]
+  } sync_stats_;
+
+  /**
+   * @brief Takes the latest complete scan into latest_*, aligned to the update time when enabled
+   * @return true if a new scan was taken
+   */
+  bool takeSyncedScan(const vineslam_core::Pose& odom_increment, const rclcpp::Time& timestamp);
 
   // ============================================================================
   // STATISTICS

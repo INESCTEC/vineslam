@@ -51,6 +51,8 @@ set(VINESLAM_CORE_SOURCES
   src/algorithms/localization/measurement_models/lidar_measurement_model.cpp
   src/algorithms/localization/measurement_models/correspondence_builder.cpp
   src/algorithms/localization/pose_refiner.cpp
+  src/algorithms/localization/feature_scan_assembler.cpp
+  src/algorithms/localization/motion_buffer.cpp
   src/algorithms/localization/resampling/low_variance_resampling.cpp
   src/algorithms/localization/resampling/systematic_resampling.cpp
   
@@ -194,6 +196,14 @@ if(BUILD_TESTING)
     test/test_pose_refiner.cpp
   )
   target_link_libraries(test_pose_refiner ${PROJECT_NAME})
+  ament_add_gtest(test_feature_scan_assembler
+    test/test_feature_scan_assembler.cpp
+  )
+  target_link_libraries(test_feature_scan_assembler ${PROJECT_NAME})
+  ament_add_gtest(test_motion_buffer
+    test/test_motion_buffer.cpp
+  )
+  target_link_libraries(test_motion_buffer ${PROJECT_NAME})
 endif()
 
 # Generate package

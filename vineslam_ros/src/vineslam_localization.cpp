@@ -189,6 +189,20 @@ void VineSLAMLocalization::loadParameters()
   this->declare_parameter("lidar.use_gpu", lidar_config_.use_gpu_);
   this->get_parameter("lidar.use_gpu", lidar_config_.use_gpu_);
 
+  // Scan synchronisation: one complete scan per update, optionally moved to the update time
+  this->declare_parameter("lidar.sync_features", sync_features_);
+  this->get_parameter("lidar.sync_features", sync_features_);
+  this->declare_parameter("lidar.align_to_update_time", align_to_update_time_);
+  this->get_parameter("lidar.align_to_update_time", align_to_update_time_);
+  this->declare_parameter("lidar.scan_time_offset", scan_time_offset_);
+  this->get_parameter("lidar.scan_time_offset", scan_time_offset_);
+  if (align_to_update_time_ && !sync_features_)
+  {
+    RCLCPP_ERROR(this->get_logger(), "lidar.align_to_update_time requires lidar.sync_features: alignment disabled");
+    align_to_update_time_ = false;
+  }
+  RCLCPP_INFO(this->get_logger(), "lidar.sync_features: %s, lidar.align_to_update_time: %s (scan_time_offset %.3f s)", sync_features_ ? "true" : "false", align_to_update_time_ ? "true" : "false", scan_time_offset_);
+
   this->declare_parameter("lidar.search_radius_cells", lidar_config_.search_radius_cells_);
   this->get_parameter("lidar.search_radius_cells", lidar_config_.search_radius_cells_);
   RCLCPP_INFO(this->get_logger(), "lidar.search_radius_cells: %d", lidar_config_.search_radius_cells_);
@@ -1130,6 +1144,17 @@ void VineSLAMLocalization::odomCallback(const nav_msgs::msg::Odometry::SharedPtr
 
 void VineSLAMLocalization::cornersCallback(const sensor_msgs::msg::PointCloud2::SharedPtr msg)
 {
+  if (sync_features_)
+  {
+    std::vector<vineslam_core::Corner> corners;
+    if (!pointCloudToCorners(msg, corners))
+    {
+      RCLCPP_WARN(this->get_logger(), "Failed to convert corners point cloud");
+      return;
+    }
+    scan_assembler_.addCorners(rclcpp::Time(msg->header.stamp).nanoseconds(), std::move(corners));
+    return;
+  }
   if (!pointCloudToCorners(msg, latest_corners_))
   {
     RCLCPP_WARN(this->get_logger(), "Failed to convert corners point cloud");
@@ -1141,6 +1166,17 @@ void VineSLAMLocalization::cornersCallback(const sensor_msgs::msg::PointCloud2::
 
 void VineSLAMLocalization::planarsCallback(const sensor_msgs::msg::PointCloud2::SharedPtr msg)
 {
+  if (sync_features_)
+  {
+    std::vector<vineslam_core::Planar> planars;
+    if (!pointCloudToPlanars(msg, planars))
+    {
+      RCLCPP_WARN(this->get_logger(), "Failed to convert planars point cloud");
+      return;
+    }
+    scan_assembler_.addPlanars(rclcpp::Time(msg->header.stamp).nanoseconds(), std::move(planars));
+    return;
+  }
   if (!pointCloudToPlanars(msg, latest_planars_))
   {
     RCLCPP_WARN(this->get_logger(), "Failed to convert planars point cloud");
@@ -1157,12 +1193,27 @@ void VineSLAMLocalization::planarsLessFlatCallback(const sensor_msgs::msg::Point
     RCLCPP_WARN(this->get_logger(), "Failed to convert planars_less_flat point cloud");
     return;
   }
+  if (sync_features_)
+  {
+    return;  // not used by the localization: does not trigger an update
+  }
   has_lidar_features_ = true;
   has_new_lidar_features_ = true;
 }
 
 void VineSLAMLocalization::groundPlaneCallback(const sensor_msgs::msg::PointCloud2::SharedPtr msg)
 {
+  if (sync_features_)
+  {
+    vineslam_core::SemiPlane ground;
+    if (!pointCloudToGroundPlane(msg, ground))
+    {
+      RCLCPP_WARN(this->get_logger(), "Failed to convert ground plane point cloud");
+      return;
+    }
+    scan_assembler_.addGround(rclcpp::Time(msg->header.stamp).nanoseconds(), std::move(ground));
+    return;
+  }
   if (!pointCloudToGroundPlane(msg, latest_ground_plane_))
   {
     RCLCPP_WARN(this->get_logger(), "Failed to convert ground plane point cloud");
@@ -1286,6 +1337,68 @@ void VineSLAMLocalization::initializeLocalizationOnlyMode()
 // LOCALIZATION UPDATE
 // ============================================================================
 
+bool VineSLAMLocalization::takeSyncedScan(const vineslam_core::Pose& odom_increment, const rclcpp::Time& timestamp)
+{
+  const double t_update = timestamp.seconds();
+  if (align_to_update_time_)
+  {
+    // Dead reckoning with the same increments as the prediction (odometry, gyro yaw)
+    dr_x_ += std::cos(dr_yaw_) * odom_increment.x_ - std::sin(dr_yaw_) * odom_increment.y_;
+    dr_y_ += std::sin(dr_yaw_) * odom_increment.x_ + std::cos(dr_yaw_) * odom_increment.y_;
+    dr_yaw_ += odom_increment.Y_;
+    motion_buffer_.add(t_update, dr_x_, dr_y_, dr_yaw_);
+  }
+  if (!scan_assembler_.hasNew())
+  {
+    return false;
+  }
+  const double t_scan = static_cast<double>(scan_assembler_.peek().stamp_ns_) * 1e-9 + scan_time_offset_;
+  if (align_to_update_time_ && t_scan > t_update)
+  {
+    // Scan newer than the odometry: wait for the next update instead of extrapolating
+    ++sync_stats_.waits_;
+    return false;
+  }
+  vineslam_core::FeatureScan scan;
+  scan_assembler_.take(scan);
+  sync_stats_.age_ms_ = (t_update - t_scan) * 1000.0;
+  sync_stats_.align_dxy_ = 0.0;
+  sync_stats_.align_dyaw_ = 0.0;
+  if (align_to_update_time_)
+  {
+    vineslam_core::Tf tf;
+    if (motion_buffer_.relativeTransform(t_scan, t_update, tf))
+    {
+      for (auto& corner : scan.corners_)
+      {
+        corner.pos_ = corner.pos_ * tf;
+      }
+      for (auto& planar : scan.planars_)
+      {
+        planar.pos_ = planar.pos_ * tf;
+      }
+      for (auto& point : scan.ground_.points_)  // only the points are used (not the plane fields)
+      {
+        point = point * tf;
+      }
+      ++sync_stats_.aligned_;
+      sync_stats_.align_dxy_ = std::hypot(tf.t_array_[0], tf.t_array_[1]);
+      sync_stats_.align_dyaw_ = std::atan2(tf.R_array_[3], tf.R_array_[0]);
+    }
+    else
+    {
+      ++sync_stats_.unaligned_;
+      RCLCPP_WARN_THROTTLE(this->get_logger(), *this->get_clock(), 5000, "Scan time %.3f outside the motion history [%.3f, %.3f]: scan used without alignment", t_scan, motion_buffer_.oldest(), motion_buffer_.newest());
+    }
+  }
+  latest_corners_ = std::move(scan.corners_);
+  latest_planars_ = std::move(scan.planars_);
+  latest_ground_plane_ = std::move(scan.ground_);
+  has_lidar_features_ = true;
+  has_new_lidar_features_ = true;
+  return true;
+}
+
 void VineSLAMLocalization::performLocalizationUpdate(vineslam_core::Pose current_odom_transformed, const rclcpp::Time& timestamp)
 {
   // Calculate odometry increment in map frame
@@ -1299,6 +1412,8 @@ void VineSLAMLocalization::performLocalizationUpdate(vineslam_core::Pose current
     odom_increment.Y_ = accumulated_gyro_yaw_;
     accumulated_gyro_yaw_ = 0.0f;
   }
+  // ===== LIDAR SCAN SYNCHRONISATION =====
+  const bool new_scan = sync_features_ && takeSyncedScan(odom_increment, timestamp);
   // ===== PREDICT STEP =====
   if (pf_config_.motion_model_type_ == vineslam_core::MotionModelType::ODOMETRY_2D_IMU_ATTITUDE)
   {
@@ -1368,8 +1483,8 @@ void VineSLAMLocalization::performLocalizationUpdate(vineslam_core::Pose current
       ++refinement_count_;
       ++refinement_outcomes_[static_cast<int>(last_refinement_.outcome_)];
     }
-    // Perform mapping if enabled
-    if (config_.enable_mapping_ && has_lidar_features_)
+    // Perform mapping if enabled (with lidar.sync_features, each scan once, with the pose of its update)
+    if (config_.enable_mapping_ && has_lidar_features_ && (!sync_features_ || new_scan))
     {
       performMapping();
     }
@@ -1602,6 +1717,13 @@ std::string VineSLAMLocalization::generateStatsJson() const
     json << ",\"used\":" << d.used_ << std::setprecision(4) << ",\"tempering\":" << d.tempering_ << ",\"ess\":" << d.ess_ << ",\"outlier_fraction\":" << d.outlier_fraction_ << ",\"median_residual\":" << d.median_residual_ << std::setprecision(3);
     json << ",\"build_time_ms\":" << d.build_time_ms_ << ",\"check_time_ms\":" << d.check_time_ms_ << ",\"weighting_time_ms\":" << d.weighting_time_ms_;
     json << "}";
+  }
+  if (sync_features_)
+  {
+    const auto& a = scan_assembler_.getStats();
+    json << ",\"lidar_sync\":{\"scans\":" << a.taken_ << ",\"completed\":" << a.completed_ << ",\"incomplete\":" << a.incomplete_ << ",\"skipped\":" << a.skipped_ << ",\"out_of_order\":" << a.out_of_order_ << ",\"waits\":" << sync_stats_.waits_
+         << ",\"aligned\":" << sync_stats_.aligned_ << ",\"unaligned\":" << sync_stats_.unaligned_ << std::setprecision(5) << ",\"age_ms\":" << sync_stats_.age_ms_ << ",\"align_dxy\":" << sync_stats_.align_dxy_
+         << ",\"align_dyaw\":" << sync_stats_.align_dyaw_ << std::setprecision(3) << "}";
   }
   if (pose_refiner_)
   {
