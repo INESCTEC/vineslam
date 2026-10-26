@@ -229,6 +229,16 @@ private:
   bool maybeCreateKeyframe(const rclcpp::Time& timestamp, bool force);
 
   // Pose graph back-end (Fase 2 F2.2): mapping.backend ("none" | "shadow")
+  // GNSS use (gnss.use_in_filter, gnss.init_heading_from_track)
+  bool gnss_use_in_filter_ = true;         ///< GNSS measurement model in the particle weights (false: only initialisation and the graph)
+  bool gnss_init_from_track_ = false;      ///< Initial yaw from the GNSS track instead of the heading topic
+  double gnss_init_track_distance_ = 3.0;  ///< Straight distance used for the track heading [m]
+  bool track_ref_set_ = false;             ///< First fix of the current straight stretch stored
+  Eigen::Vector3d track_ref_enu_ = Eigen::Vector3d::Zero();
+  vineslam_core::Pose track_ref_odom_;          ///< Odometry pose at that fix
+  std::vector<Eigen::Vector2d> track_fixes_;    ///< Fixes of the current stretch (straightness check)
+  double gnss_init_track_max_deviation_ = 0.1;  ///< Maximum distance of the stretch's fixes to its chord [m]
+
   bool backend_shadow_ = false;  ///< Keyframe graph optimised and published; nothing fed back to the PF or the map
   struct GnssFix
   {

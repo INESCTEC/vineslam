@@ -214,6 +214,10 @@ Multi-sensor particle filter localization with topological mapping.
 | `gnss.heading_offset` | double | `0.0` | GPS heading offset due to antenna mounting scheme (degrees) |
 | `gnss.use_gnss` | bool | `true` | Enable GPS position measurements |
 | `gnss.use_heading` | bool | `true` | Enable GPS heading measurements |
+| `gnss.use_in_filter` | bool | `true` | GNSS measurement model in the particle weights; `false`: the GNSS only initialises the filter (and feeds the pose graph) |
+| `gnss.init_heading_from_track` | bool | `false` | Initial yaw from the GNSS track over a straight stretch instead of the heading topic (for receivers without a usable heading). Straightness from the fixes, forward/reversing from the odometry translation |
+| `gnss.init_track_distance` | double | `3.0` | Length of the straight stretch for the track heading [m] |
+| `gnss.init_track_max_deviation` | double | `0.1` | Maximum distance of the stretch's fixes to its chord [m]; otherwise a new stretch starts |
 
 ### IMU Configuration
 | Parameter | Type | Default | Description |

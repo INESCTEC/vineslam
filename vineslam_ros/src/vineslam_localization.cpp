@@ -141,6 +141,15 @@ void VineSLAMLocalization::loadParameters()
 
   this->declare_parameter("gnss.use_heading", gnss_config_.use_heading_);
   this->get_parameter("gnss.use_heading", gnss_config_.use_heading_);
+  this->declare_parameter("gnss.use_in_filter", gnss_use_in_filter_);
+  this->get_parameter("gnss.use_in_filter", gnss_use_in_filter_);
+  this->declare_parameter("gnss.init_heading_from_track", gnss_init_from_track_);
+  this->get_parameter("gnss.init_heading_from_track", gnss_init_from_track_);
+  this->declare_parameter("gnss.init_track_distance", gnss_init_track_distance_);
+  this->get_parameter("gnss.init_track_distance", gnss_init_track_distance_);
+  this->declare_parameter("gnss.init_track_max_deviation", gnss_init_track_max_deviation_);
+  this->get_parameter("gnss.init_track_max_deviation", gnss_init_track_max_deviation_);
+  RCLCPP_INFO(this->get_logger(), "gnss.use_in_filter: %s, gnss.init_heading_from_track: %s (%.1f m)", gnss_use_in_filter_ ? "true" : "false", gnss_init_from_track_ ? "true" : "false", gnss_init_track_distance_);
 
   this->declare_parameter("gnss.heading_offset", gnss_config_.heading_offset_);
   this->get_parameter("gnss.heading_offset", gnss_config_.heading_offset_);
@@ -1166,7 +1175,49 @@ void VineSLAMLocalization::gpsCallback(const sensor_msgs::msg::NavSatFix::Shared
     // Establish GNSS origin on first valid message
     if (!has_gnss_origin_)
     {
-      init_gnss_pose_ = vineslam_core::Pose(static_cast<float>(e), static_cast<float>(n), static_cast<float>(-d), 0.0f, 0.0f, static_cast<float>(heading_data_));
+      double yaw = heading_data_;
+      if (gnss_init_from_track_)
+      {
+        // Initial yaw from the GNSS track over a straight stretch, so that the map frame is the ENU
+        // frame of the datum. Straightness from the fixes themselves (the wheel odometry yaw of
+        // several robots is unreliable); forward or reversing from the odometry translation
+        const Eigen::Vector3d enu(e, n, -d);
+        if (!track_ref_set_)
+        {
+          track_ref_enu_ = enu;
+          track_ref_odom_ = last_odom_pose_;
+          track_fixes_.assign(1, enu.head<2>());
+          track_ref_set_ = true;
+          return;
+        }
+        track_fixes_.push_back(enu.head<2>());
+        const Eigen::Vector3d dp = enu - track_ref_enu_;
+        const double length = std::hypot(dp.x(), dp.y());
+        if (length < gnss_init_track_distance_)
+        {
+          return;
+        }
+        const Eigen::Vector2d chord = dp.head<2>() / length;
+        double deviation = 0.0;
+        for (const auto& f : track_fixes_)
+        {
+          const Eigen::Vector2d rel = f - track_ref_enu_.head<2>();
+          deviation = std::max(deviation, std::abs(rel.x() * chord.y() - rel.y() * chord.x()));
+        }
+        const double odom_forward = (last_odom_pose_.x_ - track_ref_odom_.x_) * std::cos(track_ref_odom_.Y_) + (last_odom_pose_.y_ - track_ref_odom_.y_) * std::sin(track_ref_odom_.Y_);
+        if (deviation > gnss_init_track_max_deviation_)
+        {
+          // Not straight: start a new stretch here
+          track_ref_enu_ = enu;
+          track_ref_odom_ = last_odom_pose_;
+          track_fixes_.assign(1, enu.head<2>());
+          return;
+        }
+        yaw = std::atan2(dp.y(), dp.x()) + (odom_forward < 0.0 ? M_PI : 0.0);
+        RCLCPP_INFO(this->get_logger(), "Initial heading from the GNSS track: %.1f deg (ENU) over %.2f m (%zu fixes within %.2f m of the chord), %s", yaw * 180.0 / M_PI, length, track_fixes_.size(), deviation,
+                    odom_forward < 0.0 ? "reversing" : "forward");
+      }
+      init_gnss_pose_ = vineslam_core::Pose(static_cast<float>(e), static_cast<float>(n), static_cast<float>(-d), 0.0f, 0.0f, static_cast<float>(yaw));
       has_gnss_origin_ = true;
 
       if (config_.enable_mapping_)
@@ -1805,7 +1856,7 @@ void VineSLAMLocalization::performLocalizationUpdate(vineslam_core::Pose current
     has_new_imu_data_ = false;
   }
   // Add GNSS measurement model
-  if (gnss_model_->hasValidData() && has_new_gnss_data_)
+  if (gnss_use_in_filter_ && gnss_model_->hasValidData() && has_new_gnss_data_)
   {
     particle_filter_->addMeasurementModel(gnss_model_);
     has_new_gnss_data_ = false;
