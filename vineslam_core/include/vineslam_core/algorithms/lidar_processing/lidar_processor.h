@@ -6,6 +6,7 @@
 #pragma once
 
 #include <vineslam_core/algorithms/lidar_processing/range_projector.h>
+#include <vineslam_core/algorithms/lidar_processing/ring_geometry.h>
 #include <vineslam_core/algorithms/lidar_processing/ground_detector.h>
 #include <vineslam_core/algorithms/lidar_processing/plane_segmentor.h>
 #include <vineslam_core/algorithms/lidar_processing/feature_extractor.h>
@@ -148,6 +149,9 @@ public:
    */
   bool processPointCloud(const std::vector<Point>& input_cloud, LidarProcessingResult& result);
 
+  /** @brief As processPointCloud(), with the ring of every point (see extractFeatures()) */
+  bool processPointCloud(const std::vector<Point>& input_cloud, const std::vector<int>* rings, LidarProcessingResult& result);
+
   /**
    * @brief Simplified interface for feature extraction only
    * @param input_cloud Raw input point cloud
@@ -158,6 +162,20 @@ public:
    * @return True if processing successful
    */
   bool extractFeatures(const std::vector<Point>& input_cloud, std::vector<Corner>& corner_features, std::vector<Planar>& planar_features, std::vector<Planar>& planar_features_less_flat, SemiPlane& ground_plane);
+
+  /**
+   * @brief As extractFeatures(), with the ring of every point (lidar.ring_source field / organized)
+   *
+   * Rows of the range image come from the rings through the geometry set with setRingGeometry();
+   * without it, the rings are ignored and the rows come from the point elevation (v2).
+   */
+  bool extractFeatures(const std::vector<Point>& input_cloud, const std::vector<int>& rings, std::vector<Corner>& corner_features, std::vector<Planar>& planar_features, std::vector<Planar>& planar_features_less_flat, SemiPlane& ground_plane);
+
+  /**
+   * @brief Uses a measured ring geometry: one image row per ring ordered by elevation, ground rows
+   *        and vertical spacing from it, horizontal_scans columns
+   */
+  void setRingGeometry(const RingGeometry& geometry, int horizontal_scans);
 
   /**
    * @brief Simplified interface with vertical planes

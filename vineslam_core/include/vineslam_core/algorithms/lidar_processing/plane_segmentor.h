@@ -222,13 +222,25 @@ public:
    */
   void updateConfig(const PlaneSegmentorConfig& config);
 
+  /**
+   * @brief Angular spacing of the range image used by the segmentation
+   *
+   * Defaults to the VLP-16 values (0.2 / 2.0 deg) for every LiDAR type, as in v2; set from the
+   * measured ring geometry with lidar.ring_source field / organized / auto.
+   */
+  void setAngularResolution(float ang_res_x, float ang_res_y)
+  {
+    ang_res_x_ = ang_res_x;
+    ang_res_y_ = ang_res_y;
+  }
+
 private:
   /// @brief Plane segmentation configuration
   PlaneSegmentorConfig config_;
 
   /// @brief Range image angular resolutions (set during segmentation)
-  float ang_res_x_ = 0.0f;
-  float ang_res_y_ = 0.0f;
+  float ang_res_x_ = 0.2f * constants::DEGREE_TO_RAD;  ///< Horizontal spacing between image columns (VLP-16 values by default, as in v2)
+  float ang_res_y_ = 2.0f * constants::DEGREE_TO_RAD;  ///< Vertical spacing between image rows
 
   /**
    * @brief Perform region growing segmentation

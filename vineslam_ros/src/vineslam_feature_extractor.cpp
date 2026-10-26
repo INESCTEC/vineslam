@@ -1,5 +1,8 @@
 #include <vineslam_ros/vineslam_feature_extractor.h>
 
+#include <iomanip>
+#include <sstream>
+
 #include <sensor_msgs/point_cloud2_iterator.hpp>
 #include <tf2/exceptions.h>
 #include <tf2/LinearMath/Matrix3x3.h>
@@ -52,6 +55,13 @@ void VineSLAMFeatureExtractor::loadParameters()
 
   this->declare_parameter("robot_dimensions.z", 1.0);
   this->get_parameter("robot_dimensions.z", core_params_.robot_dim_z_);
+
+  // Ring of each point: from the elevation (v2) or from the cloud, with the geometry measured
+  this->declare_parameter("lidar.ring_source", ring_source_param_);
+  this->get_parameter("lidar.ring_source", ring_source_param_);
+  this->declare_parameter("lidar.ground_max_elevation", ground_max_elevation_deg_);
+  this->get_parameter("lidar.ground_max_elevation", ground_max_elevation_deg_);
+  RCLCPP_INFO(this->get_logger(), "lidar.ring_source: %s (ground rings below %.1f deg)", ring_source_param_.c_str(), ground_max_elevation_deg_);
 
   // Deskewing (motion compensation during the scan)
   this->declare_parameter("lidar.deskew", deskew_enabled_);
@@ -155,12 +165,60 @@ void VineSLAMFeatureExtractor::pointCloudCallback(const sensor_msgs::msg::PointC
 {
   auto start_time = std::chrono::high_resolution_clock::now();
 
+  // Ring source, resolved on the first cloud
+  if (!ring_source_resolved_)
+  {
+    bool has_ring_field = false;
+    for (const auto& f : msg->fields)
+    {
+      has_ring_field |= f.name == "ring";
+    }
+    bool ok = true;
+    ring_source_ = vineslam_core::resolveRingSource(ring_source_param_, has_ring_field, msg->height, ok);
+    const char* names[3] = { "elevation", "field", "organized" };
+    if (!ok)
+    {
+      RCLCPP_ERROR(this->get_logger(), "lidar.ring_source '%s' not available in this cloud (ring field: %s, height %u): using the elevation", ring_source_param_.c_str(), has_ring_field ? "yes" : "no", msg->height);
+    }
+    RCLCPP_INFO(this->get_logger(), "Ring source: %s (cloud %u x %u, ring field: %s)", names[static_cast<int>(ring_source_)], msg->height, msg->width, has_ring_field ? "yes" : "no");
+    ring_source_resolved_ = true;
+  }
+  const bool by_ring = ring_source_ != vineslam_core::RingSource::ELEVATION;
+
   // Convert ROS2 PointCloud2 to internal format
   std::vector<vineslam_core::Point> points;
-  if (!(deskew_enabled_ ? convertAndDeskewPointCloud(msg, points) : convertPointCloud(msg, points)))
+  std::vector<int> rings;
+  if (!(deskew_enabled_ ? convertAndDeskewPointCloud(msg, points, by_ring ? &rings : nullptr) : convertPointCloud(msg, points, by_ring ? &rings : nullptr)))
   {
     RCLCPP_WARN(this->get_logger(), "Failed to convert point cloud");
     return;
+  }
+  if (by_ring && rings.size() != points.size())
+  {
+    RCLCPP_ERROR_THROTTLE(this->get_logger(), *this->get_clock(), 5000, "Could not read the ring of every point: scan skipped");
+    return;
+  }
+  // Ring geometry measured on the first scans (features start once it is known)
+  if (by_ring && !ring_geometry_set_)
+  {
+    ring_calibrator_.add(points, rings);
+    if (!ring_calibrator_.ready())
+    {
+      return;
+    }
+    const vineslam_core::RingGeometry geometry = ring_calibrator_.geometry(static_cast<float>(ground_max_elevation_deg_ * M_PI / 180.0));
+    // Organized cloud: the larger dimension is the azimuth; ring field: the per-model columns
+    const int columns = ring_source_ == vineslam_core::RingSource::ORGANIZED ? static_cast<int>(std::max(msg->height, msg->width)) : lidar_processor_->getConfig().range_config_.horizontal_scans_;
+    lidar_processor_->setRingGeometry(geometry, columns);
+    std::ostringstream elevations;
+    elevations << std::fixed << std::setprecision(1);
+    for (float e : geometry.elevations_)
+    {
+      elevations << " " << e * 180.0 / M_PI;
+    }
+    RCLCPP_INFO(this->get_logger(), "Ring geometry: %d rings x %d columns, %d ground rows (below %.1f deg), mean spacing %.2f deg; elevations bottom to top [deg]:%s", geometry.rings_, columns, geometry.ground_rows_, ground_max_elevation_deg_,
+                geometry.ang_res_y_ * 180.0 / M_PI, elevations.str().c_str());
+    ring_geometry_set_ = true;
   }
 
   if (points.empty())
@@ -175,7 +233,7 @@ void VineSLAMFeatureExtractor::pointCloudCallback(const sensor_msgs::msg::PointC
   std::vector<vineslam_core::Planar> planars_less_flat;
   vineslam_core::SemiPlane ground_plane;
 
-  bool success = lidar_processor_->extractFeatures(points, corners, planars, planars_less_flat, ground_plane);
+  bool success = by_ring ? lidar_processor_->extractFeatures(points, rings, corners, planars, planars_less_flat, ground_plane) : lidar_processor_->extractFeatures(points, corners, planars, planars_less_flat, ground_plane);
 
   if (!success)
   {
@@ -229,8 +287,70 @@ void VineSLAMFeatureExtractor::pointCloudCallback(const sensor_msgs::msg::PointC
   stats_publisher_->publish(stats_msg);
 }
 
-bool VineSLAMFeatureExtractor::convertPointCloud(const sensor_msgs::msg::PointCloud2::SharedPtr msg, std::vector<vineslam_core::Point>& points)
+bool VineSLAMFeatureExtractor::readRings(const sensor_msgs::msg::PointCloud2& msg, std::vector<int>& rings)
 {
+  const size_t n = static_cast<size_t>(msg.width) * msg.height;
+  rings.assign(n, -1);
+  if (ring_source_ == vineslam_core::RingSource::ORGANIZED)
+  {
+    // The rings are the smaller dimension; their memory layout is detected on the first cloud (the
+    // header does not tell it: the Robosense of the vineyard dataset B bags says 32 x 1800 but stores the 32
+    // rings of each firing one after the other)
+    const int ring_count = static_cast<int>(std::min(msg.height, msg.width));
+    if (!organized_layout_known_)
+    {
+      std::vector<vineslam_core::Point> all;
+      all.reserve(n);
+      sensor_msgs::PointCloud2ConstIterator<float> ix(msg, "x"), iy(msg, "y"), iz(msg, "z");
+      for (; ix != ix.end(); ++ix, ++iy, ++iz)
+      {
+        all.emplace_back(*ix, *iy, *iz);
+      }
+      float spread_slowest = 0.0f, spread_fastest = 0.0f;
+      organized_layout_ = vineslam_core::detectOrganizedLayout(all, ring_count, spread_slowest, spread_fastest);
+      organized_layout_known_ = true;
+      RCLCPP_INFO(this->get_logger(), "Organized cloud layout: %d rings, %s (within-ring elevation spread: ring-slowest %.2f deg, ring-fastest %.2f deg)", ring_count,
+                  organized_layout_ == vineslam_core::OrganizedLayout::RING_FASTEST ? "ring = index % rings" : "ring = index / columns", spread_slowest * 180.0 / M_PI, spread_fastest * 180.0 / M_PI);
+    }
+    for (size_t i = 0; i < n; ++i)
+    {
+      rings[i] = vineslam_core::organizedRing(i, n, ring_count, organized_layout_);
+    }
+    return msg.height > 1;
+  }
+  if (ring_source_ == vineslam_core::RingSource::FIELD)
+  {
+    for (const auto& f : msg.fields)
+    {
+      if (f.name == "ring")
+      {
+        std::vector<double> values;
+        if (!vineslam_core::readScalarField(msg.data.data(), msg.data.size(), n, msg.point_step, { f.name, f.offset, f.datatype }, msg.is_bigendian, values))
+        {
+          return false;
+        }
+        for (size_t i = 0; i < n; ++i)
+        {
+          rings[i] = static_cast<int>(values[i]);
+        }
+        return true;
+      }
+    }
+  }
+  return false;
+}
+
+bool VineSLAMFeatureExtractor::convertPointCloud(const sensor_msgs::msg::PointCloud2::SharedPtr msg, std::vector<vineslam_core::Point>& points, std::vector<int>* rings)
+{
+  std::vector<int> all_rings;
+  if (rings)
+  {
+    rings->clear();
+    if (!readRings(*msg, all_rings))
+    {
+      rings = nullptr;
+    }
+  }
   try
   {
     // Create iterators for x, y, z fields
@@ -242,12 +362,17 @@ bool VineSLAMFeatureExtractor::convertPointCloud(const sensor_msgs::msg::PointCl
     points.reserve(msg->width * msg->height);
 
     // Convert each point
-    for (; iter_x != iter_x.end(); ++iter_x, ++iter_y, ++iter_z)
+    size_t i = 0;
+    for (; iter_x != iter_x.end(); ++iter_x, ++iter_y, ++iter_z, ++i)
     {
       // Check for finite values
       if (std::isfinite(*iter_x) && std::isfinite(*iter_y) && std::isfinite(*iter_z))
       {
         points.emplace_back(*iter_x, *iter_y, *iter_z);
+        if (rings)
+        {
+          rings->push_back(all_rings[i]);
+        }
       }
     }
 
@@ -260,8 +385,17 @@ bool VineSLAMFeatureExtractor::convertPointCloud(const sensor_msgs::msg::PointCl
   }
 }
 
-bool VineSLAMFeatureExtractor::convertAndDeskewPointCloud(const sensor_msgs::msg::PointCloud2::SharedPtr msg, std::vector<vineslam_core::Point>& points)
+bool VineSLAMFeatureExtractor::convertAndDeskewPointCloud(const sensor_msgs::msg::PointCloud2::SharedPtr msg, std::vector<vineslam_core::Point>& points, std::vector<int>* rings)
 {
+  std::vector<int> all_rings;
+  if (rings)
+  {
+    rings->clear();
+    if (!readRings(*msg, all_rings))
+    {
+      rings = nullptr;
+    }
+  }
   std::vector<vineslam_core::PointFieldInfo> fields;
   for (const auto& f : msg->fields)
   {
@@ -347,11 +481,16 @@ bool VineSLAMFeatureExtractor::convertAndDeskewPointCloud(const sensor_msgs::msg
 
   points.clear();
   points.reserve(n);
-  for (const auto& p : raw)
+  for (size_t i = 0; i < raw.size(); ++i)
   {
+    const auto& p = raw[i];
     if (std::isfinite(p.x_) && std::isfinite(p.y_) && std::isfinite(p.z_))
     {
       points.push_back(p);
+      if (rings)
+      {
+        rings->push_back(all_rings[i]);
+      }
     }
   }
   return !points.empty();

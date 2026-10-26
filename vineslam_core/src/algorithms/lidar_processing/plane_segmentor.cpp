@@ -41,10 +41,6 @@ bool PlaneSegmentor::segmentPlanes(const RangeImage& range_image, const GroundDe
   // Reset results
   result.reset(range_image.range_mat_.rows(), range_image.range_mat_.cols());
 
-  // Set angular resolutions from range image config (assuming they're stored somewhere accessible)
-  ang_res_x_ = 0.2f * constants::DEGREE_TO_RAD;  // Default values, should be configurable
-  ang_res_y_ = 2.0f * constants::DEGREE_TO_RAD;
-
   // Perform region growing segmentation
   int segment_count = performRegionGrowing(range_image, ground_result.ground_mask_, result.label_matrix_);
 

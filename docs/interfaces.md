@@ -45,6 +45,8 @@ Processes raw LiDAR point clouds and extracts geometric features.
 | `robot_dimensions.x` | double | `1.0` | Robot dimension in x (meters) |
 | `robot_dimensions.y` | double | `1.0` | Robot dimension in y (meters) |
 | `robot_dimensions.z` | double | `1.0` | Robot dimension in z (meters) |
+| `lidar.ring_source` | string | `"elevation"` | Ring (image row) of each point: `"elevation"` (v2: from the point elevation with the fixed per-`lidar_type` parameters), `"field"` (the cloud's `ring` field), `"organized"` (organized cloud; the memory layout, ring-fastest or ring-slowest, is detected from the first cloud) or `"auto"` (field, else organized, else elevation). With field/organized the ring elevations are measured on the first 5 scans, rows are ordered by them and the ground candidate rows and vertical spacing come from them (logged at start-up); unavailable sources fall back to elevation with an error |
+| `lidar.ground_max_elevation` | double | `-2.0` | With a measured ring geometry: rings below this elevation are ground candidates [deg] (−2° reproduces the 7 ground rings of the VLP-16) |
 | `lidar.deskew` | bool | `false` | Compensate the robot motion during each scan. Uses whatever is available and recent (bias-corrected gyro, odometry yaw rate without IMU, odometry linear velocity); with none the scan is used as received and a throttled warning is logged |
 | `lidar.point_time_field` | string | `"auto"` | Per-point time field: a field name, `"auto"` (tries `time`, `t`, `timestamp`, `time_stamp`, `offset_time`, `time_offset`), or `"azimuth"` to estimate times from the azimuth (spinning LiDARs) |
 | `lidar.point_time_unit` | string | `"auto"` | `"auto"` (float field: s, integer field: ns), `"s"`, `"ms"`, `"us"`, `"ns"` |

@@ -17,6 +17,7 @@
 #include <nav_msgs/msg/odometry.hpp>
 
 #include <vineslam_core/algorithms/lidar_processing/lidar_processor.h>
+#include <vineslam_core/algorithms/lidar_processing/ring_geometry.h>
 #include <vineslam_core/algorithms/lidar_processing/deskewer.h>
 #include <vineslam_core/algorithms/lidar_processing/point_time.h>
 #include <vineslam_core/algorithms/localization/attitude_estimator.h>
@@ -102,7 +103,7 @@ private:
    * @param points Output vector of points
    * @return True if conversion successful
    */
-  bool convertPointCloud(const sensor_msgs::msg::PointCloud2::SharedPtr msg, std::vector<vineslam_core::Point>& points);
+  bool convertPointCloud(const sensor_msgs::msg::PointCloud2::SharedPtr msg, std::vector<vineslam_core::Point>& points, std::vector<int>* rings = nullptr);
 
   /**
    * @brief Convert a point cloud and compensate the robot motion during the scan (lidar.deskew)
@@ -117,7 +118,13 @@ private:
    * @param points Output finite points, in the LiDAR frame at the cloud stamp
    * @return false if the cloud could not be read
    */
-  bool convertAndDeskewPointCloud(const sensor_msgs::msg::PointCloud2::SharedPtr msg, std::vector<vineslam_core::Point>& points);
+  bool convertAndDeskewPointCloud(const sensor_msgs::msg::PointCloud2::SharedPtr msg, std::vector<vineslam_core::Point>& points, std::vector<int>* rings = nullptr);
+
+  /**
+   * @brief Ring of every point of the cloud (same order as the cloud, invalid points included)
+   * @return false if the configured ring source is not available in this cloud
+   */
+  bool readRings(const sensor_msgs::msg::PointCloud2& msg, std::vector<int>& rings);
 
   /** @brief IMU callback: bias-corrected angular velocity in base_link for the deskewer */
   void imuCallback(const sensor_msgs::msg::Imu::SharedPtr msg);
@@ -245,7 +252,16 @@ private:
   rclcpp::Time last_message_time_;
 
   // Deskewing (lidar.deskew)
-  bool deskew_enabled_ = false;                           ///< Compensate the robot motion during each scan
+  bool deskew_enabled_ = false;  ///< Compensate the robot motion during each scan
+  // Ring of each point (lidar.ring_source): "elevation" (v2), "field", "organized" or "auto"
+  std::string ring_source_param_ = "elevation";
+  double ground_max_elevation_deg_ = -2.0;  ///< Rings below this elevation are ground candidates [deg]
+  bool ring_source_resolved_ = false;
+  vineslam_core::RingSource ring_source_ = vineslam_core::RingSource::ELEVATION;
+  vineslam_core::RingCalibrator ring_calibrator_{ 5 };
+  bool ring_geometry_set_ = false;
+  bool organized_layout_known_ = false;
+  vineslam_core::OrganizedLayout organized_layout_ = vineslam_core::OrganizedLayout::RING_SLOWEST;
   std::string point_time_field_ = "auto";                 ///< Per-point time field name, "auto", or "azimuth" (estimate)
   std::string point_time_unit_ = "auto";                  ///< "auto", "s", "ms", "us", "ns"
   std::string point_time_reference_ = "auto";             ///< "auto", "relative" (to the stamp), "absolute"
