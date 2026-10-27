@@ -13,6 +13,32 @@
 namespace vineslam_ros
 {
 
+namespace
+{
+
+Eigen::Isometry3f toIsometry(const vineslam_core::Pose& p)
+{
+  Eigen::Isometry3f T = Eigen::Isometry3f::Identity();
+  T.linear() = (Eigen::AngleAxisf(p.Y_, Eigen::Vector3f::UnitZ()) * Eigen::AngleAxisf(p.P_, Eigen::Vector3f::UnitY()) * Eigen::AngleAxisf(p.R_, Eigen::Vector3f::UnitX())).toRotationMatrix();
+  T.translation() = Eigen::Vector3f(p.x_, p.y_, p.z_);
+  return T;
+}
+
+vineslam_core::Pose fromIsometry(const Eigen::Isometry3f& T)
+{
+  std::array<float, 9> R;
+  for (int r = 0; r < 3; ++r)
+  {
+    for (int c = 0; c < 3; ++c)
+    {
+      R[3 * r + c] = T.linear()(r, c);
+    }
+  }
+  return vineslam_core::Pose(R, { T.translation().x(), T.translation().y(), T.translation().z() });
+}
+
+}  // namespace
+
 // ============================================================================
 // CONSTRUCTOR & INITIALIZATION
 // ============================================================================
@@ -346,6 +372,36 @@ void VineSLAMLocalization::loadParameters()
                 map_from_keyframes_ ? "true" : "false");
   }
 
+  // LeGO-LOAM scan-to-map optimisation (v3 S1): off (v2) or diagnostics only
+  std::string scan_to_map_mode = "off";
+  this->declare_parameter("scan_to_map.mode", scan_to_map_mode);
+  this->get_parameter("scan_to_map.mode", scan_to_map_mode);
+  this->declare_parameter("scan_to_map.port_compat", scan_to_map_config_.lego_port_compat_);
+  this->get_parameter("scan_to_map.port_compat", scan_to_map_config_.lego_port_compat_);
+  int scan_to_map_keyframes = static_cast<int>(scan_to_map_map_config_.keyframes_);
+  this->declare_parameter("scan_to_map.keyframes", scan_to_map_keyframes);
+  this->get_parameter("scan_to_map.keyframes", scan_to_map_keyframes);
+  scan_to_map_map_config_.keyframes_ = static_cast<size_t>(std::max(1, scan_to_map_keyframes));
+  if (scan_to_map_mode == "diagnostics")
+  {
+    if (!keyframes_enabled_)
+    {
+      RCLCPP_ERROR(this->get_logger(), "scan_to_map.mode requires mapping.keyframes.enabled (its map is made of the keyframes): scan_to_map off");
+    }
+    else
+    {
+      scan_to_map_mode_ = ScanToMapMode::DIAGNOSTICS;
+      scan_to_map_ = std::make_unique<vineslam_core::ScanToMapOptimizer>(scan_to_map_config_);
+      scan_to_map_map_ = std::make_unique<vineslam_core::KeyframeLocalMap>(scan_to_map_map_config_);
+      RCLCPP_INFO(this->get_logger(), "scan_to_map.mode: diagnostics (LeGO-LOAM scan-to-map against the latest %zu keyframes, %s; the estimate is unchanged)", scan_to_map_map_config_.keyframes_,
+                  scan_to_map_config_.lego_port_compat_ ? "LeGO-LOAM-SR port behaviour" : "original LeGO-LOAM behaviour");
+    }
+  }
+  else if (scan_to_map_mode != "off")
+  {
+    RCLCPP_ERROR(this->get_logger(), "Unknown scan_to_map.mode '%s' (expected 'off' or 'diagnostics'), using 'off'", scan_to_map_mode.c_str());
+  }
+
   // Pose graph back-end (Fase 2 F2.2)
   std::string backend = "none";
   this->declare_parameter("mapping.backend", backend);
@@ -652,6 +708,10 @@ void VineSLAMLocalization::initializeRosInterface()
   if (keyframes_enabled_)
   {
     keyframes_publisher_ = this->create_publisher<geometry_msgs::msg::PoseArray>("vineslam/keyframes", rclcpp::QoS(1).transient_local());
+  }
+  if (scan_to_map_)
+  {
+    scan_to_map_pose_publisher_ = this->create_publisher<geometry_msgs::msg::PoseStamped>("vineslam/scan_to_map/pose", config_.queue_size_);
   }
   if (backend_shadow_)
   {
@@ -1634,6 +1694,13 @@ bool VineSLAMLocalization::maybeCreateKeyframe(const rclcpp::Time& timestamp, bo
   keyframe.spread_yaw_ = spread.Y_;
   keyframes_.add(std::move(keyframe));
   keyframe_selector_->accepted(pose);
+  if (scan_to_map_map_)
+  {
+    std::vector<Eigen::Vector3f> corners, surfaces;
+    scanToMapClouds(corners, surfaces);
+    scan_to_map_map_->addKeyframe(toIsometry(pose), std::move(corners), std::move(surfaces));
+    scan_to_map_map_dirty_ = true;
+  }
   if (backend_shadow_)
   {
     addKeyframeToGraph(timestamp);
@@ -1989,6 +2056,12 @@ void VineSLAMLocalization::performLocalizationUpdate(vineslam_core::Pose current
       ++refinement_count_;
       ++refinement_outcomes_[static_cast<int>(last_refinement_.outcome_)];
     }
+    // LeGO-LOAM scan-to-map (v3 S1, diagnostics only: the estimate is unchanged), against the
+    // keyframes before this scan's
+    if (scan_to_map_ && lidar_in_update)
+    {
+      runScanToMap(timestamp);
+    }
     // Keyframe from the scan of this update (F2.1)
     const bool new_keyframe = keyframe_selector_ && lidar_in_update && maybeCreateKeyframe(timestamp, false);
     // Perform mapping if enabled (with lidar.sync_features, each scan once, with the pose of its update;
@@ -2184,6 +2257,68 @@ void VineSLAMLocalization::updateProcessingStats(double processing_time)
   last_processing_time_ = (1.0 - alpha) * last_processing_time_ + alpha * processing_time;
 }
 
+void VineSLAMLocalization::scanToMapClouds(std::vector<Eigen::Vector3f>& corners, std::vector<Eigen::Vector3f>& surfaces) const
+{
+  std::vector<Eigen::Vector3f> c, s;
+  c.reserve(latest_corners_.size());
+  for (const auto& f : latest_corners_)
+  {
+    c.emplace_back(f.pos_.x_, f.pos_.y_, f.pos_.z_);
+  }
+  s.reserve(latest_planars_.size() + latest_ground_plane_.points_.size());
+  for (const auto& f : latest_planars_)
+  {
+    s.emplace_back(f.pos_.x_, f.pos_.y_, f.pos_.z_);
+  }
+  for (const auto& p : latest_ground_plane_.points_)
+  {
+    s.emplace_back(p.x_, p.y_, p.z_);
+  }
+  corners = vineslam_core::voxelCentroids(c, scan_to_map_map_config_.corner_leaf_);
+  surfaces = vineslam_core::voxelCentroids(s, scan_to_map_map_config_.surface_leaf_);
+}
+
+void VineSLAMLocalization::runScanToMap(const rclcpp::Time& timestamp)
+{
+  if (scan_to_map_map_->keyframes() == 0)
+  {
+    ++scan_to_map_no_map_;
+    return;
+  }
+  if (scan_to_map_map_dirty_)
+  {
+    scan_to_map_map_->build();
+    scan_to_map_map_dirty_ = false;
+  }
+  float cluster_mass = 0.0f;
+  const vineslam_core::Pose start = keyframe_clusters_->dominantClusterPose(particle_filter_->getParticlesRef(), cluster_mass);
+  std::vector<Eigen::Vector3f> corners, surfaces;
+  scanToMapClouds(corners, surfaces);
+  last_scan_to_map_ = scan_to_map_->optimize(corners, surfaces, toIsometry(start), scan_to_map_map_->corners(), scan_to_map_map_->surfaces());
+  const vineslam_core::Pose optimised = fromIsometry(last_scan_to_map_.pose_);
+  last_scan_to_map_correction_ = vineslam_core::Pose(optimised.x_ - start.x_, optimised.y_ - start.y_, optimised.z_ - start.z_, std::remainder(optimised.R_ - start.R_, 2.0f * static_cast<float>(M_PI)),
+                                                     std::remainder(optimised.P_ - start.P_, 2.0f * static_cast<float>(M_PI)), std::remainder(optimised.Y_ - start.Y_, 2.0f * static_cast<float>(M_PI)));
+  if (last_scan_to_map_.optimised_)
+  {
+    ++scan_to_map_count_;
+    scan_to_map_degenerate_ += last_scan_to_map_.degenerate_ ? 1 : 0;
+    scan_to_map_sum_dyaw_ += last_scan_to_map_correction_.Y_;
+    scan_to_map_sum_dz_ += last_scan_to_map_correction_.z_;
+  }
+  geometry_msgs::msg::PoseStamped msg;
+  msg.header.stamp = timestamp;
+  msg.header.frame_id = core_params_.world_frame_id_;
+  const Eigen::Quaternionf q(last_scan_to_map_.pose_.linear());
+  msg.pose.position.x = last_scan_to_map_.pose_.translation().x();
+  msg.pose.position.y = last_scan_to_map_.pose_.translation().y();
+  msg.pose.position.z = last_scan_to_map_.pose_.translation().z();
+  msg.pose.orientation.x = q.x();
+  msg.pose.orientation.y = q.y();
+  msg.pose.orientation.z = q.z();
+  msg.pose.orientation.w = q.w();
+  scan_to_map_pose_publisher_->publish(msg);
+}
+
 std::string VineSLAMLocalization::generateStatsJson() const
 {
   auto pf_stats = particle_filter_->getStats();
@@ -2293,6 +2428,17 @@ std::string VineSLAMLocalization::generateStatsJson() const
     json << "}" << std::setprecision(6) << ",\"z0\":" << r.initial_pose_.z_ << ",\"roll0\":" << r.initial_pose_.R_ << ",\"pitch0\":" << r.initial_pose_.P_;
     json << std::setprecision(5) << ",\"dz\":" << r.dz_ << ",\"droll\":" << r.droll_ << ",\"dpitch\":" << r.dpitch_ << ",\"std\":[" << r.std_(0) << "," << r.std_(1) << "," << r.std_(2) << "]";
     json << std::setprecision(4) << ",\"degenerate\":" << r.degenerate_dirs_ << ",\"used\":" << r.used_ << std::setprecision(3) << ",\"time_ms\":" << r.time_ms_ << "}";
+  }
+  if (scan_to_map_)
+  {
+    const auto& r = last_scan_to_map_;
+    const auto& d = last_scan_to_map_correction_;
+    const double n = static_cast<double>(std::max<size_t>(1, scan_to_map_count_));
+    json << ",\"scan_to_map\":{\"count\":" << scan_to_map_count_ << ",\"no_map\":" << scan_to_map_no_map_ << ",\"degenerate_count\":" << scan_to_map_degenerate_ << ",\"keyframes\":" << scan_to_map_map_->keyframes()
+         << ",\"map_corners\":" << scan_to_map_map_->corners().size() << ",\"map_surfaces\":" << scan_to_map_map_->surfaces().size() << ",\"optimised\":" << (r.optimised_ ? "true" : "false") << ",\"converged\":" << (r.converged_ ? "true" : "false")
+         << ",\"degenerate\":" << (r.degenerate_ ? "true" : "false") << ",\"iterations\":" << r.iterations_ << ",\"corners\":" << r.corner_correspondences_ << ",\"surfaces\":" << r.surface_correspondences_ << std::setprecision(5)
+         << ",\"dx\":" << d.x_ << ",\"dy\":" << d.y_ << ",\"dz\":" << d.z_ << ",\"droll\":" << d.R_ << ",\"dpitch\":" << d.P_ << ",\"dyaw\":" << d.Y_ << ",\"mean_dyaw\":" << scan_to_map_sum_dyaw_ / n << ",\"mean_dz\":" << scan_to_map_sum_dz_ / n
+         << ",\"min_eigenvalue\":" << r.eigenvalues_(0) << std::setprecision(3) << ",\"time_ms\":" << r.time_ms_ << "}";
   }
   if (pose_refiner_)
   {

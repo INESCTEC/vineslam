@@ -62,6 +62,8 @@
 #include <vineslam_core/algorithms/localization/feature_scan_assembler.h>
 #include <vineslam_core/algorithms/localization/motion_buffer.h>
 #include <vineslam_core/algorithms/lidar_processing/voxel_filter.h>
+#include <vineslam_core/algorithms/localization/scan_to_map_optimizer.h>
+#include <vineslam_core/algorithms/mapping/keyframe_local_map.h>
 #include <vineslam_core/algorithms/mapping/feature_mapper.h>
 #include <vineslam_core/algorithms/mapping/keyframes.h>
 #include <vineslam_core/backend/pose_graph.h>  // no GTSAM types; PoseGraph itself is only linked with VINESLAM_WITH_GTSAM
@@ -198,6 +200,26 @@ private:
   size_t refinement_count_ = 0;                               ///< Refinements run
   size_t refinement_outcomes_[5] = {};                        ///< Per vineslam_core::RefineOutcome
 
+  /** @brief scan_to_map.mode: LeGO-LOAM scan-to-map optimisation against the latest keyframes (v3 S1) */
+  enum class ScanToMapMode
+  {
+    OFF,          ///< Not run (v2)
+    DIAGNOSTICS,  ///< Run after every LiDAR update from the dominant particle cluster, reported; the estimate is unchanged
+  };
+  ScanToMapMode scan_to_map_mode_ = ScanToMapMode::OFF;
+  vineslam_core::ScanToMapConfig scan_to_map_config_;                                         ///< scan_to_map.* (LeGO-LOAM values)
+  vineslam_core::KeyframeLocalMapConfig scan_to_map_map_config_;                              ///< scan_to_map.keyframes, voxel sizes
+  std::unique_ptr<vineslam_core::ScanToMapOptimizer> scan_to_map_;                            ///< Created when the mode is not OFF
+  std::unique_ptr<vineslam_core::KeyframeLocalMap> scan_to_map_map_;                          ///< Corner and surface clouds of the latest keyframes
+  bool scan_to_map_map_dirty_ = false;                                                        ///< A keyframe was added since the last build
+  vineslam_core::ScanToMapResult last_scan_to_map_;                                           ///< Last optimisation
+  vineslam_core::Pose last_scan_to_map_correction_;                                           ///< Its optimised pose minus the start (map frame position, angles)
+  size_t scan_to_map_count_ = 0;                                                              ///< Optimisations run
+  size_t scan_to_map_degenerate_ = 0;                                                         ///< ... with degenerate directions
+  size_t scan_to_map_no_map_ = 0;                                                             ///< LiDAR updates without a local map yet
+  double scan_to_map_sum_dyaw_ = 0.0, scan_to_map_sum_dz_ = 0.0;                              ///< Sums of the corrections (systematic bias)
+  rclcpp::Publisher<geometry_msgs::msg::PoseStamped>::SharedPtr scan_to_map_pose_publisher_;  ///< /vineslam/scan_to_map/pose
+
   /** @brief ground.observation: z/roll/pitch observed from the ground planes after each LiDAR update (G1) */
   enum class GroundObservation
   {
@@ -228,6 +250,10 @@ private:
    * @return true if a keyframe was created
    */
   bool maybeCreateKeyframe(const rclcpp::Time& timestamp, bool force);
+  /** @brief Scan-to-map optimisation of the current scan from the dominant particle cluster (scan_to_map.mode) */
+  void runScanToMap(const rclcpp::Time& timestamp);
+  /** @brief Scan features as the optimiser uses them: corners (voxel corner leaf), planars + ground (voxel surface leaf) */
+  void scanToMapClouds(std::vector<Eigen::Vector3f>& corners, std::vector<Eigen::Vector3f>& surfaces) const;
 
   // Pose graph back-end (Fase 2 F2.2): mapping.backend ("none" | "shadow")
   // GNSS use (gnss.use_in_filter, gnss.init_heading_from_track)
