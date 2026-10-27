@@ -50,6 +50,7 @@ struct PoseGraph::Impl
   gtsam::Values pending_values_;
   gtsam::Values estimate_;
   std::vector<Pose> pf_poses_;
+  Pose edge_reference_;  ///< Start of the next PF edge
   std::vector<GnssFactorInfo> gnss_;
   PoseGraphStats stats_;
 
@@ -82,7 +83,7 @@ void PoseGraph::addKeyframe(size_t id, const Pose& pf_pose)
   }
   else
   {
-    const gtsam::Pose3 previous = toGtsam(m.pf_poses_.back());
+    const gtsam::Pose3 previous = toGtsam(m.edge_reference_);
     const gtsam::Pose3 relative = previous.between(pose);
     const double d = relative.translation().norm();
     // Pose3 tangent order: rotation (roll, pitch, yaw axes of the body), then translation
@@ -97,6 +98,7 @@ void PoseGraph::addKeyframe(size_t id, const Pose& pf_pose)
     ++m.stats_.pf_edges_;
   }
   m.pf_poses_.push_back(pf_pose);
+  m.edge_reference_ = pf_pose;
   ++m.stats_.nodes_;
 }
 
@@ -119,6 +121,11 @@ void PoseGraph::addGnss(size_t id, const Eigen::Vector3d& position, double sigma
   m.pending_factors_.emplace_shared<gtsam::GPSFactorArm>(key(id), gtsam::Point3(position), gtsam::Point3(arm.x(), arm.y(), arm.z()), robust);
   m.gnss_.push_back({ id, position, sigma_xy, sigma_z });
   ++m.stats_.gnss_factors_;
+}
+
+void PoseGraph::setEdgeReference(const Pose& pose)
+{
+  impl_->edge_reference_ = pose;
 }
 
 void PoseGraph::update()

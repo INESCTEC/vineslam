@@ -368,11 +368,17 @@ void VineSLAMLocalization::loadParameters()
   this->get_parameter("mapping.backend.gnss_sigma_xy", backend_gnss_sigma_xy_);
   this->declare_parameter("mapping.backend.gnss_sigma_z", backend_gnss_sigma_z_);
   this->get_parameter("mapping.backend.gnss_sigma_z", backend_gnss_sigma_z_);
+  this->declare_parameter("mapping.backend.gnss_sigma_xy_min", backend_gnss_sigma_xy_min_);
+  this->get_parameter("mapping.backend.gnss_sigma_xy_min", backend_gnss_sigma_xy_min_);
   this->declare_parameter("mapping.backend.gnss_min_status", backend_gnss_min_status_);
   this->get_parameter("mapping.backend.gnss_min_status", backend_gnss_min_status_);
   this->declare_parameter("mapping.backend.gnss_max_age", backend_gnss_max_age_);
   this->get_parameter("mapping.backend.gnss_max_age", backend_gnss_max_age_);
-  if (backend == "shadow")
+  this->declare_parameter("mapping.backend.max_correction_xy", backend_max_correction_xy_);
+  this->get_parameter("mapping.backend.max_correction_xy", backend_max_correction_xy_);
+  this->declare_parameter("mapping.backend.max_correction_yaw", backend_max_correction_yaw_);
+  this->get_parameter("mapping.backend.max_correction_yaw", backend_max_correction_yaw_);
+  if (backend == "shadow" || backend == "pose_graph")
   {
 #ifdef VINESLAM_WITH_GTSAM
     if (!keyframes_enabled_)
@@ -382,7 +388,12 @@ void VineSLAMLocalization::loadParameters()
     else
     {
       backend_shadow_ = true;
+      backend_feedback_ = backend == "pose_graph";
       pose_graph_ = std::make_unique<vineslam_core::PoseGraph>(graph_config);
+      if (backend_feedback_)
+      {
+        RCLCPP_INFO(this->get_logger(), "mapping.backend: pose_graph (the graph correction re-anchors the particles at every keyframe, at most %.2f m / %.4f rad per keyframe)", backend_max_correction_xy_, backend_max_correction_yaw_);
+      }
       RCLCPP_INFO(this->get_logger(), "mapping.backend: shadow (pose graph optimised and published, not fed back); GNSS factors: sigma xy %.3f / z %.3f m when the fix has no covariance, min status %d", backend_gnss_sigma_xy_, backend_gnss_sigma_z_,
                   backend_gnss_min_status_);
     }
@@ -392,7 +403,7 @@ void VineSLAMLocalization::loadParameters()
   }
   else if (backend != "none")
   {
-    RCLCPP_ERROR(this->get_logger(), "Unknown mapping.backend '%s' (expected 'none' or 'shadow'), using 'none'", backend.c_str());
+    RCLCPP_ERROR(this->get_logger(), "Unknown mapping.backend '%s' (expected 'none', 'shadow' or 'pose_graph'), using 'none'", backend.c_str());
   }
 
   // Ground observation (G1): z, roll and pitch from the ground planes
@@ -1626,9 +1637,36 @@ void VineSLAMLocalization::addKeyframeToGraph(const rclcpp::Time& timestamp)
   pose_graph_->addAttitude(keyframe.id_, keyframe.pose_.R_, keyframe.pose_.P_);
   if (last_gnss_fix_.stamp_ > 0.0 && std::abs(last_gnss_fix_.stamp_ - timestamp.seconds()) <= backend_gnss_max_age_ && last_gnss_fix_.status_ >= backend_gnss_min_status_)
   {
-    pose_graph_->addGnss(keyframe.id_, last_gnss_fix_.position_, last_gnss_fix_.sigma_xy_, backend_gnss_sigma_z_);
+    pose_graph_->addGnss(keyframe.id_, last_gnss_fix_.position_, std::max(last_gnss_fix_.sigma_xy_, backend_gnss_sigma_xy_min_), backend_gnss_sigma_z_);
   }
   pose_graph_->update();
+
+  // Re-anchoring (mapping.backend pose_graph): the particles follow the optimised pose of this
+  // keyframe, capped per keyframe so that the published pose does not jump (the rest follows at
+  // the next keyframes); the next PF edge starts from the re-anchored pose
+  if (backend_feedback_)
+  {
+    const vineslam_core::Pose optimised = pose_graph_->estimate(keyframe.id_);
+    const vineslam_core::Pose& pf = keyframe.pose_;
+    double dx = optimised.x_ - pf.x_, dy = optimised.y_ - pf.y_, dz = optimised.z_ - pf.z_;
+    double dyaw = std::remainder(optimised.Y_ - pf.Y_, 2.0 * M_PI);
+    const double f = std::min({ 1.0, backend_max_correction_xy_ / std::max(1e-9, std::hypot(dx, dy)), backend_max_correction_yaw_ / std::max(1e-9, std::abs(dyaw)) });
+    backend_corrections_limited_ += f < 1.0 ? 1 : 0;
+    dx *= f;
+    dy *= f;
+    dz *= f;
+    dyaw *= f;
+    particle_filter_->applyRigidCorrection(pf, static_cast<float>(dx), static_cast<float>(dy), static_cast<float>(dz), static_cast<float>(dyaw));
+    vineslam_core::Pose reference = pf;
+    reference.x_ += static_cast<float>(dx);
+    reference.y_ += static_cast<float>(dy);
+    reference.z_ += static_cast<float>(dz);
+    reference.Y_ = static_cast<float>(std::remainder(pf.Y_ + dyaw, 2.0 * M_PI));
+    pose_graph_->setEdgeReference(reference);
+    ++backend_corrections_;
+    backend_last_correction_xy_ = std::hypot(dx, dy);
+    backend_last_correction_yaw_ = dyaw;
+  }
   publishGraph(timestamp);
 #else
   (void)timestamp;
@@ -2183,8 +2221,9 @@ std::string VineSLAMLocalization::generateStatsJson() const
     const vineslam_core::Pose last = pose_graph_->estimate(pose_graph_->size() - 1);
     const vineslam_core::Pose& pf = keyframes_.at(pose_graph_->size() - 1).pose_;
     json << ",\"graph\":{\"nodes\":" << g.nodes_ << ",\"pf_edges\":" << g.pf_edges_ << ",\"attitude\":" << g.attitude_factors_ << ",\"gnss\":" << g.gnss_factors_ << std::setprecision(4) << ",\"error\":" << g.error_
-         << ",\"update_ms\":" << g.last_update_ms_ << ",\"last_dx\":" << last.x_ - pf.x_ << ",\"last_dy\":" << last.y_ - pf.y_ << ",\"last_dz\":" << last.z_ - pf.z_ << ",\"last_dyaw\":" << std::remainder(last.Y_ - pf.Y_, 2.0 * M_PI)
-         << std::setprecision(3) << "}";
+         << ",\"update_ms\":" << g.last_update_ms_ << ",\"corrections\":" << backend_corrections_ << ",\"corrections_limited\":" << backend_corrections_limited_ << ",\"last_correction_xy\":" << backend_last_correction_xy_
+         << ",\"last_correction_yaw\":" << backend_last_correction_yaw_ << ",\"last_dx\":" << last.x_ - pf.x_ << ",\"last_dy\":" << last.y_ - pf.y_ << ",\"last_dz\":" << last.z_ - pf.z_
+         << ",\"last_dyaw\":" << std::remainder(last.Y_ - pf.Y_, 2.0 * M_PI) << std::setprecision(3) << "}";
   }
 #endif
   if (ground_estimator_)

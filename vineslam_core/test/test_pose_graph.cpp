@@ -111,6 +111,23 @@ TEST(PoseGraph, GnssPullsADriftingChainAndToleratesAnOutlier)
   EXPECT_EQ(graph.gnssFactors().size(), 12u);
 }
 
+TEST(PoseGraph, EdgeReferenceAvoidsDoubleCounting)
+{
+  // Keyframe 1 is re-anchored by +0.5 m in y (as the particles would be); the next PF pose is
+  // relative to the re-anchored pose: the edge must be the true motion only
+  PoseGraph graph;
+  graph.addKeyframe(0, Pose(0.0f, 0.0f, 0.0f));
+  graph.addKeyframe(1, Pose(1.0f, 0.0f, 0.0f));
+  graph.update();
+  const Pose corrected(1.0f, 0.5f, 0.0f);
+  graph.setEdgeReference(corrected);
+  graph.addKeyframe(2, Pose(2.0f, 0.5f, 0.0f));  // PF after the re-anchoring, moved 1 m forward
+  graph.update();
+  const Pose k1 = graph.estimate(1), k2 = graph.estimate(2);
+  EXPECT_NEAR(k2.x_ - k1.x_, 1.0f, 1e-3f);
+  EXPECT_NEAR(k2.y_ - k1.y_, 0.0f, 1e-3f) << "the 0.5 m correction must not enter the edge";
+}
+
 TEST(PoseGraph, KeyframeIdsMustBeConsecutive)
 {
   PoseGraph graph;

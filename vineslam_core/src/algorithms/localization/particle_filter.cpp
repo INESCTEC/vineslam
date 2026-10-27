@@ -208,6 +208,21 @@ void ParticleFilter::shiftParticles(const Pose& delta)
   }
 }
 
+void ParticleFilter::applyRigidCorrection(const Pose& pivot, float dx, float dy, float dz, float dyaw)
+{
+  const float c = std::cos(dyaw), s = std::sin(dyaw);
+  for (auto& particle : particles_)
+  {
+    Pose& p = particle.pose_;
+    const float rx = p.x_ - pivot.x_, ry = p.y_ - pivot.y_;
+    p.x_ = pivot.x_ + c * rx - s * ry + dx;
+    p.y_ = pivot.y_ + s * rx + c * ry + dy;
+    p.z_ += dz;
+    p.Y_ = std::remainder(p.Y_ + dyaw, 2.0f * static_cast<float>(M_PI));
+    particle.updateTransform();
+  }
+}
+
 const std::vector<Particle>& ParticleFilter::getParticlesRef() const
 {
   return particles_;

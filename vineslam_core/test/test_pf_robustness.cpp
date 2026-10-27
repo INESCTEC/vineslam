@@ -199,6 +199,29 @@ TEST(ShiftParticles, MovesPosesAndTransforms)
   }
 }
 
+TEST(ShiftParticles, RigidCorrectionPreservesTheSpread)
+{
+  ParticleFilter pf = makeFilter(ResamplingType::LOW_VARIANCE);
+  const std::vector<Particle> before = pf.getParticlesRef();
+  const Pose pivot(0.0f, 0.0f, 0.0f);
+  pf.applyRigidCorrection(pivot, 1.0f, 2.0f, 0.1f, static_cast<float>(M_PI) / 2.0f);
+  const auto& after = pf.getParticlesRef();
+  for (size_t i = 0; i < after.size(); ++i)
+  {
+    // (x, y) -> (-y, x) + (1, 2)
+    EXPECT_NEAR(after[i].pose_.x_, -before[i].pose_.y_ + 1.0f, 1e-5f);
+    EXPECT_NEAR(after[i].pose_.y_, before[i].pose_.x_ + 2.0f, 1e-5f);
+    EXPECT_NEAR(after[i].pose_.z_, before[i].pose_.z_ + 0.1f, 1e-6f);
+    EXPECT_NEAR(std::remainder(after[i].pose_.Y_ - before[i].pose_.Y_ - static_cast<float>(M_PI) / 2.0f, 2.0f * static_cast<float>(M_PI)), 0.0f, 1e-5f);
+    EXPECT_FLOAT_EQ(after[i].pose_.R_, before[i].pose_.R_);
+    EXPECT_FLOAT_EQ(after[i].transform_.t_array_[0], after[i].pose_.x_);
+  }
+  // Pairwise distances unchanged
+  const float d0 = std::hypot(before[0].pose_.x_ - before[1].pose_.x_, before[0].pose_.y_ - before[1].pose_.y_);
+  const float d1 = std::hypot(after[0].pose_.x_ - after[1].pose_.x_, after[0].pose_.y_ - after[1].pose_.y_);
+  EXPECT_NEAR(d0, d1, 1e-5f);
+}
+
 // ---------------------------------------------------------------------------
 // Fase 1 cleanup: transform orthonormality, random seed
 // ---------------------------------------------------------------------------

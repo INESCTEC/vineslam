@@ -194,6 +194,14 @@ public:
   void shiftParticles(const Pose& delta);
 
   /**
+   * @brief Rigid correction of the particle set in the map frame (pose graph re-anchoring)
+   *
+   * Every particle is rotated by dyaw about the pivot position and translated by (dx, dy, dz);
+   * its yaw increases by dyaw, roll and pitch are unchanged. The spread of the set is preserved.
+   */
+  void applyRigidCorrection(const Pose& pivot, float dx, float dy, float dz, float dyaw);
+
+  /**
    * @brief Add measurement model for current update cycle
    *
    * @param measurement_model Shared pointer to measurement model

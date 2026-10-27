@@ -95,6 +95,15 @@ public:
    */
   void addGnss(size_t id, const Eigen::Vector3d& position, double sigma_xy, double sigma_z);
 
+  /**
+   * @brief Pose the next PF edge starts from (default: the PF pose of the last keyframe)
+   *
+   * After the particles are re-anchored by the graph correction, the next keyframe's PF pose is
+   * relative to the corrected pose of the last keyframe, not to its original PF pose; without this
+   * the correction would be counted twice.
+   */
+  void setEdgeReference(const Pose& pose);
+
   /** @brief Incremental iSAM2 update with the factors added since the last one */
   void update();
 

@@ -131,9 +131,9 @@ Multi-sensor particle filter localization with topological mapping.
 | `/vineslam/localization/current_state` | [std_msgs/String](https://docs.ros2.org/humble/api/std_msgs/msg/String.html) | Current localization state |
 | `/vineslam/localization/correspondences` | [visualization_msgs/MarkerArray](https://docs.ros2.org/humble/api/visualization_msgs/msg/MarkerArray.html) | Feature correspondences visualization |
 | `/vineslam/keyframes` | [geometry_msgs/PoseArray](https://docs.ros2.org/humble/api/geometry_msgs/msg/PoseArray.html) | Only with `mapping.keyframes.enabled`: poses of all keyframes, republished when one is created (transient local) |
-| `/vineslam/graph/markers` | [visualization_msgs/MarkerArray](https://docs.ros2.org/humble/api/visualization_msgs/msg/MarkerArray.html) | Only with `mapping.backend` `shadow`: graph nodes (coloured by the correction to the PF pose), PF edges, corrections, GNSS fixes, links and 2σ discs (transient local) |
-| `/vineslam/graph/path` | [nav_msgs/Path](https://docs.ros2.org/humble/api/nav_msgs/msg/Path.html) | Only with `mapping.backend` `shadow`: optimised keyframe poses (transient local) |
-| `/vineslam/graph/pf_path` | [nav_msgs/Path](https://docs.ros2.org/humble/api/nav_msgs/msg/Path.html) | Only with `mapping.backend` `shadow`: PF keyframe poses (transient local) |
+| `/vineslam/graph/markers` | [visualization_msgs/MarkerArray](https://docs.ros2.org/humble/api/visualization_msgs/msg/MarkerArray.html) | Only with `mapping.backend` `shadow` or `pose_graph`: graph nodes (coloured by the correction to the PF pose), PF edges, corrections, GNSS fixes, links and 2σ discs (transient local) |
+| `/vineslam/graph/path` | [nav_msgs/Path](https://docs.ros2.org/humble/api/nav_msgs/msg/Path.html) | Only with `mapping.backend` `shadow` or `pose_graph`: optimised keyframe poses (transient local) |
+| `/vineslam/graph/pf_path` | [nav_msgs/Path](https://docs.ros2.org/humble/api/nav_msgs/msg/Path.html) | Only with `mapping.backend` `shadow` or `pose_graph`: PF keyframe poses (transient local) |
 
 **Mapping Outputs:**
 | Topic | Message Type | Description |
@@ -270,7 +270,7 @@ Multi-sensor particle filter localization with topological mapping.
 | `mapping.keyframes.min_rotation` | double | `0.1745` | Yaw change since the last keyframe that creates a new one [rad] |
 | `mapping.keyframes.min_cluster_mass` | double | `0.9` | Keyframes only while the particle filter is unimodal (dominant cluster weight fraction); otherwise postponed |
 | `mapping.map_from_keyframes` | bool | `false` | Requires `mapping.keyframes.enabled`: only keyframe scans are inserted into the map (LeGO-LOAM-like; the map becomes a function of the keyframes). `false`: every scan (v2) |
-| `mapping.backend` | string | `"none"` | Keyframe pose graph (Fase 2 F2.2; requires `mapping.keyframes.enabled` and a build with GTSAM, see `VINESLAM_WITH_GTSAM`): `"none"` (v2) or `"shadow"` (iSAM2 graph with PF edges, gravity factors from the PF roll/pitch at each keyframe and GNSS factors; optimised and published on `/vineslam/graph/*`, nothing fed back). `graph` object in `/vineslam/localization/stats` |
+| `mapping.backend` | string | `"none"` | Keyframe pose graph (Fase 2 F2.2; requires `mapping.keyframes.enabled` and a build with GTSAM, see `VINESLAM_WITH_GTSAM`): `"none"` (v2) or `"shadow"` (iSAM2 graph with PF edges, gravity factors from the PF roll/pitch at each keyframe and GNSS factors; optimised and published on `/vineslam/graph/*`, nothing fed back); or `"pose_graph"` (Fase 2 F2.3a: as `"shadow"`, and at every keyframe the particles are moved rigidly by the graph correction, capped by `max_correction_xy`/`max_correction_yaw`). `graph` object in `/vineslam/localization/stats` |
 | `mapping.backend.edge_sigma_xy` / `edge_sigma_xy_per_m` | double | `0.02` / `0.01` | PF edge noise in x/y: base [m] + per metre between the keyframes [m/m] |
 | `mapping.backend.edge_sigma_z` / `edge_sigma_z_per_m` | double | `0.02` / `0.01` | PF edge noise in z [m], [m/m] |
 | `mapping.backend.edge_sigma_tilt` / `edge_sigma_tilt_per_m` | double | `0.0035` / `0.0035` | PF edge noise in roll/pitch [rad], [rad/m] |
@@ -278,6 +278,9 @@ Multi-sensor particle filter localization with topological mapping.
 | `mapping.backend.attitude_sigma` | double | `0.0087` | Gravity (attitude) factor noise [rad] |
 | `mapping.backend.gnss_sigma_xy` | double | `0.05` | GNSS factor horizontal sigma when the fix has no covariance [m] |
 | `mapping.backend.gnss_sigma_z` | double | `0.1` | GNSS factor vertical sigma [m] (set it large when the receiver gives no altitude) |
+| `mapping.backend.gnss_sigma_xy_min` | double | `0.0` | Floor of the horizontal sigma of the GNSS factors [m] (consecutive fixes have correlated errors) |
+| `mapping.backend.max_correction_xy` | double | `0.2` | `"pose_graph"`: maximum x/y correction applied per keyframe; the rest follows at the next keyframes [m] |
+| `mapping.backend.max_correction_yaw` | double | `0.0175` | `"pose_graph"`: maximum yaw correction per keyframe [rad] |
 | `mapping.backend.gnss_min_status` | int | `0` | Minimum `NavSatStatus.status` for a GNSS factor |
 | `mapping.backend.gnss_max_age` | double | `0.15` | Maximum time between the last fix and the keyframe [s] |
 | `mapping.backend.gnss_lever_arm` | double[3] | `[0, 0, 0]` | Antenna position in the robot frame [m] |

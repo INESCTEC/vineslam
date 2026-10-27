@@ -239,7 +239,13 @@ private:
   std::vector<Eigen::Vector2d> track_fixes_;    ///< Fixes of the current stretch (straightness check)
   double gnss_init_track_max_deviation_ = 0.1;  ///< Maximum distance of the stretch's fixes to its chord [m]
 
-  bool backend_shadow_ = false;  ///< Keyframe graph optimised and published; nothing fed back to the PF or the map
+  bool backend_shadow_ = false;                 ///< Keyframe graph optimised and published; nothing fed back to the PF or the map
+  bool backend_feedback_ = false;               ///< mapping.backend "pose_graph": the graph correction re-anchors the particles at every keyframe
+  double backend_max_correction_xy_ = 0.2;      ///< Larger corrections are applied over several keyframes [m]
+  double backend_max_correction_yaw_ = 0.0175;  ///< [rad]
+  size_t backend_corrections_ = 0;              ///< Re-anchorings applied
+  size_t backend_corrections_limited_ = 0;      ///< Of which capped by the maximum
+  double backend_last_correction_xy_ = 0.0, backend_last_correction_yaw_ = 0.0;
   struct GnssFix
   {
     double stamp_ = -1.0;                                 ///< [s]
@@ -249,6 +255,7 @@ private:
   } last_gnss_fix_;
   double backend_gnss_sigma_xy_ = 0.05;                                                         ///< When the fix has no covariance [m]
   double backend_gnss_sigma_z_ = 0.1;                                                           ///< Vertical sigma [m] (large when the receiver gives no altitude)
+  double backend_gnss_sigma_xy_min_ = 0.0;                                                      ///< Floor of the horizontal sigma of the GNSS factors (consecutive fixes have correlated errors) [m]
   int backend_gnss_min_status_ = 0;                                                             ///< Minimum NavSatStatus.status for a GNSS factor
   double backend_gnss_max_age_ = 0.15;                                                          ///< Maximum time between the fix and the keyframe [s]
   rclcpp::Publisher<visualization_msgs::msg::MarkerArray>::SharedPtr graph_markers_publisher_;  ///< /vineslam/graph/markers
