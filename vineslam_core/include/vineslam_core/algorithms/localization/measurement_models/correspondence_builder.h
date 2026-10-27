@@ -99,6 +99,15 @@ struct CorrespondenceKindStats
   size_t degenerate_ = 0;
   size_t too_thick_ = 0;
   float median_thickness_ = 0.0f;  ///< Over the matched features [m]
+
+  /// Range bands of the per-range counters: horizontal distance of the feature to the robot
+  /// [0, 3), [3, 5), [5, 10), [10, 20), >= 20 m
+  static constexpr int RANGE_BANDS = 5;
+  static int rangeBand(const Point& feature_in_robot);
+  size_t queried_by_range_[RANGE_BANDS] = {};
+  size_t matched_by_range_[RANGE_BANDS] = {};
+  size_t few_neighbours_by_range_[RANGE_BANDS] = {};
+  size_t too_thick_by_range_[RANGE_BANDS] = {};
 };
 
 /** @brief Counters of one build() call */

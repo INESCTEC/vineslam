@@ -248,7 +248,7 @@ Multi-sensor particle filter localization with topological mapping.
 | `lidar.point_to_plane.kernel_scale` | double | `3.0` | Cauchy kernel scale in units of that sigma (quadratic below, logarithmic above) |
 | `lidar.point_to_plane.effective_features` | double | `50.0` | Tempering: the matched features count as this many independent measurements (lower = flatter weights, higher ESS) |
 | `lidar.point_to_plane.use_corners` | bool | `false` | Include corners as point-to-line correspondences |
-| `lidar.correspondences.diagnostics` | bool | `false` | Fase 1 F1.2: build plane/line correspondences once per update at the mean predicted pose and publish their statistics under `lidar_correspondences` in `/vineslam/localization/stats`. Diagnostics only, particle weights unchanged |
+| `lidar.correspondences.diagnostics` | bool | `false` | Fase 1 F1.2: build plane/line correspondences once per update at the mean predicted pose and publish their statistics under `lidar_correspondences` in `/vineslam/localization/stats` (per feature kind, also `by_range`: queried / matched / few_neighbours / too_thick per range band 0–3, 3–5, 5–10, 10–20, >20 m). Diagnostics only, particle weights unchanged |
 | `lidar.correspondences.k_neighbours` | int | `5` | Map neighbours used to fit each plane/line |
 | `lidar.correspondences.min_neighbours` | int | `3` | Fewer neighbours within `max_neighbour_dist`: no correspondence |
 | `lidar.correspondences.search_radius_cells` | int | `1` | Map cells searched around each feature (as `lidar.search_radius_cells`) |

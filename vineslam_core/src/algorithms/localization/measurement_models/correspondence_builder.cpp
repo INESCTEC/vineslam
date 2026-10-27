@@ -129,6 +129,12 @@ float robustCost(const std::vector<GeometricCorrespondence>& correspondences, co
   return cost;
 }
 
+int CorrespondenceKindStats::rangeBand(const Point& feature_in_robot)
+{
+  const float r = std::hypot(feature_in_robot.x_, feature_in_robot.y_);
+  return r < 3.0f ? 0 : r < 5.0f ? 1 : r < 10.0f ? 2 : r < 20.0f ? 3 : 4;
+}
+
 CorrespondenceBuilder::CorrespondenceBuilder(const CorrespondenceBuilderConfig& config) : config_(config)
 {
 }
@@ -233,11 +239,14 @@ void CorrespondenceBuilder::build(TopologicalMap& map, const Tf& tf, const std::
   auto process = [&](const Point& feature, FeatureKind kind) {
     CorrespondenceKindStats& s = kindStats(local, kind);
     ++s.queried_;
+    const int band = CorrespondenceKindStats::rangeBand(feature);
+    ++s.queried_by_range_[band];
     GeometricCorrespondence c;
     switch (match(map, feature, kind, tf, c))
     {
       case MatchResult::MATCHED:
         ++s.matched_;
+        ++s.matched_by_range_[band];
         thickness[static_cast<int>(kind)].push_back(c.thickness_);
         out.push_back(c);
         break;
@@ -246,12 +255,14 @@ void CorrespondenceBuilder::build(TopologicalMap& map, const Tf& tf, const std::
         break;
       case MatchResult::FEW_NEIGHBOURS:
         ++s.few_neighbours_;
+        ++s.few_neighbours_by_range_[band];
         break;
       case MatchResult::DEGENERATE:
         ++s.degenerate_;
         break;
       case MatchResult::TOO_THICK:
         ++s.too_thick_;
+        ++s.too_thick_by_range_[band];
         break;
     }
   };

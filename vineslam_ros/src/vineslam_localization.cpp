@@ -2213,7 +2213,23 @@ std::string VineSLAMLocalization::generateStatsJson() const
     const auto& d = lidar_model_->getCorrespondenceDiagnostics();
     auto kind = [&json](const char* name, const vineslam_core::CorrespondenceKindStats& k) {
       json << "\"" << name << "\":{\"queried\":" << k.queried_ << ",\"matched\":" << k.matched_ << ",\"outside_map\":" << k.outside_map_ << ",\"few_neighbours\":" << k.few_neighbours_ << ",\"degenerate\":" << k.degenerate_
-           << ",\"too_thick\":" << k.too_thick_ << ",\"median_thickness\":" << std::setprecision(4) << k.median_thickness_ << std::setprecision(3) << "}";
+           << ",\"too_thick\":" << k.too_thick_ << ",\"median_thickness\":" << std::setprecision(4) << k.median_thickness_ << std::setprecision(3);
+      // Per range band (0-3, 3-5, 5-10, 10-20, >20 m from the robot)
+      auto band = [&json](const char* key, const size_t* v) {
+        json << ",\"" << key << "\":[";
+        for (int b = 0; b < vineslam_core::CorrespondenceKindStats::RANGE_BANDS; ++b)
+        {
+          json << (b ? "," : "") << v[b];
+        }
+        json << "]";
+      };
+      json << ",\"by_range\":{";
+      json << "\"bands_m\":[0,3,5,10,20]";
+      band("queried", k.queried_by_range_);
+      band("matched", k.matched_by_range_);
+      band("few_neighbours", k.few_neighbours_by_range_);
+      band("too_thick", k.too_thick_by_range_);
+      json << "}}";
     };
     json << ",\"lidar_correspondences\":{";
     json << "\"updates\":" << d.updates_ << ",";

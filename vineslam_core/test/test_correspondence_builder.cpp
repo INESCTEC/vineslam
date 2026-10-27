@@ -184,6 +184,11 @@ TEST_F(CorrespondenceBuilderTest, BuildCountsPerKind)
   EXPECT_EQ(stats.ground_.too_thick_, 1u);
   EXPECT_EQ(stats.ground_.outside_map_, 1u);
   EXPECT_EQ(out.size(), planars.size() + 1);
+  // The wall is within 3 m of the robot; the ground point at 40 m (robot frame) is in the last band
+  EXPECT_EQ(stats.planars_.queried_by_range_[0] + stats.planars_.queried_by_range_[1], planars.size());
+  EXPECT_EQ(stats.planars_.matched_by_range_[0] + stats.planars_.matched_by_range_[1], planars.size());
+  EXPECT_EQ(stats.ground_.queried_by_range_[CorrespondenceKindStats::RANGE_BANDS - 1], 1u);
+  EXPECT_EQ(stats.ground_.too_thick_by_range_[0] + stats.ground_.too_thick_by_range_[1] + stats.ground_.too_thick_by_range_[2], 1u);
   for (const auto& c : out)
   {
     EXPECT_LT(std::abs(c.residual(tf)), 0.02f);
