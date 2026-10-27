@@ -1,0 +1,203 @@
+#include <gtest/gtest.h>
+
+#include <vineslam_core/algorithms/localization/scan_to_map_optimizer.h>
+#include <vineslam_core/algorithms/mapping/keyframe_local_map.h>
+
+#include <cmath>
+#include <random>
+#include <vector>
+
+namespace vineslam_core
+{
+namespace
+{
+
+constexpr float DEG = static_cast<float>(M_PI) / 180.0f;
+
+Eigen::Isometry3f pose(float x, float y, float z, float roll, float pitch, float yaw)
+{
+  Eigen::Isometry3f T = Eigen::Isometry3f::Identity();
+  T.linear() = (Eigen::AngleAxisf(yaw, Eigen::Vector3f::UnitZ()) * Eigen::AngleAxisf(pitch, Eigen::Vector3f::UnitY()) * Eigen::AngleAxisf(roll, Eigen::Vector3f::UnitX())).toRotationMatrix();
+  T.translation() = Eigen::Vector3f(x, y, z);
+  return T;
+}
+
+TEST(KdTree3, KnnMatchesBruteForce)
+{
+  std::mt19937 rng(3);
+  std::uniform_real_distribution<float> u(-10.0f, 10.0f);
+  std::vector<Eigen::Vector3f> pts(3000);
+  for (auto& p : pts)
+  {
+    p = Eigen::Vector3f(u(rng), u(rng), 0.2f * u(rng));
+  }
+  KdTree3 tree;
+  tree.build(pts);
+  std::vector<size_t> idx;
+  std::vector<float> sq;
+  for (int q = 0; q < 200; ++q)
+  {
+    const Eigen::Vector3f query(u(rng), u(rng), u(rng));
+    ASSERT_EQ(tree.knn(query, 5, idx, sq), 5u);
+    std::vector<float> all;
+    for (const auto& p : pts)
+    {
+      all.push_back((p - query).squaredNorm());
+    }
+    std::sort(all.begin(), all.end());
+    for (size_t k = 0; k < 5; ++k)
+    {
+      EXPECT_FLOAT_EQ(sq[k], all[k]);
+      EXPECT_FLOAT_EQ((pts[idx[k]] - query).squaredNorm(), sq[k]);
+    }
+  }
+}
+
+TEST(VoxelCentroids, CentroidPerVoxel)
+{
+  const std::vector<Eigen::Vector3f> pts = { { 0.05f, 0.05f, 0.05f }, { 0.15f, 0.15f, 0.15f }, { -0.05f, 0.0f, 0.0f }, { 0.35f, 0.0f, 0.0f } };
+  const std::vector<Eigen::Vector3f> out = voxelCentroids(pts, 0.2f);
+  ASSERT_EQ(out.size(), 3u);
+  // Ordered by voxel index: x = -1, 0, 1
+  EXPECT_NEAR(out[0].x(), -0.05f, 1e-6f);
+  EXPECT_NEAR(out[1].x(), 0.1f, 1e-6f);
+  EXPECT_NEAR(out[1].z(), 0.1f, 1e-6f);
+  EXPECT_NEAR(out[2].x(), 0.35f, 1e-6f);
+}
+
+// A box-like scene: floor, two walls, an end wall and vertical posts (corners), sampled densely
+void scene(std::vector<Eigen::Vector3f>& surfaces, std::vector<Eigen::Vector3f>& corners, bool with_end_wall)
+{
+  surfaces.clear();
+  corners.clear();
+  for (float x = -10.0f; x <= 10.0f; x += 0.1f)
+  {
+    for (float y = -3.0f; y <= 3.0f; y += 0.1f)
+    {
+      surfaces.emplace_back(x, y, -1.0f);  // floor
+    }
+    for (float z = -1.0f; z <= 1.5f; z += 0.1f)
+    {
+      surfaces.emplace_back(x, -3.0f, z);  // walls
+      surfaces.emplace_back(x, 3.0f + 0.05f * x, z);
+    }
+  }
+  if (with_end_wall)
+  {
+    for (float y = -3.0f; y <= 3.0f; y += 0.1f)
+    {
+      for (float z = -1.0f; z <= 1.5f; z += 0.1f)
+      {
+        surfaces.emplace_back(10.0f, y, z);
+      }
+    }
+    for (float px : { -6.0f, -2.0f, 3.0f, 7.0f })
+    {
+      for (float z = -1.0f; z <= 1.5f; z += 0.05f)
+      {
+        corners.emplace_back(px, -2.5f, z);
+        corners.emplace_back(px + 0.5f, 2.4f, z);
+      }
+    }
+  }
+}
+
+void toRobot(const std::vector<Eigen::Vector3f>& map_points, const Eigen::Isometry3f& truth, size_t step, std::vector<Eigen::Vector3f>& out)
+{
+  out.clear();
+  const Eigen::Isometry3f inv = truth.inverse();
+  for (size_t i = 0; i < map_points.size(); i += step)
+  {
+    out.push_back(inv * map_points[i]);
+  }
+}
+
+class ScanToMapTest : public ::testing::TestWithParam<bool>
+{
+};
+
+TEST_P(ScanToMapTest, RecoversAPerturbedPose)
+{
+  std::vector<Eigen::Vector3f> surfaces, corners;
+  scene(surfaces, corners, true);
+  KdTree3 surface_map, corner_map;
+  surface_map.build(voxelCentroids(surfaces, 0.2f));
+  corner_map.build(corners);
+
+  const Eigen::Isometry3f truth = pose(1.0f, 0.5f, 0.1f, 1.0f * DEG, -0.5f * DEG, 20.0f * DEG);
+  std::vector<Eigen::Vector3f> scan_s, scan_c;
+  toRobot(surfaces, truth, 7, scan_s);
+  toRobot(corners, truth, 2, scan_c);
+
+  ScanToMapConfig config;
+  config.lego_port_compat_ = GetParam();
+  const ScanToMapOptimizer optimizer(config);
+  const Eigen::Isometry3f guess = truth * pose(0.15f, -0.1f, 0.05f, -0.5f * DEG, 0.5f * DEG, 2.0f * DEG);
+  const ScanToMapResult r = optimizer.optimize(scan_c, scan_s, guess, corner_map, surface_map);
+  ASSERT_TRUE(r.optimised_);
+  EXPECT_FALSE(r.degenerate_);
+  EXPECT_GT(r.surface_correspondences_, 100u);
+  const Eigen::Isometry3f err = truth.inverse() * r.pose_;
+  EXPECT_LT(err.translation().norm(), 0.01f);
+  EXPECT_LT(Eigen::AngleAxisf(err.linear()).angle(), 0.1f * DEG);
+}
+
+INSTANTIATE_TEST_SUITE_P(OriginalAndPort, ScanToMapTest, ::testing::Values(false, true));
+
+TEST(ScanToMap, CorridorAlongXIsDegenerate)
+{
+  // Walls and floor only: x is not observable and must stay at the guess
+  std::vector<Eigen::Vector3f> surfaces, corners;
+  for (float x = -10.0f; x <= 10.0f; x += 0.1f)
+  {
+    for (float y = -3.0f; y <= 3.0f; y += 0.1f)
+    {
+      surfaces.emplace_back(x, y, -1.0f);  // floor
+    }
+    for (float z = -1.0f; z <= 1.5f; z += 0.1f)
+    {
+      surfaces.emplace_back(x, -3.0f, z);  // parallel walls
+      surfaces.emplace_back(x, 3.0f, z);
+    }
+  }
+  KdTree3 surface_map, corner_map;
+  surface_map.build(voxelCentroids(surfaces, 0.2f));
+  std::vector<Eigen::Vector3f> fake_corners(20, Eigen::Vector3f(100.0f, 100.0f, 100.0f));  // far away: never matched
+  corner_map.build(fake_corners);
+
+  const Eigen::Isometry3f truth = pose(0.0f, 0.2f, 0.0f, 0.0f, 0.0f, 3.0f * DEG);
+  std::vector<Eigen::Vector3f> scan_s, scan_c;
+  toRobot(surfaces, truth, 5, scan_s);
+  const Eigen::Isometry3f guess = truth * pose(0.3f, 0.1f, 0.0f, 0.0f, 0.0f, 1.0f * DEG);
+  ScanToMapConfig config;
+  config.degeneracy_eigen_threshold_ = 1e3f;  // dense synthetic scan: well-observed directions are >> 1e3
+  const ScanToMapResult r = ScanToMapOptimizer(config).optimize(scan_c, scan_s, guess, corner_map, surface_map);
+  ASSERT_TRUE(r.optimised_);
+  EXPECT_TRUE(r.degenerate_);
+  // The corridor is along the map x: that offset of the guess stays, the rest is corrected
+  const Eigen::Vector3f offset = guess.translation() - truth.translation();
+  const Eigen::Vector3f err = r.pose_.translation() - truth.translation();
+  EXPECT_NEAR(err.x(), offset.x(), 0.01f) << "x along the corridor kept at the guess";
+  EXPECT_NEAR(err.y(), 0.0f, 0.01f);
+  EXPECT_NEAR(err.z(), 0.0f, 0.01f);
+  EXPECT_LT(std::abs(Eigen::AngleAxisf(truth.linear().transpose() * r.pose_.linear()).angle()), 0.1f * DEG);
+}
+
+TEST(KeyframeLocalMap, KeepsTheLatestKeyframes)
+{
+  KeyframeLocalMapConfig config;
+  config.keyframes_ = 2;
+  KeyframeLocalMap map(config);
+  for (int k = 0; k < 3; ++k)
+  {
+    map.addKeyframe(pose(static_cast<float>(k), 0.0f, 0.0f, 0.0f, 0.0f, 0.0f), { Eigen::Vector3f(0.0f, 0.0f, 0.0f) }, { Eigen::Vector3f(0.0f, 1.0f, 0.0f) });
+  }
+  map.build();
+  EXPECT_EQ(map.keyframes(), 2u);
+  ASSERT_EQ(map.corners().size(), 2u);
+  EXPECT_NEAR(map.corners().points()[0].x(), 1.0f, 1e-6f) << "the first keyframe was dropped";
+  EXPECT_NEAR(map.surfaces().points()[1].y(), 1.0f, 1e-6f);
+}
+
+}  // namespace
+}  // namespace vineslam_core

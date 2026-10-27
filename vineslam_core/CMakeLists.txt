@@ -53,6 +53,9 @@ set(VINESLAM_CORE_SOURCES
   src/algorithms/localization/pose_refiner.cpp
   src/algorithms/lidar_processing/ring_geometry.cpp
   src/algorithms/lidar_processing/voxel_filter.cpp
+  src/algorithms/mapping/kd_tree.cpp
+  src/algorithms/mapping/keyframe_local_map.cpp
+  src/algorithms/localization/scan_to_map_optimizer.cpp
   src/algorithms/localization/feature_scan_assembler.cpp
   src/algorithms/localization/motion_buffer.cpp
   src/algorithms/localization/resampling/low_variance_resampling.cpp
@@ -169,6 +172,13 @@ install(TARGETS ${PROJECT_NAME}
   INCLUDES DESTINATION include
 )
 
+# Benchmark tools (not used by the nodes)
+add_executable(lego_replay tools/lego_replay.cpp)
+target_link_libraries(lego_replay ${PROJECT_NAME})
+install(TARGETS lego_replay
+  RUNTIME DESTINATION lib/${PROJECT_NAME}
+)
+
 # Install headers
 install(DIRECTORY include/
   DESTINATION include/
@@ -250,6 +260,10 @@ if(BUILD_TESTING)
     test/test_voxel_filter.cpp
   )
   target_link_libraries(test_voxel_filter ${PROJECT_NAME})
+  ament_add_gtest(test_scan_to_map
+    test/test_scan_to_map.cpp
+  )
+  target_link_libraries(test_scan_to_map ${PROJECT_NAME})
   if(VINESLAM_BACKEND_BUILT)
     ament_add_gtest(test_pose_graph
       test/test_pose_graph.cpp
