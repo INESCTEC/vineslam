@@ -66,6 +66,14 @@ struct LidarProcessorConfig
 /**
  * @brief Complete LiDAR processing results
  */
+/** @brief LeGO-LOAM feature sets extracted besides the v2 features (LidarProcessor::setLegoSets()) */
+struct LegoFeatureSets
+{
+  std::vector<Corner> less_sharp_;  ///< Less-sharp edges, including the corner features
+  std::vector<Point> outliers_;     ///< Points of the rejected segments above the ground rows
+  std::vector<Planar> less_flat_;   ///< Every point that is not an edge, ground included (LeGO-LOAM ground mask)
+};
+
 struct LidarProcessingResult
 {
   /// @brief Range image representation
@@ -169,7 +177,17 @@ public:
    * Rows of the range image come from the rings through the geometry set with setRingGeometry();
    * without it, the rings are ignored and the rows come from the point elevation (v2).
    */
-  bool extractFeatures(const std::vector<Point>& input_cloud, const std::vector<int>& rings, std::vector<Corner>& corner_features, std::vector<Planar>& planar_features, std::vector<Planar>& planar_features_less_flat, SemiPlane& ground_plane);
+  bool extractFeatures(const std::vector<Point>& input_cloud, const std::vector<int>& rings, std::vector<Corner>& corner_features, std::vector<Planar>& planar_features, std::vector<Planar>& planar_features_less_flat, SemiPlane& ground_plane,
+                       struct LegoFeatureSets* lego = nullptr);
+
+  /**
+   * @brief Also extracts LeGO-LOAM's less-sharp edges (20 per sub-region) and outlier cloud (rejected
+   *        segments above the ground rows), for the LeGO-LOAM scan-to-map step (v3 S4)
+   *
+   * The less-sharp edges are marked as corners, as in LeGO-LOAM, so the planars and the less-flat
+   * features change slightly when enabled. Off by default (v2).
+   */
+  void setLegoSets(bool enable);
 
   /**
    * @brief Uses a measured ring geometry: one image row per ring ordered by elevation, ground rows
@@ -232,6 +250,11 @@ public:
 private:
   /// @brief Complete processing configuration
   LidarProcessorConfig config_;
+
+  bool lego_sets_ = false;  ///< setLegoSets()
+
+  /// @brief Applies lego_sets_ to the extractor and segmentor configurations
+  void applyLegoSets();
 
   /// @brief Range projector instance
   std::unique_ptr<RangeProjector> range_projector_;

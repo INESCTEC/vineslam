@@ -207,6 +207,19 @@ private:
     DIAGNOSTICS,  ///< Run after every LiDAR update from the dominant particle cluster, reported; the estimate is unchanged
   };
   ScanToMapMode scan_to_map_mode_ = ScanToMapMode::OFF;
+  /** @brief scan_to_map.features: which scan features the optimisation and its keyframes use */
+  enum class ScanToMapFeatures
+  {
+    VINESLAM,  ///< corners, planars + ground of the filter
+    LEGO,      ///< LeGO-LOAM's: less-sharp edges, less flat + outliers (features.lego_sets in the extractor)
+  };
+  ScanToMapFeatures scan_to_map_features_ = ScanToMapFeatures::VINESLAM;
+  std::vector<vineslam_core::Corner> latest_less_sharp_;  ///< LeGO-LOAM sets of the latest scan
+  std::vector<vineslam_core::Planar> latest_lego_less_flat_;
+  std::vector<vineslam_core::Point> latest_outliers_;
+  rclcpp::Subscription<sensor_msgs::msg::PointCloud2>::SharedPtr less_sharp_subscriber_;      ///< vineslam/features/corners_less_sharp
+  rclcpp::Subscription<sensor_msgs::msg::PointCloud2>::SharedPtr outliers_subscriber_;        ///< vineslam/features/outliers
+  rclcpp::Subscription<sensor_msgs::msg::PointCloud2>::SharedPtr less_flat_lego_subscriber_;  ///< vineslam/features/less_flat_lego
   vineslam_core::ScanToMapConfig scan_to_map_config_;                                         ///< scan_to_map.* (LeGO-LOAM values)
   vineslam_core::KeyframeLocalMapConfig scan_to_map_map_config_;                              ///< scan_to_map.keyframes, voxel sizes
   std::unique_ptr<vineslam_core::ScanToMapOptimizer> scan_to_map_;                            ///< Created when the mode is not OFF
@@ -626,6 +639,9 @@ private:
    * @param msg PointCloud2 message containing less-flat planar feature points
    */
   void planarsLessFlatCallback(const sensor_msgs::msg::PointCloud2::SharedPtr msg);
+  void lessSharpCallback(const sensor_msgs::msg::PointCloud2::SharedPtr msg);
+  void outliersCallback(const sensor_msgs::msg::PointCloud2::SharedPtr msg);
+  void lessFlatLegoCallback(const sensor_msgs::msg::PointCloud2::SharedPtr msg);
 
   /**
    * @brief Ground plane callback

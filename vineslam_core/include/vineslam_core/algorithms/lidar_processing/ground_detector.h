@@ -52,6 +52,12 @@ struct GroundDetectorConfig
 
   /// @brief Voxel size (meters) for ground plane voxelization
   float ground_voxel_size_ = 0.2f;
+
+  /// @brief LeGO-LOAM ground mask (v3 S4): every pair of rows below ground_scan_idx_ within this
+  /// angle [rad] is marked as ground for the segmentation (LeGO-LOAM: 10 deg), instead of only the
+  /// ground points kept after the downsampling (at most max_ground_points_). The ground points of the
+  /// ground plane are unchanged. <= 0: off (v2)
+  float lego_mask_angle_threshold_ = 0.0f;
 };
 
 /**
@@ -146,7 +152,7 @@ private:
    * @param ground_points Output vector of ground points
    * @param ground_indices Output vector of ground point indices
    */
-  void extractFlatGroundPoints(const RangeImage& range_image, std::vector<Point>& ground_points, std::vector<Point>& ground_indices);
+  void extractFlatGroundPoints(const RangeImage& range_image, std::vector<Point>& ground_points, std::vector<Point>& ground_indices, std::vector<Point>& lego_mask_indices);
 
   /**
    * @brief Extract ground points using general ground criteria

@@ -29,6 +29,15 @@ struct FeatureExtractorConfig
   /// @brief Number of edge features to pick per sub-region
   int edge_features_per_region_ = 2;
 
+  /// @brief LeGO-LOAM "less sharp" edges per sub-region, including the sharp ones (0 = none, v2;
+  /// LeGO-LOAM: 20). They are also marked as corners: their neighbourhoods are not picked as
+  /// planars and they are not less flat, as in LeGO-LOAM
+  int less_sharp_per_region_ = 0;
+
+  /// @brief Also output LeGO-LOAM's less flat (ground included) in FeatureExtractionResult::lego_less_flat_,
+  /// and leave the ground points out of planar_less_flat_ (the filter has its own ground points)
+  bool lego_less_flat_ = false;
+
   /// @brief Number of planar features to pick per sub-region
   int planar_features_per_region_ = 6;
 
@@ -122,6 +131,12 @@ struct FeatureExtractionResult
 
   /// @brief Extracted "less flat" features (neither corner nor explicitly planar)
   std::vector<Planar> planar_less_flat_;
+
+  /// @brief LeGO-LOAM "less sharp" edges (FeatureExtractorConfig::less_sharp_per_region_), including the corner features
+  std::vector<Corner> corner_less_sharp_;
+
+  /// @brief LeGO-LOAM "less flat": every point that is not an edge, ground included (FeatureExtractorConfig::lego_less_flat_)
+  std::vector<Planar> lego_less_flat_;
 
   /// @brief Number of corner features extracted
   size_t corner_count_ = 0;
@@ -249,7 +264,7 @@ private:
    * @param corner_id Running corner ID counter
    */
   void extractEdgeFeatures(const std::vector<SegmentedPoint>& segmented_points, const SegmentedCloudInfo& cloud_info, const std::vector<PointSmoothness>& cloud_smoothness, std::vector<int>& neighbor_picked, std::vector<int>& cloudCornerLabel, int sp,
-                           int ep, std::vector<Corner>& corner_features, int& corner_id);
+                           int ep, std::vector<Corner>& corner_features, std::vector<Corner>& less_sharp, int& corner_id);
 
   /**
    * @brief Mark planar features and add them to result

@@ -56,6 +56,11 @@ void VineSLAMFeatureExtractor::loadParameters()
   this->declare_parameter("robot_dimensions.z", 1.0);
   this->get_parameter("robot_dimensions.z", core_params_.robot_dim_z_);
 
+  // LeGO-LOAM feature sets for the scan-to-map step (v3 S4): less-sharp edges and outlier cloud
+  this->declare_parameter("features.lego_sets", lego_sets_);
+  this->get_parameter("features.lego_sets", lego_sets_);
+  RCLCPP_INFO(this->get_logger(), "features.lego_sets: %s", lego_sets_ ? "true (also publishing vineslam/features/corners_less_sharp, outliers and less_flat_lego; LeGO-LOAM ground mask)" : "false");
+
   // Ring of each point: from the elevation (v2) or from the cloud, with the geometry measured
   this->declare_parameter("lidar.ring_source", ring_source_param_);
   this->get_parameter("lidar.ring_source", ring_source_param_);
@@ -135,6 +140,12 @@ void VineSLAMFeatureExtractor::initializeRosInterface()
   planars_publisher_ = this->create_publisher<sensor_msgs::msg::PointCloud2>("vineslam/features/planars", config_.queue_size_);
   planars_less_flat_publisher_ = this->create_publisher<sensor_msgs::msg::PointCloud2>("vineslam/features/planars_less_flat", config_.queue_size_);
   ground_plane_publisher_ = this->create_publisher<sensor_msgs::msg::PointCloud2>("vineslam/features/ground_plane", config_.queue_size_);
+  if (lego_sets_)
+  {
+    corners_less_sharp_publisher_ = this->create_publisher<sensor_msgs::msg::PointCloud2>("vineslam/features/corners_less_sharp", config_.queue_size_);
+    outliers_publisher_ = this->create_publisher<sensor_msgs::msg::PointCloud2>("vineslam/features/outliers", config_.queue_size_);
+    less_flat_lego_publisher_ = this->create_publisher<sensor_msgs::msg::PointCloud2>("vineslam/features/less_flat_lego", config_.queue_size_);
+  }
   stats_publisher_ = this->create_publisher<std_msgs::msg::String>("vineslam/features/stats", config_.queue_size_);
 
   RCLCPP_INFO(this->get_logger(), "ROS interface initialized");
@@ -151,6 +162,7 @@ void VineSLAMFeatureExtractor::initializeCore()
     {
       throw std::runtime_error("Failed to create LiDAR processor for type: " + core_params_.lidar_type_);
     }
+    lidar_processor_->setLegoSets(lego_sets_);
 
     RCLCPP_INFO(this->get_logger(), "Core processing components initialized");
   }
@@ -233,7 +245,9 @@ void VineSLAMFeatureExtractor::pointCloudCallback(const sensor_msgs::msg::PointC
   std::vector<vineslam_core::Planar> planars_less_flat;
   vineslam_core::SemiPlane ground_plane;
 
-  bool success = by_ring ? lidar_processor_->extractFeatures(points, rings, corners, planars, planars_less_flat, ground_plane) : lidar_processor_->extractFeatures(points, corners, planars, planars_less_flat, ground_plane);
+  static const std::vector<int> no_rings;
+  vineslam_core::LegoFeatureSets lego;
+  bool success = lidar_processor_->extractFeatures(points, by_ring ? rings : no_rings, corners, planars, planars_less_flat, ground_plane, lego_sets_ ? &lego : nullptr);
 
   if (!success)
   {
@@ -245,6 +259,18 @@ void VineSLAMFeatureExtractor::pointCloudCallback(const sensor_msgs::msg::PointC
   if (has_lidar_to_base_tf_)
   {
     transformFeaturesToBaseLink(corners, planars, planars_less_flat, ground_plane);
+    for (auto& corner : lego.less_sharp_)
+    {
+      corner.pos_ = corner.pos_ * lidar_to_base_tf_;
+    }
+    for (auto& p : lego.outliers_)
+    {
+      p = p * lidar_to_base_tf_;
+    }
+    for (auto& planar : lego.less_flat_)
+    {
+      planar.pos_ = planar.pos_ * lidar_to_base_tf_;
+    }
   }
 
   // Convert and publish results
@@ -265,6 +291,20 @@ void VineSLAMFeatureExtractor::pointCloudCallback(const sensor_msgs::msg::PointC
   // Publish ground plane points
   groundPlaneToPointCloud(ground_plane, ground_msg, core_params_.base_frame_id_, msg->header.stamp);
   ground_plane_publisher_->publish(ground_msg);
+
+  // LeGO-LOAM feature sets, before the stats so that a subscriber has every part of the scan
+  if (lego_sets_)
+  {
+    sensor_msgs::msg::PointCloud2 less_sharp_msg, outliers_msg, less_flat_lego_msg;
+    planarsToPointCloud(lego.less_flat_, less_flat_lego_msg, core_params_.base_frame_id_, msg->header.stamp);
+    less_flat_lego_publisher_->publish(less_flat_lego_msg);
+    cornersToPointCloud(lego.less_sharp_, less_sharp_msg, core_params_.base_frame_id_, msg->header.stamp);
+    corners_less_sharp_publisher_->publish(less_sharp_msg);
+    vineslam_core::SemiPlane outliers;
+    outliers.points_ = std::move(lego.outliers_);
+    groundPlaneToPointCloud(outliers, outliers_msg, core_params_.base_frame_id_, msg->header.stamp);
+    outliers_publisher_->publish(outliers_msg);
+  }
 
   // Calculate processing time and update statistics
   auto end_time = std::chrono::high_resolution_clock::now();

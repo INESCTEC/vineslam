@@ -264,6 +264,10 @@ if(BUILD_TESTING)
     test/test_scan_to_map.cpp
   )
   target_link_libraries(test_scan_to_map ${PROJECT_NAME})
+  ament_add_gtest(test_lego_feature_sets
+    test/test_lego_feature_sets.cpp
+  )
+  target_link_libraries(test_lego_feature_sets ${PROJECT_NAME})
   if(VINESLAM_BACKEND_BUILT)
     ament_add_gtest(test_pose_graph
       test/test_pose_graph.cpp

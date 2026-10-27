@@ -33,7 +33,7 @@ bool FeatureScanAssembler::accept(int64_t stamp_ns)
 void FeatureScanAssembler::received(Part part)
 {
   parts_ |= part;
-  if (parts_ != ALL)
+  if ((parts_ & required_) != required_)
   {
     return;
   }
@@ -75,6 +75,33 @@ void FeatureScanAssembler::addGround(int64_t stamp_ns, SemiPlane ground)
   {
     building_.ground_ = std::move(ground);
     received(GROUND);
+  }
+}
+
+void FeatureScanAssembler::addLessFlat(int64_t stamp_ns, std::vector<Planar> less_flat)
+{
+  if (accept(stamp_ns))
+  {
+    building_.less_flat_ = std::move(less_flat);
+    received(LESS_FLAT);
+  }
+}
+
+void FeatureScanAssembler::addLessSharp(int64_t stamp_ns, std::vector<Corner> less_sharp)
+{
+  if (accept(stamp_ns))
+  {
+    building_.less_sharp_ = std::move(less_sharp);
+    received(LESS_SHARP);
+  }
+}
+
+void FeatureScanAssembler::addOutliers(int64_t stamp_ns, std::vector<Point> outliers)
+{
+  if (accept(stamp_ns))
+  {
+    building_.outliers_ = std::move(outliers);
+    received(OUTLIERS);
   }
 }
 

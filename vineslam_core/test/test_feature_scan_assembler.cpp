@@ -94,5 +94,25 @@ TEST(FeatureScanAssembler, IgnoresLateAndDuplicateParts)
   EXPECT_EQ(a.getStats().incomplete_, 0u);
 }
 
+TEST(FeatureScanAssembler, LegoSetsWhenRequired)
+{
+  FeatureScanAssembler a;
+  a.requireLegoSets(true);
+  a.addCorners(100, corners(1));
+  a.addPlanars(100, planars(2));
+  a.addGround(100, ground(3));
+  EXPECT_FALSE(a.hasNew()) << "the LeGO-LOAM sets are missing";
+  a.addLessFlat(100, planars(4));
+  a.addLessSharp(100, corners(5));
+  EXPECT_FALSE(a.hasNew());
+  a.addOutliers(100, std::vector<Point>(6, Point(1.0f, 1.0f, 1.0f)));
+  ASSERT_TRUE(a.hasNew());
+  FeatureScan s;
+  ASSERT_TRUE(a.take(s));
+  EXPECT_EQ(s.less_flat_.size(), 4u);
+  EXPECT_EQ(s.less_sharp_.size(), 5u);
+  EXPECT_EQ(s.outliers_.size(), 6u);
+}
+
 }  // namespace
 }  // namespace vineslam_core

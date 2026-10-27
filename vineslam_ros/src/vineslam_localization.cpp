@@ -382,6 +382,24 @@ void VineSLAMLocalization::loadParameters()
   this->declare_parameter("scan_to_map.keyframes", scan_to_map_keyframes);
   this->get_parameter("scan_to_map.keyframes", scan_to_map_keyframes);
   scan_to_map_map_config_.keyframes_ = static_cast<size_t>(std::max(1, scan_to_map_keyframes));
+  std::string scan_to_map_features = "vineslam";
+  this->declare_parameter("scan_to_map.features", scan_to_map_features);
+  this->get_parameter("scan_to_map.features", scan_to_map_features);
+  if (scan_to_map_features == "lego")
+  {
+    if (!sync_features_)
+    {
+      RCLCPP_ERROR(this->get_logger(), "scan_to_map.features 'lego' requires lidar.sync_features (the sets are separate topics of the same scan): using 'vineslam'");
+    }
+    else
+    {
+      scan_to_map_features_ = ScanToMapFeatures::LEGO;
+    }
+  }
+  else if (scan_to_map_features != "vineslam")
+  {
+    RCLCPP_ERROR(this->get_logger(), "Unknown scan_to_map.features '%s' (expected 'vineslam' or 'lego'), using 'vineslam'", scan_to_map_features.c_str());
+  }
   if (scan_to_map_mode == "diagnostics")
   {
     if (!keyframes_enabled_)
@@ -393,8 +411,12 @@ void VineSLAMLocalization::loadParameters()
       scan_to_map_mode_ = ScanToMapMode::DIAGNOSTICS;
       scan_to_map_ = std::make_unique<vineslam_core::ScanToMapOptimizer>(scan_to_map_config_);
       scan_to_map_map_ = std::make_unique<vineslam_core::KeyframeLocalMap>(scan_to_map_map_config_);
-      RCLCPP_INFO(this->get_logger(), "scan_to_map.mode: diagnostics (LeGO-LOAM scan-to-map against the latest %zu keyframes, %s; the estimate is unchanged)", scan_to_map_map_config_.keyframes_,
-                  scan_to_map_config_.lego_port_compat_ ? "LeGO-LOAM-SR port behaviour" : "original LeGO-LOAM behaviour");
+      if (scan_to_map_features_ == ScanToMapFeatures::LEGO)
+      {
+        scan_assembler_.requireLegoSets(true);
+      }
+      RCLCPP_INFO(this->get_logger(), "scan_to_map.mode: diagnostics (LeGO-LOAM scan-to-map against the latest %zu keyframes, %s, %s features; the estimate is unchanged)", scan_to_map_map_config_.keyframes_,
+                  scan_to_map_config_.lego_port_compat_ ? "LeGO-LOAM-SR port behaviour" : "original LeGO-LOAM behaviour", scan_to_map_features_ == ScanToMapFeatures::LEGO ? "LeGO-LOAM" : "VineSLAM");
     }
   }
   else if (scan_to_map_mode != "off")
@@ -697,6 +719,12 @@ void VineSLAMLocalization::initializeRosInterface()
   corners_subscriber_ = this->create_subscription<sensor_msgs::msg::PointCloud2>("vineslam/features/corners", config_.queue_size_, std::bind(&VineSLAMLocalization::cornersCallback, this, std::placeholders::_1));
   planars_subscriber_ = this->create_subscription<sensor_msgs::msg::PointCloud2>("vineslam/features/planars", config_.queue_size_, std::bind(&VineSLAMLocalization::planarsCallback, this, std::placeholders::_1));
   planars_less_flat_subscriber_ = this->create_subscription<sensor_msgs::msg::PointCloud2>("vineslam/features/planars_less_flat", config_.queue_size_, std::bind(&VineSLAMLocalization::planarsLessFlatCallback, this, std::placeholders::_1));
+  if (scan_to_map_ && scan_to_map_features_ == ScanToMapFeatures::LEGO)
+  {
+    less_sharp_subscriber_ = this->create_subscription<sensor_msgs::msg::PointCloud2>("vineslam/features/corners_less_sharp", config_.queue_size_, std::bind(&VineSLAMLocalization::lessSharpCallback, this, std::placeholders::_1));
+    outliers_subscriber_ = this->create_subscription<sensor_msgs::msg::PointCloud2>("vineslam/features/outliers", config_.queue_size_, std::bind(&VineSLAMLocalization::outliersCallback, this, std::placeholders::_1));
+    less_flat_lego_subscriber_ = this->create_subscription<sensor_msgs::msg::PointCloud2>("vineslam/features/less_flat_lego", config_.queue_size_, std::bind(&VineSLAMLocalization::lessFlatLegoCallback, this, std::placeholders::_1));
+  }
   ground_plane_subscriber_ = this->create_subscription<sensor_msgs::msg::PointCloud2>("vineslam/features/ground_plane", config_.queue_size_, std::bind(&VineSLAMLocalization::groundPlaneCallback, this, std::placeholders::_1));
   imu_subscriber_ = this->create_subscription<sensor_msgs::msg::Imu>("imu/data", config_.queue_size_, std::bind(&VineSLAMLocalization::imuCallback, this, std::placeholders::_1));
   gps_subscriber_ = this->create_subscription<sensor_msgs::msg::NavSatFix>("gps/fix", config_.queue_size_, std::bind(&VineSLAMLocalization::gpsCallback, this, std::placeholders::_1));
@@ -1501,6 +1529,39 @@ void VineSLAMLocalization::planarsCallback(const sensor_msgs::msg::PointCloud2::
   has_new_lidar_features_ = true;
 }
 
+void VineSLAMLocalization::lessSharpCallback(const sensor_msgs::msg::PointCloud2::SharedPtr msg)
+{
+  std::vector<vineslam_core::Corner> less_sharp;
+  if (!pointCloudToCorners(msg, less_sharp))
+  {
+    RCLCPP_WARN(this->get_logger(), "Failed to convert corners_less_sharp point cloud");
+    return;
+  }
+  scan_assembler_.addLessSharp(rclcpp::Time(msg->header.stamp).nanoseconds(), std::move(less_sharp));
+}
+
+void VineSLAMLocalization::outliersCallback(const sensor_msgs::msg::PointCloud2::SharedPtr msg)
+{
+  vineslam_core::SemiPlane outliers;  // x, y, z only, as the ground points
+  if (!pointCloudToGroundPlane(msg, outliers))
+  {
+    RCLCPP_WARN(this->get_logger(), "Failed to convert outliers point cloud");
+    return;
+  }
+  scan_assembler_.addOutliers(rclcpp::Time(msg->header.stamp).nanoseconds(), std::move(outliers.points_));
+}
+
+void VineSLAMLocalization::lessFlatLegoCallback(const sensor_msgs::msg::PointCloud2::SharedPtr msg)
+{
+  std::vector<vineslam_core::Planar> less_flat;
+  if (!pointCloudToPlanars(msg, less_flat))
+  {
+    RCLCPP_WARN(this->get_logger(), "Failed to convert less_flat_lego point cloud");
+    return;
+  }
+  scan_assembler_.addLessFlat(rclcpp::Time(msg->header.stamp).nanoseconds(), std::move(less_flat));
+}
+
 void VineSLAMLocalization::planarsLessFlatCallback(const sensor_msgs::msg::PointCloud2::SharedPtr msg)
 {
   if (!pointCloudToPlanars(msg, latest_planars_less_flat_))
@@ -1937,6 +1998,18 @@ bool VineSLAMLocalization::takeSyncedScan(const vineslam_core::Pose& odom_increm
       {
         point = point * tf;
       }
+      for (auto& corner : scan.less_sharp_)
+      {
+        corner.pos_ = corner.pos_ * tf;
+      }
+      for (auto& planar : scan.less_flat_)
+      {
+        planar.pos_ = planar.pos_ * tf;
+      }
+      for (auto& point : scan.outliers_)
+      {
+        point = point * tf;
+      }
       ++sync_stats_.aligned_;
       sync_stats_.align_dxy_ = std::hypot(tf.t_array_[0], tf.t_array_[1]);
       sync_stats_.align_dyaw_ = std::atan2(tf.R_array_[3], tf.R_array_[0]);
@@ -1950,6 +2023,9 @@ bool VineSLAMLocalization::takeSyncedScan(const vineslam_core::Pose& odom_increm
   latest_corners_ = std::move(scan.corners_);
   latest_planars_ = std::move(scan.planars_);
   latest_ground_plane_ = std::move(scan.ground_);
+  latest_less_sharp_ = std::move(scan.less_sharp_);
+  latest_lego_less_flat_ = std::move(scan.less_flat_);
+  latest_outliers_ = std::move(scan.outliers_);
   has_lidar_features_ = true;
   has_new_lidar_features_ = true;
   return true;
@@ -2259,6 +2335,31 @@ void VineSLAMLocalization::updateProcessingStats(double processing_time)
 
 void VineSLAMLocalization::scanToMapClouds(std::vector<Eigen::Vector3f>& corners, std::vector<Eigen::Vector3f>& surfaces) const
 {
+  const float corner_leaf = scan_to_map_map_config_.corner_leaf_, surface_leaf = scan_to_map_map_config_.surface_leaf_;
+  if (scan_to_map_features_ == ScanToMapFeatures::LEGO)
+  {
+    // LeGO-LOAM: corners = less sharp (0.2 m); surfaces = less flat (0.2 m per scan in featureAssociation,
+    // then 0.4 m) and outliers (0.4 m), together at 0.4 m
+    std::vector<Eigen::Vector3f> c, f, o;
+    for (const auto& e : latest_less_sharp_)
+    {
+      c.emplace_back(e.pos_.x_, e.pos_.y_, e.pos_.z_);
+    }
+    for (const auto& p : latest_lego_less_flat_)
+    {
+      f.emplace_back(p.pos_.x_, p.pos_.y_, p.pos_.z_);
+    }
+    for (const auto& p : latest_outliers_)
+    {
+      o.emplace_back(p.x_, p.y_, p.z_);
+    }
+    corners = vineslam_core::voxelCentroids(c, corner_leaf);
+    std::vector<Eigen::Vector3f> total = vineslam_core::voxelCentroids(vineslam_core::voxelCentroids(f, 0.2f), surface_leaf);
+    const std::vector<Eigen::Vector3f> outliers = vineslam_core::voxelCentroids(o, surface_leaf);
+    total.insert(total.end(), outliers.begin(), outliers.end());
+    surfaces = vineslam_core::voxelCentroids(total, surface_leaf);
+    return;
+  }
   std::vector<Eigen::Vector3f> c, s;
   c.reserve(latest_corners_.size());
   for (const auto& f : latest_corners_)
