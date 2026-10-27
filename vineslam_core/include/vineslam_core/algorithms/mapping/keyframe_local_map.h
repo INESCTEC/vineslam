@@ -15,7 +15,9 @@
 #include <Eigen/Geometry>
 
 #include <cstddef>
+#include <cstdint>
 #include <deque>
+#include <unordered_map>
 #include <vector>
 
 namespace vineslam_core
@@ -26,6 +28,40 @@ namespace vineslam_core
  * on the global grid, output ordered by voxel index)
  */
 std::vector<Eigen::Vector3f> voxelCentroids(const std::vector<Eigen::Vector3f>& points, float leaf);
+
+/**
+ * @class VoxelMapAccumulator
+ * @brief Global map of the keyframe clouds: running centroid of the points of every voxel
+ *
+ * Incremental (each keyframe costs its own points) and bounded by the mapped volume, for display and
+ * export, as LeGO-LOAM's global map. Points added are not moved afterwards.
+ */
+class VoxelMapAccumulator
+{
+public:
+  explicit VoxelMapAccumulator(float leaf) : leaf_(leaf)
+  {
+  }
+
+  void add(const std::vector<Eigen::Vector3f>& points);
+
+  /** @brief Centroid of every voxel */
+  std::vector<Eigen::Vector3f> points() const;
+
+  size_t size() const
+  {
+    return voxels_.size();
+  }
+
+private:
+  struct Voxel
+  {
+    Eigen::Vector3d sum_ = Eigen::Vector3d::Zero();
+    uint32_t n_ = 0;
+  };
+  float leaf_;
+  std::unordered_map<uint64_t, Voxel> voxels_;
+};
 
 /** @brief Configuration of KeyframeLocalMap (LeGO-LOAM values) */
 struct KeyframeLocalMapConfig

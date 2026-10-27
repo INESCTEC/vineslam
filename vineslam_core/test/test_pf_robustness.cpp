@@ -222,6 +222,31 @@ TEST(ShiftParticles, RigidCorrectionPreservesTheSpread)
   EXPECT_NEAR(d0, d1, 1e-5f);
 }
 
+TEST(ShiftParticles, CorrectionMovesFromToTo)
+{
+  ParticleFilter pf = makeFilter(ResamplingType::LOW_VARIANCE);
+  const std::vector<Particle> before = pf.getParticlesRef();
+  const Pose from = before[0].pose_;
+  const Pose to(from.x_ + 0.3f, from.y_ - 0.2f, from.z_ + 0.05f, from.R_ + 0.01f, from.P_ - 0.02f, from.Y_ + 0.05f);
+  pf.applyCorrection(from, to);
+  const auto& after = pf.getParticlesRef();
+  // The particle at `from` ends at `to`
+  EXPECT_NEAR(after[0].pose_.x_, to.x_, 1e-5f);
+  EXPECT_NEAR(after[0].pose_.y_, to.y_, 1e-5f);
+  EXPECT_NEAR(after[0].pose_.z_, to.z_, 1e-5f);
+  EXPECT_NEAR(after[0].pose_.R_, to.R_, 1e-5f);
+  EXPECT_NEAR(after[0].pose_.P_, to.P_, 1e-5f);
+  EXPECT_NEAR(after[0].pose_.Y_, to.Y_, 1e-5f);
+  // Relative poses (distances) unchanged
+  for (size_t i = 1; i < after.size(); ++i)
+  {
+    const float d0 = std::sqrt(std::pow(before[i].pose_.x_ - before[0].pose_.x_, 2.0f) + std::pow(before[i].pose_.y_ - before[0].pose_.y_, 2.0f) + std::pow(before[i].pose_.z_ - before[0].pose_.z_, 2.0f));
+    const float d1 = std::sqrt(std::pow(after[i].pose_.x_ - after[0].pose_.x_, 2.0f) + std::pow(after[i].pose_.y_ - after[0].pose_.y_, 2.0f) + std::pow(after[i].pose_.z_ - after[0].pose_.z_, 2.0f));
+    EXPECT_NEAR(d0, d1, 1e-4f);
+    EXPECT_FLOAT_EQ(after[i].transform_.t_array_[0], after[i].pose_.x_);
+  }
+}
+
 // ---------------------------------------------------------------------------
 // Fase 1 cleanup: transform orthonormality, random seed
 // ---------------------------------------------------------------------------

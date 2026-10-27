@@ -55,6 +55,30 @@ std::vector<Eigen::Vector3f> voxelCentroids(const std::vector<Eigen::Vector3f>& 
   return out;
 }
 
+void VoxelMapAccumulator::add(const std::vector<Eigen::Vector3f>& points)
+{
+  const float inv = 1.0f / leaf_;
+  for (const auto& p : points)
+  {
+    // 21 bits per axis
+    auto cell = [&](float v) { return static_cast<uint64_t>(static_cast<int64_t>(std::floor(v * inv)) & 0x1FFFFF); };
+    Voxel& v = voxels_[(cell(p.x()) << 42) | (cell(p.y()) << 21) | cell(p.z())];
+    v.sum_ += p.cast<double>();
+    ++v.n_;
+  }
+}
+
+std::vector<Eigen::Vector3f> VoxelMapAccumulator::points() const
+{
+  std::vector<Eigen::Vector3f> out;
+  out.reserve(voxels_.size());
+  for (const auto& kv : voxels_)
+  {
+    out.push_back((kv.second.sum_ / static_cast<double>(kv.second.n_)).cast<float>());
+  }
+  return out;
+}
+
 KeyframeLocalMap::KeyframeLocalMap(const KeyframeLocalMapConfig& config) : config_(config)
 {
 }

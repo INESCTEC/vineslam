@@ -202,6 +202,14 @@ public:
   void applyRigidCorrection(const Pose& pivot, float dx, float dy, float dz, float dyaw);
 
   /**
+   * @brief 6-DoF rigid correction of the particle set in the map frame (scan-to-map, v3 S3)
+   *
+   * Every particle T_i becomes (T_to T_from^-1) T_i: a particle at `from` ends at `to`, the others
+   * keep their pose relative to it, so the spread of the set is preserved.
+   */
+  void applyCorrection(const Pose& from, const Pose& to);
+
+  /**
    * @brief Add measurement model for current update cycle
    *
    * @param measurement_model Shared pointer to measurement model

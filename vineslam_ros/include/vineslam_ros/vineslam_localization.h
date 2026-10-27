@@ -205,7 +205,15 @@ private:
   {
     OFF,          ///< Not run (v2)
     DIAGNOSTICS,  ///< Run after every LiDAR update from the dominant particle cluster, reported; the estimate is unchanged
+    APPLY,        ///< As DIAGNOSTICS, and the particles are moved rigidly to the optimised pose (v3 S3)
   };
+  double scan_to_map_gain_ = 1.0;                     ///< scan_to_map.gain: fraction of the correction applied (1 = LeGO-LOAM)
+  double scan_to_map_max_correction_xy_ = 0.5;        ///< Larger corrections are rejected [m]
+  double scan_to_map_max_correction_angle_ = 0.0524;  ///< Larger roll / pitch / yaw corrections are rejected [rad]
+  size_t scan_to_map_applied_ = 0, scan_to_map_rejected_ = 0;
+  bool scan_to_map_publish_map_ = false;  ///< scan_to_map.publish_map: global map of the keyframe clouds on /vineslam/scan_to_map/map
+  std::unique_ptr<vineslam_core::VoxelMapAccumulator> scan_to_map_global_corners_, scan_to_map_global_surfaces_;
+  rclcpp::Publisher<sensor_msgs::msg::PointCloud2>::SharedPtr scan_to_map_map_publisher_;  ///< /vineslam/scan_to_map/map
   ScanToMapMode scan_to_map_mode_ = ScanToMapMode::OFF;
   /** @brief scan_to_map.features: which scan features the optimisation and its keyframes use */
   enum class ScanToMapFeatures
@@ -265,6 +273,8 @@ private:
   bool maybeCreateKeyframe(const rclcpp::Time& timestamp, bool force);
   /** @brief Scan-to-map optimisation of the current scan from the dominant particle cluster (scan_to_map.mode) */
   void runScanToMap(const rclcpp::Time& timestamp);
+  /** @brief Publishes the global map of the keyframe clouds (scan_to_map.publish_map) */
+  void publishScanToMapMap(const rclcpp::Time& timestamp);
   /** @brief Scan features as the optimiser uses them: corners (voxel corner leaf), planars + ground (voxel surface leaf) */
   void scanToMapClouds(std::vector<Eigen::Vector3f>& corners, std::vector<Eigen::Vector3f>& surfaces) const;
 

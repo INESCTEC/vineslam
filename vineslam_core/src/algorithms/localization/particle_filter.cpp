@@ -1,5 +1,7 @@
 #include <vineslam_core/algorithms/localization/particle_filter.h>
 
+#include <Eigen/Dense>
+
 #include <cmath>
 #include <numeric>
 #include <algorithm>
@@ -219,6 +221,32 @@ void ParticleFilter::applyRigidCorrection(const Pose& pivot, float dx, float dy,
     p.y_ = pivot.y_ + s * rx + c * ry + dy;
     p.z_ += dz;
     p.Y_ = std::remainder(p.Y_ + dyaw, 2.0f * static_cast<float>(M_PI));
+    particle.updateTransform();
+  }
+}
+
+namespace
+{
+Eigen::Matrix3f rotation(const Pose& p)
+{
+  std::array<float, 9> R;
+  p.toRotMatrix(R);
+  return Eigen::Map<const Eigen::Matrix<float, 3, 3, Eigen::RowMajor>>(R.data());
+}
+}  // namespace
+
+void ParticleFilter::applyCorrection(const Pose& from, const Pose& to)
+{
+  const Eigen::Matrix3f Rc = rotation(to) * rotation(from).transpose();
+  const Eigen::Vector3f tc = Eigen::Vector3f(to.x_, to.y_, to.z_) - Rc * Eigen::Vector3f(from.x_, from.y_, from.z_);
+  for (auto& particle : particles_)
+  {
+    Pose& p = particle.pose_;
+    const Eigen::Matrix<float, 3, 3, Eigen::RowMajor> R = Rc * rotation(p);
+    const Eigen::Vector3f t = Rc * Eigen::Vector3f(p.x_, p.y_, p.z_) + tc;
+    std::array<float, 9> r;
+    std::copy(R.data(), R.data() + 9, r.begin());
+    p = Pose(r, { t.x(), t.y(), t.z() });
     particle.updateTransform();
   }
 }
