@@ -52,6 +52,7 @@ set(VINESLAM_CORE_SOURCES
   src/algorithms/localization/measurement_models/correspondence_builder.cpp
   src/algorithms/localization/pose_refiner.cpp
   src/algorithms/lidar_processing/ring_geometry.cpp
+  src/algorithms/lidar_processing/voxel_filter.cpp
   src/algorithms/localization/feature_scan_assembler.cpp
   src/algorithms/localization/motion_buffer.cpp
   src/algorithms/localization/resampling/low_variance_resampling.cpp
@@ -245,6 +246,10 @@ if(BUILD_TESTING)
     test/test_ring_geometry.cpp
   )
   target_link_libraries(test_ring_geometry ${PROJECT_NAME})
+  ament_add_gtest(test_voxel_filter
+    test/test_voxel_filter.cpp
+  )
+  target_link_libraries(test_voxel_filter ${PROJECT_NAME})
   if(VINESLAM_BACKEND_BUILT)
     ament_add_gtest(test_pose_graph
       test/test_pose_graph.cpp

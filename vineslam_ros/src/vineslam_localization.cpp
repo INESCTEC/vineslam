@@ -212,6 +212,24 @@ void VineSLAMLocalization::loadParameters()
   }
   RCLCPP_INFO(this->get_logger(), "lidar.sync_features: %s, lidar.align_to_update_time: %s (scan_time_offset %.3f s)", sync_features_ ? "true" : "false", align_to_update_time_ ? "true" : "false", scan_time_offset_);
 
+  // Planar features: the flat planars (v2) or the less-flat planars after a voxel filter
+  std::string planar_source = "flat";
+  this->declare_parameter("lidar.planar_source", planar_source);
+  this->get_parameter("lidar.planar_source", planar_source);
+  this->declare_parameter("lidar.planar_voxel_size", planar_voxel_size_);
+  this->get_parameter("lidar.planar_voxel_size", planar_voxel_size_);
+  this->declare_parameter("lidar.planar_max_points", planar_max_points_);
+  this->get_parameter("lidar.planar_max_points", planar_max_points_);
+  if (planar_source == "less_flat")
+  {
+    planar_source_ = PlanarSource::LESS_FLAT;
+    RCLCPP_INFO(this->get_logger(), "lidar.planar_source: less_flat (voxel %.2f m, at most %d points per scan, 0 = no cap)", planar_voxel_size_, planar_max_points_);
+  }
+  else if (planar_source != "flat")
+  {
+    RCLCPP_ERROR(this->get_logger(), "Unknown lidar.planar_source '%s' (expected 'flat' or 'less_flat'), using 'flat'", planar_source.c_str());
+  }
+
   this->declare_parameter("lidar.search_radius_cells", lidar_config_.search_radius_cells_);
   this->get_parameter("lidar.search_radius_cells", lidar_config_.search_radius_cells_);
   RCLCPP_INFO(this->get_logger(), "lidar.search_radius_cells: %d", lidar_config_.search_radius_cells_);
@@ -1399,6 +1417,10 @@ void VineSLAMLocalization::cornersCallback(const sensor_msgs::msg::PointCloud2::
 
 void VineSLAMLocalization::planarsCallback(const sensor_msgs::msg::PointCloud2::SharedPtr msg)
 {
+  if (planar_source_ != PlanarSource::FLAT)
+  {
+    return;  // the planars come from the less-flat topic
+  }
   if (sync_features_)
   {
     std::vector<vineslam_core::Planar> planars;
@@ -1426,7 +1448,20 @@ void VineSLAMLocalization::planarsLessFlatCallback(const sensor_msgs::msg::Point
     RCLCPP_WARN(this->get_logger(), "Failed to convert planars_less_flat point cloud");
     return;
   }
-  if (sync_features_)
+  if (planar_source_ == PlanarSource::LESS_FLAT)
+  {
+    // The planars of the filter and the map: one per voxel, so that the near points do not dominate
+    std::vector<vineslam_core::Planar> planars = vineslam_core::voxelFilter(latest_planars_less_flat_, static_cast<float>(planar_voxel_size_), static_cast<size_t>(std::max(0, planar_max_points_)));
+    planars_input_ = latest_planars_less_flat_.size();
+    planars_kept_ = planars.size();
+    if (sync_features_)
+    {
+      scan_assembler_.addPlanars(rclcpp::Time(msg->header.stamp).nanoseconds(), std::move(planars));
+      return;
+    }
+    latest_planars_ = std::move(planars);
+  }
+  else if (sync_features_)
   {
     return;  // not used by the localization: does not trigger an update
   }
@@ -2207,6 +2242,10 @@ std::string VineSLAMLocalization::generateStatsJson() const
     json << ",\"lidar_sync\":{\"scans\":" << a.taken_ << ",\"completed\":" << a.completed_ << ",\"incomplete\":" << a.incomplete_ << ",\"skipped\":" << a.skipped_ << ",\"out_of_order\":" << a.out_of_order_ << ",\"waits\":" << sync_stats_.waits_
          << ",\"aligned\":" << sync_stats_.aligned_ << ",\"unaligned\":" << sync_stats_.unaligned_ << std::setprecision(5) << ",\"age_ms\":" << sync_stats_.age_ms_ << ",\"align_dxy\":" << sync_stats_.align_dxy_
          << ",\"align_dyaw\":" << sync_stats_.align_dyaw_ << std::setprecision(3) << "}";
+  }
+  if (planar_source_ == PlanarSource::LESS_FLAT)
+  {
+    json << ",\"planars\":{\"less_flat\":" << planars_input_ << ",\"kept\":" << planars_kept_ << "}";
   }
   if (keyframe_selector_)
   {

@@ -61,6 +61,7 @@
 #include <vineslam_core/algorithms/localization/pose_refiner.h>
 #include <vineslam_core/algorithms/localization/feature_scan_assembler.h>
 #include <vineslam_core/algorithms/localization/motion_buffer.h>
+#include <vineslam_core/algorithms/lidar_processing/voxel_filter.h>
 #include <vineslam_core/algorithms/mapping/feature_mapper.h>
 #include <vineslam_core/algorithms/mapping/keyframes.h>
 #include <vineslam_core/backend/pose_graph.h>  // no GTSAM types; PoseGraph itself is only linked with VINESLAM_WITH_GTSAM
@@ -396,7 +397,17 @@ private:
   std::vector<vineslam_core::Corner> latest_corners_;            ///< Latest corner features from LiDAR
   std::vector<vineslam_core::Planar> latest_planars_;            ///< Latest planar features from LiDAR
   std::vector<vineslam_core::Planar> latest_planars_less_flat_;  ///< Latest less-flat planar features
-  vineslam_core::SemiPlane latest_ground_plane_;                 ///< Latest ground plane from LiDAR
+  /** @brief Which planar features the filter and the map use (lidar.planar_source) */
+  enum class PlanarSource
+  {
+    FLAT,       ///< The flat planars of the extractor (v2)
+    LESS_FLAT,  ///< The less-flat planars after a voxel filter (LeGO-LOAM-like, features at all ranges)
+  } planar_source_ = PlanarSource::FLAT;
+  double planar_voxel_size_ = 0.2;                ///< lidar.planar_voxel_size [m]
+  int planar_max_points_ = 0;                     ///< lidar.planar_max_points (0 = no cap)
+  size_t planars_input_ = 0;                      ///< Less-flat planars of the last scan before the voxel filter
+  size_t planars_kept_ = 0;                       ///< ... and after it
+  vineslam_core::SemiPlane latest_ground_plane_;  ///< Latest ground plane from LiDAR
 
   // LiDAR scan synchronisation (lidar.sync_features / lidar.align_to_update_time)
   bool sync_features_ = false;                          ///< Use only complete scans (all feature topics with the same stamp), each once
