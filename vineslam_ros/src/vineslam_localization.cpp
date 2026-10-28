@@ -65,28 +65,36 @@ VineSLAMLocalization::VineSLAMLocalization(const rclcpp::NodeOptions& node_optio
 
 void VineSLAMLocalization::loadParameters()
 {
-  // Frame IDs
-  this->declare_parameter("world_frame_id", core_params_.world_frame_id_);
-  this->get_parameter("world_frame_id", core_params_.world_frame_id_);
+  loadFrameParameters();
+  loadParticleFilterParameters();
+  loadGnssParameters();
+  loadImuParameters();
+  loadLidarParameters();
+  loadRefinementParameters();
+  loadKeyframeParameters();
+  loadScanToMapParameters();
+  loadBackendParameters();
+  loadGroundParameters();
+  loadMapParameters();
+  logParameters();
+}
 
-  this->declare_parameter("base_frame_id", core_params_.base_frame_id_);
-  this->get_parameter("base_frame_id", core_params_.base_frame_id_);
+void VineSLAMLocalization::loadFrameParameters()
+{
+  declareAndGet("world_frame_id", core_params_.world_frame_id_);
+  declareAndGet("base_frame_id", core_params_.base_frame_id_);
+  declareAndGet("imu_frame_id", core_params_.imu_frame_id_);
+  declareAndGet("gps_frame_id", core_params_.gps_frame_id_);
+}
 
-  this->declare_parameter("imu_frame_id", core_params_.imu_frame_id_);
-  this->get_parameter("imu_frame_id", core_params_.imu_frame_id_);
-
-  this->declare_parameter("gps_frame_id", core_params_.gps_frame_id_);
-  this->get_parameter("gps_frame_id", core_params_.gps_frame_id_);
-
-  // Particle filter configuration
-  this->declare_parameter("num_particles", static_cast<int>(pf_config_.num_particles_));
-  this->get_parameter("num_particles", pf_config_.num_particles_);
+void VineSLAMLocalization::loadParticleFilterParameters()
+{
+  declareAndGet("num_particles", pf_config_.num_particles_, static_cast<int>(pf_config_.num_particles_));
 
   // Seed of every random generator of the particle filter (initialisation, motion models, resampling);
   // 0 = random seed per run (non-deterministic). A fixed seed makes replays of the same input reproducible.
   int random_seed = 0;
-  this->declare_parameter("random_seed", random_seed);
-  this->get_parameter("random_seed", random_seed);
+  declareAndGet("random_seed", random_seed);
   if (random_seed < 0)
   {
     RCLCPP_WARN(this->get_logger(), "random_seed %d is negative, using 0 (random seed per run)", random_seed);
@@ -103,41 +111,23 @@ void VineSLAMLocalization::loadParameters()
     RCLCPP_INFO(this->get_logger(), "random_seed: %d (deterministic)", random_seed);
   }
 
-  this->declare_parameter("min_translation_update", pf_config_.min_translation_update_);
-  this->get_parameter("min_translation_update", pf_config_.min_translation_update_);
-
-  this->declare_parameter("min_rotation_update", pf_config_.min_rotation_update_);
-  this->get_parameter("min_rotation_update", pf_config_.min_rotation_update_);
+  declareAndGet("min_translation_update", pf_config_.min_translation_update_);
+  declareAndGet("min_rotation_update", pf_config_.min_rotation_update_);
 
   // Motion model noise parameters
-  this->declare_parameter("motion_model.sigma_xx", pf_config_.motion_2d_config_.sigma_xx_);
-  this->get_parameter("motion_model.sigma_xx", pf_config_.motion_2d_config_.sigma_xx_);
-
-  this->declare_parameter("motion_model.sigma_yy", pf_config_.motion_2d_config_.sigma_yy_);
-  this->get_parameter("motion_model.sigma_yy", pf_config_.motion_2d_config_.sigma_yy_);
-
-  this->declare_parameter("motion_model.sigma_zz", pf_config_.motion_2d_config_.sigma_zz_);
-  this->get_parameter("motion_model.sigma_zz", pf_config_.motion_2d_config_.sigma_zz_);
-
-  this->declare_parameter("motion_model.sigma_xy", pf_config_.motion_2d_config_.sigma_xy_);
-  this->get_parameter("motion_model.sigma_xy", pf_config_.motion_2d_config_.sigma_xy_);
-
-  this->declare_parameter("motion_model.sigma_yaw_yaw", pf_config_.motion_2d_config_.sigma_yaw_yaw_);
-  this->get_parameter("motion_model.sigma_yaw_yaw", pf_config_.motion_2d_config_.sigma_yaw_yaw_);
-
-  this->declare_parameter("motion_model.sigma_yaw_trans", pf_config_.motion_2d_config_.sigma_yaw_trans_);
-  this->get_parameter("motion_model.sigma_yaw_trans", pf_config_.motion_2d_config_.sigma_yaw_trans_);
-
-  this->declare_parameter("motion_model.sigma_roll", pf_config_.motion_2d_config_.sigma_roll_);
-  this->get_parameter("motion_model.sigma_roll", pf_config_.motion_2d_config_.sigma_roll_);
-
-  this->declare_parameter("motion_model.sigma_pitch", pf_config_.motion_2d_config_.sigma_pitch_);
-  this->get_parameter("motion_model.sigma_pitch", pf_config_.motion_2d_config_.sigma_pitch_);
+  auto& motion = pf_config_.motion_2d_config_;
+  declareAndGet("motion_model.sigma_xx", motion.sigma_xx_);
+  declareAndGet("motion_model.sigma_yy", motion.sigma_yy_);
+  declareAndGet("motion_model.sigma_zz", motion.sigma_zz_);
+  declareAndGet("motion_model.sigma_xy", motion.sigma_xy_);
+  declareAndGet("motion_model.sigma_yaw_yaw", motion.sigma_yaw_yaw_);
+  declareAndGet("motion_model.sigma_yaw_trans", motion.sigma_yaw_trans_);
+  declareAndGet("motion_model.sigma_roll", motion.sigma_roll_);
+  declareAndGet("motion_model.sigma_pitch", motion.sigma_pitch_);
 
   // Motion model type: "2d" (v2 behaviour) or "2d_imu_attitude" (roll/pitch set by the IMU attitude estimator)
   std::string motion_model_type = "2d";
-  this->declare_parameter("motion_model.type", motion_model_type);
-  this->get_parameter("motion_model.type", motion_model_type);
+  declareAndGet("motion_model.type", motion_model_type);
   if (motion_model_type == "2d_imu_attitude")
   {
     pf_config_.motion_model_type_ = vineslam_core::MotionModelType::ODOMETRY_2D_IMU_ATTITUDE;
@@ -148,19 +138,13 @@ void VineSLAMLocalization::loadParameters()
   }
   RCLCPP_INFO(this->get_logger(), "motion_model.type: %s", pf_config_.motion_model_type_ == vineslam_core::MotionModelType::ODOMETRY_2D_IMU_ATTITUDE ? "2d_imu_attitude" : "2d");
 
-  this->declare_parameter("motion_model.sigma_attitude", pf_config_.motion_2d_config_.sigma_attitude_);
-  this->get_parameter("motion_model.sigma_attitude", pf_config_.motion_2d_config_.sigma_attitude_);
-
-  this->declare_parameter("motion_model.sigma_z_per_m", pf_config_.motion_2d_config_.sigma_z_per_m_);
-  this->get_parameter("motion_model.sigma_z_per_m", pf_config_.motion_2d_config_.sigma_z_per_m_);
-
-  this->declare_parameter("motion_model.sigma_yaw_per_m", pf_config_.motion_2d_config_.sigma_yaw_per_m_);
-  this->get_parameter("motion_model.sigma_yaw_per_m", pf_config_.motion_2d_config_.sigma_yaw_per_m_);
+  declareAndGet("motion_model.sigma_attitude", motion.sigma_attitude_);
+  declareAndGet("motion_model.sigma_z_per_m", motion.sigma_z_per_m_);
+  declareAndGet("motion_model.sigma_yaw_per_m", motion.sigma_yaw_per_m_);
 
   // Resampling: v2 low variance after every update, or systematic only when the ESS is low (Fase 1 F1.4)
   std::string resampling = "low_variance";
-  this->declare_parameter("resampling.type", resampling);
-  this->get_parameter("resampling.type", resampling);
+  declareAndGet("resampling.type", resampling);
   if (resampling == "systematic")
   {
     pf_config_.resampling_type_ = vineslam_core::ResamplingType::SYSTEMATIC;
@@ -170,66 +154,37 @@ void VineSLAMLocalization::loadParameters()
     RCLCPP_ERROR(this->get_logger(), "Unknown resampling.type '%s' (expected 'low_variance' or 'systematic'), using 'low_variance'", resampling.c_str());
     resampling = "low_variance";
   }
-  this->declare_parameter("resampling.ess_threshold", pf_config_.systematic_resampling_config_.eff_sample_size_threshold_);
-  this->get_parameter("resampling.ess_threshold", pf_config_.systematic_resampling_config_.eff_sample_size_threshold_);
-  RCLCPP_INFO(this->get_logger(), "motion_model.sigma_yaw_per_m: %f, resampling.type: %s (ESS threshold %.2f, systematic only)", pf_config_.motion_2d_config_.sigma_yaw_per_m_, resampling.c_str(),
-              pf_config_.systematic_resampling_config_.eff_sample_size_threshold_);
+  declareAndGet("resampling.ess_threshold", pf_config_.systematic_resampling_config_.eff_sample_size_threshold_);
+  RCLCPP_INFO(this->get_logger(), "motion_model.sigma_yaw_per_m: %f, resampling.type: %s (ESS threshold %.2f, systematic only)", motion.sigma_yaw_per_m_, resampling.c_str(), pf_config_.systematic_resampling_config_.eff_sample_size_threshold_);
+}
 
-  // GNSS configuration
-  this->declare_parameter("gnss.datum_latitude", gnss_config_.datum_latitude_);
-  this->get_parameter("gnss.datum_latitude", gnss_config_.datum_latitude_);
-
-  this->declare_parameter("gnss.datum_longitude", gnss_config_.datum_longitude_);
-  this->get_parameter("gnss.datum_longitude", gnss_config_.datum_longitude_);
-
-  this->declare_parameter("gnss.datum_altitude", gnss_config_.datum_altitude_);
-  this->get_parameter("gnss.datum_altitude", gnss_config_.datum_altitude_);
-
-  this->declare_parameter("gnss.use_gnss", gnss_config_.use_gnss_);
-  this->get_parameter("gnss.use_gnss", gnss_config_.use_gnss_);
-
-  this->declare_parameter("gnss.use_heading", gnss_config_.use_heading_);
-  this->get_parameter("gnss.use_heading", gnss_config_.use_heading_);
-  this->declare_parameter("gnss.use_in_filter", gnss_use_in_filter_);
-  this->get_parameter("gnss.use_in_filter", gnss_use_in_filter_);
-  this->declare_parameter("gnss.init_heading_from_track", gnss_init_from_track_);
-  this->get_parameter("gnss.init_heading_from_track", gnss_init_from_track_);
-  this->declare_parameter("gnss.init_track_distance", gnss_init_track_distance_);
-  this->get_parameter("gnss.init_track_distance", gnss_init_track_distance_);
-  this->declare_parameter("gnss.init_track_max_deviation", gnss_init_track_max_deviation_);
-  this->get_parameter("gnss.init_track_max_deviation", gnss_init_track_max_deviation_);
+void VineSLAMLocalization::loadGnssParameters()
+{
+  declareAndGet("gnss.datum_latitude", gnss_config_.datum_latitude_);
+  declareAndGet("gnss.datum_longitude", gnss_config_.datum_longitude_);
+  declareAndGet("gnss.datum_altitude", gnss_config_.datum_altitude_);
+  declareAndGet("gnss.use_gnss", gnss_config_.use_gnss_);
+  declareAndGet("gnss.use_heading", gnss_config_.use_heading_);
+  declareAndGet("gnss.use_in_filter", gnss_use_in_filter_);
+  declareAndGet("gnss.init_heading_from_track", gnss_init_from_track_);
+  declareAndGet("gnss.init_track_distance", gnss_init_track_distance_);
+  declareAndGet("gnss.init_track_max_deviation", gnss_init_track_max_deviation_);
   RCLCPP_INFO(this->get_logger(), "gnss.use_in_filter: %s, gnss.init_heading_from_track: %s (%.1f m)", gnss_use_in_filter_ ? "true" : "false", gnss_init_from_track_ ? "true" : "false", gnss_init_track_distance_);
+  declareAndGet("gnss.heading_offset", gnss_config_.heading_offset_);
 
-  this->declare_parameter("gnss.heading_offset", gnss_config_.heading_offset_);
-  this->get_parameter("gnss.heading_offset", gnss_config_.heading_offset_);
-
-  // Initialize geodetic converter
   geodetic_converter_ = std::make_unique<vineslam_core::Geodetic>(gnss_config_.datum_latitude_, gnss_config_.datum_longitude_, gnss_config_.datum_altitude_);
+}
 
-  // IMU configuration
-  this->declare_parameter("imu.use_gyro", imu_config_.use_gyro_);
-  this->get_parameter("imu.use_gyro", imu_config_.use_gyro_);
-
-  this->declare_parameter("imu.use_imu", imu_config_.use_imu_);
-  this->get_parameter("imu.use_imu", imu_config_.use_imu_);
-
-  this->declare_parameter("imu.offset_pitch", imu_config_.offset_pitch_);
-  this->get_parameter("imu.offset_pitch", imu_config_.offset_pitch_);
-
-  this->declare_parameter("imu.attitude_tau", attitude_config_.time_constant_);
-  this->get_parameter("imu.attitude_tau", attitude_config_.time_constant_);
-
-  this->declare_parameter("imu.attitude_compensate_centripetal", attitude_compensate_centripetal_);
-  this->get_parameter("imu.attitude_compensate_centripetal", attitude_compensate_centripetal_);
-
-  this->declare_parameter("imu.max_gap", imu_max_gap_);
-  this->get_parameter("imu.max_gap", imu_max_gap_);
-
-  this->declare_parameter("imu.gyro_bias_estimation", attitude_config_.estimate_gyro_bias_);
-  this->get_parameter("imu.gyro_bias_estimation", attitude_config_.estimate_gyro_bias_);
-
-  this->declare_parameter("imu.gyro_bias_correction", gyro_bias_correction_);
-  this->get_parameter("imu.gyro_bias_correction", gyro_bias_correction_);
+void VineSLAMLocalization::loadImuParameters()
+{
+  declareAndGet("imu.use_gyro", imu_config_.use_gyro_);
+  declareAndGet("imu.use_imu", imu_config_.use_imu_);
+  declareAndGet("imu.offset_pitch", imu_config_.offset_pitch_);
+  declareAndGet("imu.attitude_tau", attitude_config_.time_constant_);
+  declareAndGet("imu.attitude_compensate_centripetal", attitude_compensate_centripetal_);
+  declareAndGet("imu.max_gap", imu_max_gap_);
+  declareAndGet("imu.gyro_bias_estimation", attitude_config_.estimate_gyro_bias_);
+  declareAndGet("imu.gyro_bias_correction", gyro_bias_correction_);
   RCLCPP_INFO(this->get_logger(), "imu.gyro_bias_estimation: %s, imu.gyro_bias_correction (yaw): %s", attitude_config_.estimate_gyro_bias_ ? "true" : "false", gyro_bias_correction_ ? "true" : "false");
   if (gyro_bias_correction_ && !attitude_config_.estimate_gyro_bias_)
   {
@@ -237,23 +192,20 @@ void VineSLAMLocalization::loadParameters()
   }
 
   attitude_estimator_ = vineslam_core::AttitudeEstimator(attitude_config_);
+}
 
-  // ========================================================================
-  // LiDAR Measurement Model Configuration
-  // ========================================================================
-  this->declare_parameter("lidar.use_lidar", lidar_config_.use_lidar_);  // Reuse as enable flag
-  this->get_parameter("lidar.use_lidar", lidar_config_.use_lidar_);
-
-  this->declare_parameter("lidar.use_gpu", lidar_config_.use_gpu_);
-  this->get_parameter("lidar.use_gpu", lidar_config_.use_gpu_);
+void VineSLAMLocalization::loadLidarParameters()
+{
+  declareAndGet("lidar.use_lidar", lidar_config_.use_lidar_);
+  lidar_config_.use_ground_plane_ = lidar_config_.use_lidar_;
+  lidar_config_.use_corners_ = lidar_config_.use_lidar_;
+  lidar_config_.use_planars_ = lidar_config_.use_lidar_;
+  declareAndGet("lidar.use_gpu", lidar_config_.use_gpu_);
 
   // Scan synchronisation: one complete scan per update, optionally moved to the update time
-  this->declare_parameter("lidar.sync_features", sync_features_);
-  this->get_parameter("lidar.sync_features", sync_features_);
-  this->declare_parameter("lidar.align_to_update_time", align_to_update_time_);
-  this->get_parameter("lidar.align_to_update_time", align_to_update_time_);
-  this->declare_parameter("lidar.scan_time_offset", scan_time_offset_);
-  this->get_parameter("lidar.scan_time_offset", scan_time_offset_);
+  declareAndGet("lidar.sync_features", sync_features_);
+  declareAndGet("lidar.align_to_update_time", align_to_update_time_);
+  declareAndGet("lidar.scan_time_offset", scan_time_offset_);
   if (align_to_update_time_ && !sync_features_)
   {
     RCLCPP_ERROR(this->get_logger(), "lidar.align_to_update_time requires lidar.sync_features: alignment disabled");
@@ -263,12 +215,9 @@ void VineSLAMLocalization::loadParameters()
 
   // Planar features: the flat planars (v2) or the less-flat planars after a voxel filter
   std::string planar_source = "flat";
-  this->declare_parameter("lidar.planar_source", planar_source);
-  this->get_parameter("lidar.planar_source", planar_source);
-  this->declare_parameter("lidar.planar_voxel_size", planar_voxel_size_);
-  this->get_parameter("lidar.planar_voxel_size", planar_voxel_size_);
-  this->declare_parameter("lidar.planar_max_points", planar_max_points_);
-  this->get_parameter("lidar.planar_max_points", planar_max_points_);
+  declareAndGet("lidar.planar_source", planar_source);
+  declareAndGet("lidar.planar_voxel_size", planar_voxel_size_);
+  declareAndGet("lidar.planar_max_points", planar_max_points_);
   if (planar_source == "less_flat")
   {
     planar_source_ = PlanarSource::LESS_FLAT;
@@ -279,14 +228,12 @@ void VineSLAMLocalization::loadParameters()
     RCLCPP_ERROR(this->get_logger(), "Unknown lidar.planar_source '%s' (expected 'flat' or 'less_flat'), using 'flat'", planar_source.c_str());
   }
 
-  this->declare_parameter("lidar.search_radius_cells", lidar_config_.search_radius_cells_);
-  this->get_parameter("lidar.search_radius_cells", lidar_config_.search_radius_cells_);
+  declareAndGet("lidar.search_radius_cells", lidar_config_.search_radius_cells_);
   RCLCPP_INFO(this->get_logger(), "lidar.search_radius_cells: %d", lidar_config_.search_radius_cells_);
 
   // LiDAR likelihood: v2 per-particle nearest point, or point-to-plane on shared correspondences (Fase 1 F1.3)
   std::string lidar_likelihood = "v2";
-  this->declare_parameter("lidar.measurement_model", lidar_likelihood);
-  this->get_parameter("lidar.measurement_model", lidar_likelihood);
+  declareAndGet("lidar.measurement_model", lidar_likelihood);
   if (lidar_likelihood == "point_to_plane")
   {
     lidar_config_.likelihood_ = vineslam_core::LiDARLikelihood::POINT_TO_PLANE;
@@ -296,14 +243,10 @@ void VineSLAMLocalization::loadParameters()
     RCLCPP_ERROR(this->get_logger(), "Unknown lidar.measurement_model '%s' (expected 'v2' or 'point_to_plane'), using 'v2'", lidar_likelihood.c_str());
     lidar_likelihood = "v2";
   }
-  this->declare_parameter("lidar.point_to_plane.sigma", lidar_config_.robust_cost_.sigma_sensor_);
-  this->get_parameter("lidar.point_to_plane.sigma", lidar_config_.robust_cost_.sigma_sensor_);
-  this->declare_parameter("lidar.point_to_plane.kernel_scale", lidar_config_.robust_cost_.kernel_scale_);
-  this->get_parameter("lidar.point_to_plane.kernel_scale", lidar_config_.robust_cost_.kernel_scale_);
-  this->declare_parameter("lidar.point_to_plane.effective_features", lidar_config_.effective_features_);
-  this->get_parameter("lidar.point_to_plane.effective_features", lidar_config_.effective_features_);
-  this->declare_parameter("lidar.point_to_plane.use_corners", lidar_config_.robust_cost_.use_corners_);
-  this->get_parameter("lidar.point_to_plane.use_corners", lidar_config_.robust_cost_.use_corners_);
+  declareAndGet("lidar.point_to_plane.sigma", lidar_config_.robust_cost_.sigma_sensor_);
+  declareAndGet("lidar.point_to_plane.kernel_scale", lidar_config_.robust_cost_.kernel_scale_);
+  declareAndGet("lidar.point_to_plane.effective_features", lidar_config_.effective_features_);
+  declareAndGet("lidar.point_to_plane.use_corners", lidar_config_.robust_cost_.use_corners_);
   if (lidar_config_.likelihood_ == vineslam_core::LiDARLikelihood::POINT_TO_PLANE)
   {
     RCLCPP_INFO(this->get_logger(), "lidar.measurement_model: point_to_plane (sigma %.3f m, Cauchy scale %.1f sigma, effective features %.0f, corners %s)", lidar_config_.robust_cost_.sigma_sensor_, lidar_config_.robust_cost_.kernel_scale_,
@@ -316,38 +259,30 @@ void VineSLAMLocalization::loadParameters()
 
   // Plane/line correspondences at the mean predicted pose (Fase 1 F1.2; always built with point_to_plane)
   auto& corr = lidar_config_.correspondences_;
-  this->declare_parameter("lidar.correspondences.diagnostics", lidar_config_.correspondence_diagnostics_);
-  this->get_parameter("lidar.correspondences.diagnostics", lidar_config_.correspondence_diagnostics_);
-  this->declare_parameter("lidar.correspondences.k_neighbours", corr.k_neighbours_);
-  this->get_parameter("lidar.correspondences.k_neighbours", corr.k_neighbours_);
-  this->declare_parameter("lidar.correspondences.min_neighbours", corr.min_neighbours_);
-  this->get_parameter("lidar.correspondences.min_neighbours", corr.min_neighbours_);
-  this->declare_parameter("lidar.correspondences.search_radius_cells", corr.search_radius_cells_);
-  this->get_parameter("lidar.correspondences.search_radius_cells", corr.search_radius_cells_);
-  this->declare_parameter("lidar.correspondences.max_neighbour_dist", corr.max_neighbour_dist_);
-  this->get_parameter("lidar.correspondences.max_neighbour_dist", corr.max_neighbour_dist_);
-  this->declare_parameter("lidar.correspondences.min_extent", corr.min_extent_);
-  this->get_parameter("lidar.correspondences.min_extent", corr.min_extent_);
-  this->declare_parameter("lidar.correspondences.max_plane_thickness", corr.max_plane_thickness_);
-  this->get_parameter("lidar.correspondences.max_plane_thickness", corr.max_plane_thickness_);
-  this->declare_parameter("lidar.correspondences.max_line_thickness", corr.max_line_thickness_);
-  this->get_parameter("lidar.correspondences.max_line_thickness", corr.max_line_thickness_);
-  this->declare_parameter("lidar.correspondences.max_thickness_ratio", corr.max_thickness_ratio_);
-  this->get_parameter("lidar.correspondences.max_thickness_ratio", corr.max_thickness_ratio_);
+  declareAndGet("lidar.correspondences.diagnostics", lidar_config_.correspondence_diagnostics_);
+  declareAndGet("lidar.correspondences.k_neighbours", corr.k_neighbours_);
+  declareAndGet("lidar.correspondences.min_neighbours", corr.min_neighbours_);
+  declareAndGet("lidar.correspondences.search_radius_cells", corr.search_radius_cells_);
+  declareAndGet("lidar.correspondences.max_neighbour_dist", corr.max_neighbour_dist_);
+  declareAndGet("lidar.correspondences.min_extent", corr.min_extent_);
+  declareAndGet("lidar.correspondences.max_plane_thickness", corr.max_plane_thickness_);
+  declareAndGet("lidar.correspondences.max_line_thickness", corr.max_line_thickness_);
+  declareAndGet("lidar.correspondences.max_thickness_ratio", corr.max_thickness_ratio_);
   int association_check_samples = static_cast<int>(lidar_config_.association_check_samples_);
-  this->declare_parameter("lidar.correspondences.association_check_samples", association_check_samples);
-  this->get_parameter("lidar.correspondences.association_check_samples", association_check_samples);
+  declareAndGet("lidar.correspondences.association_check_samples", association_check_samples);
   lidar_config_.association_check_samples_ = static_cast<size_t>(std::max(0, association_check_samples));
   if (lidar_config_.correspondence_diagnostics_)
   {
     RCLCPP_INFO(this->get_logger(), "lidar.correspondences: diagnostics on (k %d, radius %d cells, max thickness plane %.3f / line %.3f m, ratio %.2f, association check %zu samples)", corr.k_neighbours_, corr.search_radius_cells_,
                 corr.max_plane_thickness_, corr.max_line_thickness_, corr.max_thickness_ratio_, lidar_config_.association_check_samples_);
   }
+}
 
+void VineSLAMLocalization::loadRefinementParameters()
+{
   // Gauss-Newton refinement of the estimate (Fase 1 F1.5): off (v2) or diagnostics only
   std::string refinement_mode = "off";
-  this->declare_parameter("refinement.mode", refinement_mode);
-  this->get_parameter("refinement.mode", refinement_mode);
+  declareAndGet("refinement.mode", refinement_mode);
   if (refinement_mode == "diagnostics")
   {
     refinement_mode_ = RefinementMode::DIAGNOSTICS;
@@ -356,29 +291,28 @@ void VineSLAMLocalization::loadParameters()
   {
     RCLCPP_ERROR(this->get_logger(), "Unknown refinement.mode '%s' (expected 'off' or 'diagnostics'), using 'off'", refinement_mode.c_str());
   }
-  this->declare_parameter("refinement.iterations", refiner_config_.iterations_);
-  this->get_parameter("refinement.iterations", refiner_config_.iterations_);
-  this->declare_parameter("refinement.max_correction_xy", refiner_config_.max_correction_xy_);
-  this->get_parameter("refinement.max_correction_xy", refiner_config_.max_correction_xy_);
-  this->declare_parameter("refinement.max_correction_yaw", refiner_config_.max_correction_yaw_);
-  this->get_parameter("refinement.max_correction_yaw", refiner_config_.max_correction_yaw_);
-  this->declare_parameter("refinement.degeneracy_max_std", refiner_config_.degeneracy_max_std_);
-  this->get_parameter("refinement.degeneracy_max_std", refiner_config_.degeneracy_max_std_);
+  declareAndGet("refinement.iterations", refiner_config_.iterations_);
+  declareAndGet("refinement.max_correction_xy", refiner_config_.max_correction_xy_);
+  declareAndGet("refinement.max_correction_yaw", refiner_config_.max_correction_yaw_);
+  declareAndGet("refinement.degeneracy_max_std", refiner_config_.degeneracy_max_std_);
   refiner_config_.robust_cost_ = lidar_config_.robust_cost_;
   refiner_config_.effective_features_ = lidar_config_.effective_features_;
+  if (refinement_mode_ != RefinementMode::OFF)
+  {
+    RCLCPP_INFO(this->get_logger(), "refinement.mode: %s (%d iterations, max correction %.3f m / %.4f rad, degenerate above %.3f m)", refinement_mode.c_str(), refiner_config_.iterations_, refiner_config_.max_correction_xy_,
+                refiner_config_.max_correction_yaw_, refiner_config_.degeneracy_max_std_);
+  }
+}
 
+void VineSLAMLocalization::loadKeyframeParameters()
+{
   // Keyframes (Fase 2 F2.1)
   double keyframe_min_distance = keyframe_config_.min_distance_, keyframe_min_rotation = keyframe_config_.min_rotation_, keyframe_min_cluster_mass = keyframe_config_.min_cluster_mass_;
-  this->declare_parameter("mapping.keyframes.enabled", keyframes_enabled_);
-  this->get_parameter("mapping.keyframes.enabled", keyframes_enabled_);
-  this->declare_parameter("mapping.keyframes.min_distance", keyframe_min_distance);
-  this->get_parameter("mapping.keyframes.min_distance", keyframe_min_distance);
-  this->declare_parameter("mapping.keyframes.min_rotation", keyframe_min_rotation);
-  this->get_parameter("mapping.keyframes.min_rotation", keyframe_min_rotation);
-  this->declare_parameter("mapping.keyframes.min_cluster_mass", keyframe_min_cluster_mass);
-  this->get_parameter("mapping.keyframes.min_cluster_mass", keyframe_min_cluster_mass);
-  this->declare_parameter("mapping.map_from_keyframes", map_from_keyframes_);
-  this->get_parameter("mapping.map_from_keyframes", map_from_keyframes_);
+  declareAndGet("mapping.keyframes.enabled", keyframes_enabled_);
+  declareAndGet("mapping.keyframes.min_distance", keyframe_min_distance);
+  declareAndGet("mapping.keyframes.min_rotation", keyframe_min_rotation);
+  declareAndGet("mapping.keyframes.min_cluster_mass", keyframe_min_cluster_mass);
+  declareAndGet("mapping.map_from_keyframes", map_from_keyframes_);
   keyframe_config_.min_distance_ = static_cast<float>(keyframe_min_distance);
   keyframe_config_.min_rotation_ = static_cast<float>(keyframe_min_rotation);
   keyframe_config_.min_cluster_mass_ = static_cast<float>(keyframe_min_cluster_mass);
@@ -394,20 +328,19 @@ void VineSLAMLocalization::loadParameters()
     RCLCPP_INFO(this->get_logger(), "mapping.keyframes: every %.2f m or %.3f rad, PF dominant cluster >= %.2f; map from keyframes: %s", keyframe_config_.min_distance_, keyframe_config_.min_rotation_, keyframe_config_.min_cluster_mass_,
                 map_from_keyframes_ ? "true" : "false");
   }
+}
 
-  // LeGO-LOAM scan-to-map optimisation (v3 S1): off (v2) or diagnostics only
+void VineSLAMLocalization::loadScanToMapParameters()
+{
+  // LeGO-LOAM scan-to-map optimisation (v3 S1): off (v2), diagnostics only or applied to the estimate (S3)
   std::string scan_to_map_mode = "off";
-  this->declare_parameter("scan_to_map.mode", scan_to_map_mode);
-  this->get_parameter("scan_to_map.mode", scan_to_map_mode);
-  this->declare_parameter("scan_to_map.port_compat", scan_to_map_config_.lego_port_compat_);
-  this->get_parameter("scan_to_map.port_compat", scan_to_map_config_.lego_port_compat_);
+  declareAndGet("scan_to_map.mode", scan_to_map_mode);
+  declareAndGet("scan_to_map.port_compat", scan_to_map_config_.lego_port_compat_);
   int scan_to_map_keyframes = static_cast<int>(scan_to_map_map_config_.keyframes_);
-  this->declare_parameter("scan_to_map.keyframes", scan_to_map_keyframes);
-  this->get_parameter("scan_to_map.keyframes", scan_to_map_keyframes);
+  declareAndGet("scan_to_map.keyframes", scan_to_map_keyframes);
   scan_to_map_map_config_.keyframes_ = static_cast<size_t>(std::max(1, scan_to_map_keyframes));
   std::string scan_to_map_features = "vineslam";
-  this->declare_parameter("scan_to_map.features", scan_to_map_features);
-  this->get_parameter("scan_to_map.features", scan_to_map_features);
+  declareAndGet("scan_to_map.features", scan_to_map_features);
   if (scan_to_map_features == "lego")
   {
     if (!sync_features_)
@@ -423,21 +356,14 @@ void VineSLAMLocalization::loadParameters()
   {
     RCLCPP_ERROR(this->get_logger(), "Unknown scan_to_map.features '%s' (expected 'vineslam' or 'lego'), using 'vineslam'", scan_to_map_features.c_str());
   }
-  this->declare_parameter("scan_to_map.gain", scan_to_map_gain_);
-  this->get_parameter("scan_to_map.gain", scan_to_map_gain_);
-  this->declare_parameter("scan_to_map.max_correction_xy", scan_to_map_max_correction_xy_);
-  this->get_parameter("scan_to_map.max_correction_xy", scan_to_map_max_correction_xy_);
-  this->declare_parameter("scan_to_map.max_correction_angle", scan_to_map_max_correction_angle_);
-  this->get_parameter("scan_to_map.max_correction_angle", scan_to_map_max_correction_angle_);
-  this->declare_parameter("scan_to_map.publish_map", scan_to_map_publish_map_);
-  this->get_parameter("scan_to_map.publish_map", scan_to_map_publish_map_);
+  declareAndGet("scan_to_map.gain", scan_to_map_gain_);
+  declareAndGet("scan_to_map.max_correction_xy", scan_to_map_max_correction_xy_);
+  declareAndGet("scan_to_map.max_correction_angle", scan_to_map_max_correction_angle_);
+  declareAndGet("scan_to_map.publish_map", scan_to_map_publish_map_);
   std::string local_map = "recent";
-  this->declare_parameter("scan_to_map.local_map", local_map);
-  this->get_parameter("scan_to_map.local_map", local_map);
-  this->declare_parameter("scan_to_map.local_radius", scan_to_map_local_radius_);
-  this->get_parameter("scan_to_map.local_radius", scan_to_map_local_radius_);
-  this->declare_parameter("scan_to_map.keyframe_voxel", scan_to_map_keyframe_voxel_);
-  this->get_parameter("scan_to_map.keyframe_voxel", scan_to_map_keyframe_voxel_);
+  declareAndGet("scan_to_map.local_map", local_map);
+  declareAndGet("scan_to_map.local_radius", scan_to_map_local_radius_);
+  declareAndGet("scan_to_map.keyframe_voxel", scan_to_map_keyframe_voxel_);
   if (local_map == "radius")
   {
     scan_to_map_local_map_ = LocalMapSelection::RADIUS;
@@ -474,35 +400,26 @@ void VineSLAMLocalization::loadParameters()
   {
     RCLCPP_ERROR(this->get_logger(), "Unknown scan_to_map.mode '%s' (expected 'off', 'diagnostics' or 'apply'), using 'off'", scan_to_map_mode.c_str());
   }
+}
 
+void VineSLAMLocalization::loadBackendParameters()
+{
   // Pose graph back-end (Fase 2 F2.2)
   std::string backend = "none";
-  this->declare_parameter("mapping.backend", backend);
-  this->get_parameter("mapping.backend", backend);
+  declareAndGet("mapping.backend", backend);
   vineslam_core::PoseGraphConfig graph_config;
-  {
-    double v;
-    auto param = [this](const std::string& name, float& value) {
-      double d = value;
-      this->declare_parameter(name, d);
-      this->get_parameter(name, d);
-      value = static_cast<float>(d);
-    };
-    param("mapping.backend.edge_sigma_xy", graph_config.edge_sigma_xy_);
-    param("mapping.backend.edge_sigma_xy_per_m", graph_config.edge_sigma_xy_per_m_);
-    param("mapping.backend.edge_sigma_z", graph_config.edge_sigma_z_);
-    param("mapping.backend.edge_sigma_z_per_m", graph_config.edge_sigma_z_per_m_);
-    param("mapping.backend.edge_sigma_tilt", graph_config.edge_sigma_tilt_);
-    param("mapping.backend.edge_sigma_tilt_per_m", graph_config.edge_sigma_tilt_per_m_);
-    param("mapping.backend.edge_sigma_yaw", graph_config.edge_sigma_yaw_);
-    param("mapping.backend.edge_sigma_yaw_per_m", graph_config.edge_sigma_yaw_per_m_);
-    param("mapping.backend.attitude_sigma", graph_config.attitude_sigma_);
-    param("mapping.backend.gnss_huber_k", graph_config.gnss_huber_k_);
-    (void)v;
-  }
+  declareAndGet("mapping.backend.edge_sigma_xy", graph_config.edge_sigma_xy_);
+  declareAndGet("mapping.backend.edge_sigma_xy_per_m", graph_config.edge_sigma_xy_per_m_);
+  declareAndGet("mapping.backend.edge_sigma_z", graph_config.edge_sigma_z_);
+  declareAndGet("mapping.backend.edge_sigma_z_per_m", graph_config.edge_sigma_z_per_m_);
+  declareAndGet("mapping.backend.edge_sigma_tilt", graph_config.edge_sigma_tilt_);
+  declareAndGet("mapping.backend.edge_sigma_tilt_per_m", graph_config.edge_sigma_tilt_per_m_);
+  declareAndGet("mapping.backend.edge_sigma_yaw", graph_config.edge_sigma_yaw_);
+  declareAndGet("mapping.backend.edge_sigma_yaw_per_m", graph_config.edge_sigma_yaw_per_m_);
+  declareAndGet("mapping.backend.attitude_sigma", graph_config.attitude_sigma_);
+  declareAndGet("mapping.backend.gnss_huber_k", graph_config.gnss_huber_k_);
   std::vector<double> gnss_lever_arm{ 0.0, 0.0, 0.0 };
-  this->declare_parameter("mapping.backend.gnss_lever_arm", gnss_lever_arm);
-  this->get_parameter("mapping.backend.gnss_lever_arm", gnss_lever_arm);
+  declareAndGet("mapping.backend.gnss_lever_arm", gnss_lever_arm);
   if (gnss_lever_arm.size() == 3)
   {
     graph_config.gnss_lever_arm_ = Eigen::Vector3f(static_cast<float>(gnss_lever_arm[0]), static_cast<float>(gnss_lever_arm[1]), static_cast<float>(gnss_lever_arm[2]));
@@ -511,56 +428,17 @@ void VineSLAMLocalization::loadParameters()
   {
     RCLCPP_ERROR(this->get_logger(), "mapping.backend.gnss_lever_arm must have 3 values [x, y, z]: using zero");
   }
-  this->declare_parameter("mapping.backend.gnss_sigma_xy", backend_gnss_sigma_xy_);
-  this->get_parameter("mapping.backend.gnss_sigma_xy", backend_gnss_sigma_xy_);
-  this->declare_parameter("mapping.backend.gnss_sigma_z", backend_gnss_sigma_z_);
-  this->get_parameter("mapping.backend.gnss_sigma_z", backend_gnss_sigma_z_);
-  this->declare_parameter("mapping.backend.gnss_sigma_xy_min", backend_gnss_sigma_xy_min_);
-  this->get_parameter("mapping.backend.gnss_sigma_xy_min", backend_gnss_sigma_xy_min_);
-  this->declare_parameter("mapping.backend.gnss_min_status", backend_gnss_min_status_);
-  this->get_parameter("mapping.backend.gnss_min_status", backend_gnss_min_status_);
-  this->declare_parameter("mapping.backend.gnss_max_age", backend_gnss_max_age_);
-  this->get_parameter("mapping.backend.gnss_max_age", backend_gnss_max_age_);
-  this->declare_parameter("mapping.rebuild_after_loop", rebuild_after_loop_);
-  this->get_parameter("mapping.rebuild_after_loop", rebuild_after_loop_);
-  this->declare_parameter("mapping.rebuild_on_export", rebuild_on_export_);
-  this->get_parameter("mapping.rebuild_on_export", rebuild_on_export_);
-  this->declare_parameter("mapping.backend.use_gnss", backend_use_gnss_);
-  this->get_parameter("mapping.backend.use_gnss", backend_use_gnss_);
-  // Loop closures (v3 S7)
-  this->declare_parameter("loop.enabled", loop_enabled_);
-  this->get_parameter("loop.enabled", loop_enabled_);
-  this->declare_parameter("loop.search_radius", loop_search_radius_);
-  this->get_parameter("loop.search_radius", loop_search_radius_);
-  this->declare_parameter("loop.min_time_gap", loop_min_time_gap_);
-  this->get_parameter("loop.min_time_gap", loop_min_time_gap_);
-  this->declare_parameter("loop.history_keyframes", loop_history_keyframes_);
-  this->get_parameter("loop.history_keyframes", loop_history_keyframes_);
-  this->declare_parameter("loop.max_fitness", loop_max_fitness_);
-  this->get_parameter("loop.max_fitness", loop_max_fitness_);
-  this->declare_parameter("loop.reject_degenerate", loop_reject_degenerate_);
-  this->get_parameter("loop.reject_degenerate", loop_reject_degenerate_);
-  this->declare_parameter("loop.min_interval", loop_min_interval_);
-  this->get_parameter("loop.min_interval", loop_min_interval_);
-  this->declare_parameter("loop.sigma_rotation", loop_sigma_rotation_);
-  this->get_parameter("loop.sigma_rotation", loop_sigma_rotation_);
-  this->declare_parameter("loop.sigma_translation", loop_sigma_translation_);
-  this->get_parameter("loop.sigma_translation", loop_sigma_translation_);
-  this->declare_parameter("loop.refine", loop_refine_);
-  this->get_parameter("loop.refine", loop_refine_);
-  this->declare_parameter("loop.max_correction_base", loop_max_correction_base_);
-  this->get_parameter("loop.max_correction_base", loop_max_correction_base_);
-  this->declare_parameter("loop.max_correction_ratio", loop_max_correction_ratio_);
-  this->get_parameter("loop.max_correction_ratio", loop_max_correction_ratio_);
-  if (loop_enabled_)
-  {
-    RCLCPP_INFO(this->get_logger(), "loop.enabled: candidates within %.1f m and %.0f s older, submap +-%d keyframes, ICP fitness <= %.2f, degenerate registrations %s; requires mapping.backend shadow/pose_graph and scan_to_map", loop_search_radius_,
-                loop_min_time_gap_, loop_history_keyframes_, loop_max_fitness_, loop_reject_degenerate_ ? "rejected" : "accepted");
-  }
-  this->declare_parameter("mapping.backend.max_correction_xy", backend_max_correction_xy_);
-  this->get_parameter("mapping.backend.max_correction_xy", backend_max_correction_xy_);
-  this->declare_parameter("mapping.backend.max_correction_yaw", backend_max_correction_yaw_);
-  this->get_parameter("mapping.backend.max_correction_yaw", backend_max_correction_yaw_);
+  declareAndGet("mapping.backend.gnss_sigma_xy", backend_gnss_sigma_xy_);
+  declareAndGet("mapping.backend.gnss_sigma_z", backend_gnss_sigma_z_);
+  declareAndGet("mapping.backend.gnss_sigma_xy_min", backend_gnss_sigma_xy_min_);
+  declareAndGet("mapping.backend.gnss_min_status", backend_gnss_min_status_);
+  declareAndGet("mapping.backend.gnss_max_age", backend_gnss_max_age_);
+  declareAndGet("mapping.rebuild_after_loop", rebuild_after_loop_);
+  declareAndGet("mapping.rebuild_on_export", rebuild_on_export_);
+  declareAndGet("mapping.backend.use_gnss", backend_use_gnss_);
+  loadLoopParameters();
+  declareAndGet("mapping.backend.max_correction_xy", backend_max_correction_xy_);
+  declareAndGet("mapping.backend.max_correction_yaw", backend_max_correction_yaw_);
   if (backend == "shadow" || backend == "pose_graph")
   {
 #ifdef VINESLAM_WITH_GTSAM
@@ -588,11 +466,35 @@ void VineSLAMLocalization::loadParameters()
   {
     RCLCPP_ERROR(this->get_logger(), "Unknown mapping.backend '%s' (expected 'none', 'shadow' or 'pose_graph'), using 'none'", backend.c_str());
   }
+}
 
+void VineSLAMLocalization::loadLoopParameters()
+{
+  // Loop closures (v3 S7)
+  declareAndGet("loop.enabled", loop_enabled_);
+  declareAndGet("loop.search_radius", loop_search_radius_);
+  declareAndGet("loop.min_time_gap", loop_min_time_gap_);
+  declareAndGet("loop.history_keyframes", loop_history_keyframes_);
+  declareAndGet("loop.max_fitness", loop_max_fitness_);
+  declareAndGet("loop.reject_degenerate", loop_reject_degenerate_);
+  declareAndGet("loop.min_interval", loop_min_interval_);
+  declareAndGet("loop.sigma_rotation", loop_sigma_rotation_);
+  declareAndGet("loop.sigma_translation", loop_sigma_translation_);
+  declareAndGet("loop.refine", loop_refine_);
+  declareAndGet("loop.max_correction_base", loop_max_correction_base_);
+  declareAndGet("loop.max_correction_ratio", loop_max_correction_ratio_);
+  if (loop_enabled_)
+  {
+    RCLCPP_INFO(this->get_logger(), "loop.enabled: candidates within %.1f m and %.0f s older, submap +-%d keyframes, ICP fitness <= %.2f, degenerate registrations %s; requires mapping.backend shadow/pose_graph and scan_to_map", loop_search_radius_,
+                loop_min_time_gap_, loop_history_keyframes_, loop_max_fitness_, loop_reject_degenerate_ ? "rejected" : "accepted");
+  }
+}
+
+void VineSLAMLocalization::loadGroundParameters()
+{
   // Ground observation (G1): z, roll and pitch from the ground planes
   std::string ground_observation = "off";
-  this->declare_parameter("ground.observation", ground_observation);
-  this->get_parameter("ground.observation", ground_observation);
+  declareAndGet("ground.observation", ground_observation);
   if (ground_observation == "z")
   {
     ground_observation_ = GroundObservation::Z;
@@ -610,18 +512,12 @@ void VineSLAMLocalization::loadParameters()
   ground_config_.effective_features_ = lidar_config_.effective_features_;
   double ground_max_normal_angle = 0.349;
   int ground_min_correspondences = static_cast<int>(ground_config_.min_used_);
-  this->declare_parameter("ground.gain", ground_gain_);
-  this->get_parameter("ground.gain", ground_gain_);
-  this->declare_parameter("ground.iterations", ground_config_.iterations_);
-  this->get_parameter("ground.iterations", ground_config_.iterations_);
-  this->declare_parameter("ground.min_correspondences", ground_min_correspondences);
-  this->get_parameter("ground.min_correspondences", ground_min_correspondences);
-  this->declare_parameter("ground.max_correction_z", ground_config_.max_correction_z_);
-  this->get_parameter("ground.max_correction_z", ground_config_.max_correction_z_);
-  this->declare_parameter("ground.max_correction_tilt", ground_config_.max_correction_tilt_);
-  this->get_parameter("ground.max_correction_tilt", ground_config_.max_correction_tilt_);
-  this->declare_parameter("ground.max_normal_angle", ground_max_normal_angle);
-  this->get_parameter("ground.max_normal_angle", ground_max_normal_angle);
+  declareAndGet("ground.gain", ground_gain_);
+  declareAndGet("ground.iterations", ground_config_.iterations_);
+  declareAndGet("ground.min_correspondences", ground_min_correspondences);
+  declareAndGet("ground.max_correction_z", ground_config_.max_correction_z_);
+  declareAndGet("ground.max_correction_tilt", ground_config_.max_correction_tilt_);
+  declareAndGet("ground.max_normal_angle", ground_max_normal_angle);
   ground_config_.min_used_ = static_cast<size_t>(std::max(1, ground_min_correspondences));
   ground_config_.min_normal_z_ = static_cast<float>(std::cos(ground_max_normal_angle));
   ground_gain_ = std::clamp(ground_gain_, 0.0f, 1.0f);
@@ -634,64 +530,39 @@ void VineSLAMLocalization::loadParameters()
       RCLCPP_WARN(this->get_logger(), "ground.observation z_roll_pitch with motion_model.type 2d_imu_attitude: roll/pitch are reset to the IMU attitude at every prediction, only z has a lasting effect");
     }
   }
-  if (refinement_mode_ != RefinementMode::OFF)
-  {
-    RCLCPP_INFO(this->get_logger(), "refinement.mode: %s (%d iterations, max correction %.3f m / %.4f rad, degenerate above %.3f m)", refinement_mode.c_str(), refiner_config_.iterations_, refiner_config_.max_correction_xy_,
-                refiner_config_.max_correction_yaw_, refiner_config_.degeneracy_max_std_);
-  }
+}
 
-  // ========================================================================
-  // TopologicalMap Parameters
-  // ========================================================================
-  this->declare_parameter("topological_map.folder", std::string(""));
-  this->get_parameter("topological_map.folder", core_params_.topological_map_folder_);
-
-  this->declare_parameter("topological_map.dimensions.x", 50.0);
-  this->get_parameter("topological_map.dimensions.x", core_params_.topological_map_dim_x_);
-
-  this->declare_parameter("topological_map.dimensions.y", 50.0);
-  this->get_parameter("topological_map.dimensions.y", core_params_.topological_map_dim_y_);
-
-  this->declare_parameter("topological_map.dimensions.square_size", 5.0);
-  this->get_parameter("topological_map.dimensions.square_size", core_params_.topological_map_dim_square_size_);
-
-  this->declare_parameter("grid_map.origin.z", 0.0);
-  this->get_parameter("grid_map.origin.z", core_params_.gridmap_origin_z_);
-
-  this->declare_parameter("grid_map.height", 10.0);
-  this->get_parameter("grid_map.height", core_params_.gridmap_height_);
-
-  this->declare_parameter("grid_map.resolution", 10.0);
-  this->get_parameter("grid_map.resolution", core_params_.gridmap_resolution_);
+void VineSLAMLocalization::loadMapParameters()
+{
+  // Topological and grid maps
+  declareAndGet("topological_map.folder", core_params_.topological_map_folder_, std::string(""));
+  declareAndGet("topological_map.dimensions.x", core_params_.topological_map_dim_x_, 50.0);
+  declareAndGet("topological_map.dimensions.y", core_params_.topological_map_dim_y_, 50.0);
+  declareAndGet("topological_map.dimensions.square_size", core_params_.topological_map_dim_square_size_, 5.0);
+  declareAndGet("grid_map.origin.z", core_params_.gridmap_origin_z_, 0.0);
+  declareAndGet("grid_map.height", core_params_.gridmap_height_, 10.0);
+  declareAndGet("grid_map.resolution", core_params_.gridmap_resolution_, 10.0);
 
   core_params_.topological_map_input_file_ = core_params_.topological_map_folder_ + "map.xml";
   core_params_.map_output_folder_ = core_params_.topological_map_folder_ + "output_map/";
   core_params_.grid_map_files_folder_ = core_params_.topological_map_folder_ + "nodes/";
 
-  // ========================================================================
-  // Feature Mapper Configuration (for online mapping)
-  // ========================================================================
-  this->declare_parameter("mapping.enable_mapping", false);
-  this->get_parameter("mapping.enable_mapping", config_.enable_mapping_);
+  // SLAM or localization-only, and the initialisation of the localization-only mode
+  declareAndGet("mapping.enable_mapping", config_.enable_mapping_, false);
+  declareAndGet("localization.initialization_type", core_params_.initialization_type_, 0);
+}
 
-  // ========================================================================
-  // Localiation-only mode Configuration
-  // ========================================================================
-  this->declare_parameter("localization.initialization_type", 0);
-  this->get_parameter("localization.initialization_type", core_params_.initialization_type_);
-
-  // Frame IDs
+void VineSLAMLocalization::logParameters()
+{
   RCLCPP_INFO(this->get_logger(), "world_frame_id: %s", core_params_.world_frame_id_.c_str());
   RCLCPP_INFO(this->get_logger(), "base_frame_id: %s", core_params_.base_frame_id_.c_str());
   RCLCPP_INFO(this->get_logger(), "imu_frame_id: %s", core_params_.imu_frame_id_.c_str());
   RCLCPP_INFO(this->get_logger(), "gps_frame_id: %s", core_params_.gps_frame_id_.c_str());
 
-  // Particle Filter Configuration
   RCLCPP_INFO(this->get_logger(), "num_particles: %zu", pf_config_.num_particles_);
   RCLCPP_INFO(this->get_logger(), "min_translation_update: %f", pf_config_.min_translation_update_);
   RCLCPP_INFO(this->get_logger(), "min_rotation_update: %f", pf_config_.min_rotation_update_);
 
-  // Motion Model Noise Parameters
   RCLCPP_INFO(this->get_logger(), "motion_model.sigma_xx: %f", pf_config_.motion_2d_config_.sigma_xx_);
   RCLCPP_INFO(this->get_logger(), "motion_model.sigma_yy: %f", pf_config_.motion_2d_config_.sigma_yy_);
   RCLCPP_INFO(this->get_logger(), "motion_model.sigma_zz: %f", pf_config_.motion_2d_config_.sigma_zz_);
@@ -701,7 +572,6 @@ void VineSLAMLocalization::loadParameters()
   RCLCPP_INFO(this->get_logger(), "motion_model.sigma_roll: %f", pf_config_.motion_2d_config_.sigma_roll_);
   RCLCPP_INFO(this->get_logger(), "motion_model.sigma_pitch: %f", pf_config_.motion_2d_config_.sigma_pitch_);
 
-  // GNSS Configuration
   RCLCPP_INFO(this->get_logger(), "gnss.datum_latitude: %f", gnss_config_.datum_latitude_);
   RCLCPP_INFO(this->get_logger(), "gnss.datum_longitude: %f", gnss_config_.datum_longitude_);
   RCLCPP_INFO(this->get_logger(), "gnss.datum_altitude: %f", gnss_config_.datum_altitude_);
@@ -709,17 +579,11 @@ void VineSLAMLocalization::loadParameters()
   RCLCPP_INFO(this->get_logger(), "gnss.use_heading: %s", gnss_config_.use_heading_ ? "true" : "false");
   RCLCPP_INFO(this->get_logger(), "gnss.heading_offset: %f", gnss_config_.heading_offset_);
 
-  // IMU Configuration
   RCLCPP_INFO(this->get_logger(), "imu.use_gyro: %s", imu_config_.use_gyro_ ? "true" : "false");
   RCLCPP_INFO(this->get_logger(), "imu.use_imu: %s", imu_config_.use_imu_ ? "true" : "false");
 
-  // LiDAR Measurement Model Configuration
   RCLCPP_INFO(this->get_logger(), "lidar.use_lidar: %s", lidar_config_.use_lidar_ ? "true" : "false");
-  lidar_config_.use_ground_plane_ = lidar_config_.use_lidar_;
-  lidar_config_.use_corners_ = lidar_config_.use_lidar_;
-  lidar_config_.use_planars_ = lidar_config_.use_lidar_;
 
-  // Topological Map Parameters
   RCLCPP_INFO(this->get_logger(), "topological_map.folder: %s", core_params_.topological_map_folder_.c_str());
   RCLCPP_INFO(this->get_logger(), "topological_map.dimensions.x: %f", core_params_.topological_map_dim_x_);
   RCLCPP_INFO(this->get_logger(), "topological_map.dimensions.y: %f", core_params_.topological_map_dim_y_);
@@ -728,15 +592,11 @@ void VineSLAMLocalization::loadParameters()
   RCLCPP_INFO(this->get_logger(), "grid_map.height: %f", core_params_.gridmap_height_);
   RCLCPP_INFO(this->get_logger(), "grid_map.resolution: %f", core_params_.gridmap_resolution_);
 
-  // Derived paths
   RCLCPP_INFO(this->get_logger(), "topological_map.input_file: %s", core_params_.topological_map_input_file_.c_str());
   RCLCPP_INFO(this->get_logger(), "map.output_folder: %s", core_params_.map_output_folder_.c_str());
   RCLCPP_INFO(this->get_logger(), "grid_map.files_folder: %s", core_params_.grid_map_files_folder_.c_str());
 
-  // Feature Mapper Configuration
   RCLCPP_INFO(this->get_logger(), "mapping.enable_mapping: %s", config_.enable_mapping_ ? "true" : "false");
-
-  // Localization-only Mode Configuration
   RCLCPP_INFO(this->get_logger(), "localization.initialization_type: %d", core_params_.initialization_type_);
 }
 

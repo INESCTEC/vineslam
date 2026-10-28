@@ -568,6 +568,42 @@ private:
   void loadParameters();
 
   /**
+   * @brief Parameters of one module each, called by loadParameters() in this order
+   *
+   * The order matters: scan_to_map reads lidar.sync_features and the keyframes, the back-end the
+   * keyframes, the refinement and the ground observation the LiDAR robust cost.
+   */
+  void loadFrameParameters();
+  void loadParticleFilterParameters();
+  void loadGnssParameters();
+  void loadImuParameters();
+  void loadLidarParameters();
+  void loadRefinementParameters();
+  void loadKeyframeParameters();
+  void loadScanToMapParameters();
+  void loadBackendParameters();
+  void loadLoopParameters();
+  void loadGroundParameters();
+  void loadMapParameters();
+  void logParameters();
+
+  /** @brief Declares a parameter with the current `value` as default and reads it back into `value` */
+  template <typename T>
+  void declareAndGet(const std::string& name, T& value)
+  {
+    this->declare_parameter(name, value);
+    this->get_parameter(name, value);
+  }
+
+  /** @brief Declares a parameter with `default_value` and reads it into `value` */
+  template <typename T, typename D>
+  void declareAndGet(const std::string& name, T& value, const D& default_value)
+  {
+    this->declare_parameter(name, default_value);
+    this->get_parameter(name, value);
+  }
+
+  /**
    * @brief Initialize TF2 infrastructure
    *
    * Creates TF2 buffer, listener, and broadcaster for coordinate frame management.
