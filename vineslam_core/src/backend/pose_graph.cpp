@@ -52,6 +52,7 @@ struct PoseGraph::Impl
   std::vector<Pose> pf_poses_;
   Pose edge_reference_;  ///< Start of the next PF edge
   std::vector<GnssFactorInfo> gnss_;
+  std::vector<LoopFactorInfo> loops_;
   PoseGraphStats stats_;
 
   explicit Impl(const PoseGraphConfig& config) : config_(config), isam_(gtsam::ISAM2Params())
@@ -123,6 +124,18 @@ void PoseGraph::addGnss(size_t id, const Eigen::Vector3d& position, double sigma
   ++m.stats_.gnss_factors_;
 }
 
+void PoseGraph::addLoop(size_t from, size_t to, const Pose& relative, double variance)
+{
+  auto& m = *impl_;
+  if (from >= m.pf_poses_.size() || to >= m.pf_poses_.size() || from == to)
+  {
+    throw std::invalid_argument("PoseGraph::addLoop: unknown keyframe");
+  }
+  m.pending_factors_.emplace_shared<gtsam::BetweenFactor<gtsam::Pose3>>(key(from), key(to), toGtsam(relative), gtsam::noiseModel::Isotropic::Variance(6, variance));
+  m.loops_.push_back({ from, to });
+  ++m.stats_.loop_factors_;
+}
+
 void PoseGraph::setEdgeReference(const Pose& pose)
 {
   impl_->edge_reference_ = pose;
@@ -173,6 +186,11 @@ std::vector<Pose> PoseGraph::estimates() const
 const std::vector<GnssFactorInfo>& PoseGraph::gnssFactors() const
 {
   return impl_->gnss_;
+}
+
+const std::vector<LoopFactorInfo>& PoseGraph::loopFactors() const
+{
+  return impl_->loops_;
 }
 
 const PoseGraphStats& PoseGraph::getStats() const

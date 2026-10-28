@@ -2,8 +2,8 @@
  * @file keyframe_cloud_store.cpp
  * @brief Keyframe scans per topological node (see keyframe_cloud_store.h)
  *
- * File format (little endian): "VSKFCLD1", uint32 keyframes; per keyframe: uint64 id, then the
- * lego corners and surfaces (uint32 n, n x 3 float), the corners and planars (uint32 n, n x
+ * File format (little endian): "VSKFCLD2", uint32 keyframes; per keyframe: uint64 id, then the
+ * lego corners, surfaces and outliers (uint32 n, n x 3 float), the corners and planars (uint32 n, n x
  * {x, y, z, intensity float, which_plane int32, id int32}) and the ground points (uint32 n,
  * n x {x, y, z, intensity float}).
  */
@@ -21,7 +21,7 @@ namespace vineslam_core
 namespace
 {
 
-constexpr char MAGIC[8] = { 'V', 'S', 'K', 'F', 'C', 'L', 'D', '1' };
+constexpr char MAGIC[8] = { 'V', 'S', 'K', 'F', 'C', 'L', 'D', '2' };
 
 template <typename T>
 void put(std::ofstream& out, const T& v)
@@ -235,6 +235,7 @@ void KeyframeCloudStore::writeFile(const std::string& path, const std::vector<Ke
     put(out, static_cast<uint64_t>(c.id_));
     putVectors(out, c.lego_corners_);
     putVectors(out, c.lego_surfaces_);
+    putVectors(out, c.lego_outliers_);
     putFeatures(out, c.corners_);
     putFeatures(out, c.planars_);
     put(out, static_cast<uint32_t>(c.ground_.size()));
@@ -264,7 +265,7 @@ bool KeyframeCloudStore::readFile(const std::string& path, std::vector<KeyframeC
   {
     uint64_t id = 0;
     uint32_t ng = 0;
-    if (!get(in, id) || !getVectors(in, c.lego_corners_) || !getVectors(in, c.lego_surfaces_) || !getFeatures(in, c.corners_) || !getFeatures(in, c.planars_) || !get(in, ng))
+    if (!get(in, id) || !getVectors(in, c.lego_corners_) || !getVectors(in, c.lego_surfaces_) || !getVectors(in, c.lego_outliers_) || !getFeatures(in, c.corners_) || !getFeatures(in, c.planars_) || !get(in, ng))
     {
       return false;
     }

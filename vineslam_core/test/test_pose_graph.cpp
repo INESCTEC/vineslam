@@ -128,6 +128,55 @@ TEST(PoseGraph, EdgeReferenceAvoidsDoubleCounting)
   EXPECT_NEAR(k2.y_ - k1.y_, 0.0f, 1e-3f) << "the 0.5 m correction must not enter the edge";
 }
 
+TEST(PoseGraph, LoopClosurePullsADriftingChainBack)
+{
+  // Out along x and back 2 m to the side; the PF yaw drifts 0.2 deg per keyframe, so the way back
+  // ends far from the start. A loop between the last and the first keyframe (true relative pose)
+  // brings the end back.
+  PoseGraph graph;
+  std::vector<Pose> truth;
+  for (int i = 0; i < 40; ++i)
+  {
+    truth.emplace_back(0.5f * static_cast<float>(i), 0.0f, 0.0f, 0.0f, 0.0f, 0.0f);
+  }
+  for (int i = 0; i < 40; ++i)
+  {
+    truth.emplace_back(19.5f - 0.5f * static_cast<float>(i), 2.0f, 0.0f, 0.0f, 0.0f, static_cast<float>(M_PI));
+  }
+  Pose pf = truth[0];
+  float drift = 0.0f;
+  for (size_t i = 0; i < truth.size(); ++i)
+  {
+    if (i > 0)
+    {
+      // PF increment = true increment rotated by the accumulated yaw drift
+      const float dxw = truth[i].x_ - truth[i - 1].x_, dyw = truth[i].y_ - truth[i - 1].y_;
+      drift += 0.2f * DEG;
+      pf.x_ += std::cos(drift) * dxw - std::sin(drift) * dyw;
+      pf.y_ += std::sin(drift) * dxw + std::cos(drift) * dyw;
+      pf.Y_ = truth[i].Y_ + drift;
+    }
+    graph.addKeyframe(i, pf);
+    graph.update();
+  }
+  const size_t last = truth.size() - 1;
+  const float before = std::hypot(graph.estimate(last).x_ - truth[last].x_, graph.estimate(last).y_ - truth[last].y_);
+  // True pose of the last keyframe relative to the first
+  const Pose& a = truth[0];
+  const Pose& b = truth[last];
+  const float c = std::cos(a.Y_), s = std::sin(a.Y_);
+  const Pose relative(c * (b.x_ - a.x_) + s * (b.y_ - a.y_), -s * (b.x_ - a.x_) + c * (b.y_ - a.y_), 0.0f, 0.0f, 0.0f, b.Y_ - a.Y_);
+  graph.addLoop(0, last, relative, 1e-4);
+  graph.update();
+  graph.update();
+  const float after = std::hypot(graph.estimate(last).x_ - truth[last].x_, graph.estimate(last).y_ - truth[last].y_);
+  EXPECT_GT(before, 1.0f) << "the drift should be visible before the loop";
+  EXPECT_LT(after, 0.1f);
+  ASSERT_EQ(graph.loopFactors().size(), 1u);
+  EXPECT_EQ(graph.getStats().loop_factors_, 1u);
+  EXPECT_THROW(graph.addLoop(0, 1000, relative, 1e-4), std::invalid_argument);
+}
+
 TEST(PoseGraph, KeyframeIdsMustBeConsecutive)
 {
   PoseGraph graph;

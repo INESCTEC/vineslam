@@ -138,7 +138,7 @@ Multi-sensor particle filter localization with topological mapping.
 | `/vineslam/scan_to_map/pose` | [geometry_msgs/PoseStamped](https://docs.ros2.org/humble/api/geometry_msgs/msg/PoseStamped.html) | Only with `scan_to_map.mode` `diagnostics`: pose optimised by the LeGO-LOAM scan-to-map step from the dominant particle cluster (not used by the filter) |
 | `/vineslam/scan_to_map/map` | [sensor_msgs/PointCloud2](https://docs.ros2.org/humble/api/sensor_msgs/msg/PointCloud2.html) | Only with `scan_to_map.publish_map`: the optimiser's local map (transient local) |
 | `/vineslam/scan_to_map/map_released` | [sensor_msgs/PointCloud2](https://docs.ros2.org/humble/api/sensor_msgs/msg/PointCloud2.html) | Only with `scan_to_map.publish_map`: keyframe clouds of each topological node when it is released (once per release) |
-| `/vineslam/graph/markers` | [visualization_msgs/MarkerArray](https://docs.ros2.org/humble/api/visualization_msgs/msg/MarkerArray.html) | Only with `mapping.backend` `shadow` or `pose_graph`: graph nodes (coloured by the correction to the PF pose), PF edges, corrections, GNSS fixes, links and 2σ discs (transient local) |
+| `/vineslam/graph/markers` | [visualization_msgs/MarkerArray](https://docs.ros2.org/humble/api/visualization_msgs/msg/MarkerArray.html) | Only with `mapping.backend` `shadow` or `pose_graph`: graph nodes (coloured by the correction to the PF pose), PF edges, corrections, GNSS fixes, links and 2σ discs, loop closures (`loops` green, latest rejected attempts `loops_rejected` red) (transient local) |
 | `/vineslam/graph/path` | [nav_msgs/Path](https://docs.ros2.org/humble/api/nav_msgs/msg/Path.html) | Only with `mapping.backend` `shadow` or `pose_graph`: optimised keyframe poses (transient local) |
 | `/vineslam/graph/pf_path` | [nav_msgs/Path](https://docs.ros2.org/humble/api/nav_msgs/msg/Path.html) | Only with `mapping.backend` `shadow` or `pose_graph`: PF keyframe poses (transient local) |
 
@@ -306,6 +306,16 @@ Multi-sensor particle filter localization with topological mapping.
 | `mapping.backend.gnss_max_age` | double | `0.15` | Maximum time between the last fix and the keyframe [s] |
 | `mapping.backend.gnss_lever_arm` | double[3] | `[0, 0, 0]` | Antenna position in the robot frame [m] |
 | `mapping.backend.gnss_huber_k` | double | `1.345` | Huber threshold of the GNSS factors, in sigmas |
+| `mapping.backend.use_gnss` | bool | `true` | GNSS factors in the pose graph; `false` for a LiDAR-only graph (odometry, attitude and loop factors), as LeGO-LOAM |
+| `loop.enabled` | bool | `false` | v3 S7, requires `mapping.backend` `shadow`/`pose_graph` and `scan_to_map`: at every keyframe the closest keyframe within `loop.search_radius` and `loop.min_time_gap` older is a loop candidate; the newest keyframe's scan is registered against the candidate ± `loop.history_keyframes` (corners and surfaces, no outliers; point-to-point ICP as LeGO-LOAM) and a loop factor (variance = ICP fitness) is added if the fitness is ≤ `loop.max_fitness` and the correction is plausible. With `pose_graph` the particles then take the whole correction at once. `loops` under `graph` in `/vineslam/localization/stats`; `loops` / `loops_rejected` in `/vineslam/graph/markers` |
+| `loop.search_radius` | double | `7.0` | [m] |
+| `loop.min_time_gap` | double | `30.0` | [s] |
+| `loop.history_keyframes` | int | `25` | Keyframes on each side of the candidate in the history submap |
+| `loop.max_fitness` | double | `0.3` | Mean squared distance of the scan points to the submap after the registration [m²] (LeGO-LOAM) |
+| `loop.reject_degenerate` | bool | `false` | Also refine with the scan-to-map optimiser and reject registrations degenerate in some direction; with LeGO-LOAM's threshold it rejects most good loops between vine rows, so off |
+| `loop.refine` | bool | `false` | Use the scan-to-map optimiser's refinement of the ICP result as the loop pose (off = LeGO-LOAM: the ICP result) |
+| `loop.max_correction_base` / `loop.max_correction_ratio` | double | `0.5` / `0.02` | Plausibility (not in LeGO-LOAM): the loop's correction of the newest keyframe must stay below base + ratio × path travelled since the candidate [m]; rejects registrations locked onto a neighbouring row. Ratio 0 disables it |
+| `loop.min_interval` | double | `1.0` | Between attempts [s] |
 | `topological_map.folder` | string | `""` | Directory for map storage — must be set explicitly (no in-code default) |
 | `topological_map.dimensions.x` | double | `50.0` | Map size in x (meters) |
 | `topological_map.dimensions.y` | double | `50.0` | Map size in y (meters) |

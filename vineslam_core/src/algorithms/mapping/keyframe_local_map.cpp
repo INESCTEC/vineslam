@@ -105,6 +105,13 @@ void KeyframeLocalMap::build(const std::vector<Source>& keyframes)
     {
       surfaces.push_back(k.pose_ * p);
     }
+    if (k.outliers_)
+    {
+      for (const auto& p : *k.outliers_)
+      {
+        surfaces.push_back(k.pose_ * p);
+      }
+    }
   }
   corner_tree_.build(voxelCentroids(corners, config_.corner_leaf_));
   surface_tree_.build(voxelCentroids(surfaces, config_.surface_leaf_));

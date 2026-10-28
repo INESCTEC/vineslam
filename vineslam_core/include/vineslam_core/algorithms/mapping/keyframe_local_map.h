@@ -92,6 +92,7 @@ public:
     Eigen::Isometry3f pose_;
     const std::vector<Eigen::Vector3f>* corners_;
     const std::vector<Eigen::Vector3f>* surfaces_;
+    const std::vector<Eigen::Vector3f>* outliers_ = nullptr;  ///< Added to the surfaces (LeGO-LOAM), may be null
   };
 
   /** @brief Rebuilds the map from the given keyframes instead of the internal window */

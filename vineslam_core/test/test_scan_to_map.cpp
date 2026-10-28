@@ -1,6 +1,7 @@
 #include <gtest/gtest.h>
 
 #include <vineslam_core/algorithms/localization/scan_to_map_optimizer.h>
+#include <vineslam_core/algorithms/mapping/icp.h>
 #include <vineslam_core/algorithms/mapping/keyframe_local_map.h>
 
 #include <cmath>
@@ -181,6 +182,61 @@ TEST(ScanToMap, CorridorAlongXIsDegenerate)
   EXPECT_NEAR(err.y(), 0.0f, 0.01f);
   EXPECT_NEAR(err.z(), 0.0f, 0.01f);
   EXPECT_LT(std::abs(Eigen::AngleAxisf(truth.linear().transpose() * r.pose_.linear()).angle()), 0.1f * DEG);
+}
+
+// Floor and boxes at random places (no symmetry), as the history submap of a loop closure
+std::vector<Eigen::Vector3f> clutteredScene()
+{
+  std::mt19937 rng(11);
+  std::uniform_real_distribution<float> u(-15.0f, 15.0f), size(0.5f, 2.0f);
+  std::vector<Eigen::Vector3f> points;
+  for (float x = -15.0f; x <= 15.0f; x += 0.3f)
+  {
+    for (float y = -15.0f; y <= 15.0f; y += 0.3f)
+    {
+      points.emplace_back(x, y, -1.0f);
+    }
+  }
+  for (int b = 0; b < 25; ++b)
+  {
+    const float cx = u(rng), cy = u(rng), sx = size(rng), sy = size(rng), h = size(rng);
+    for (float z = -1.0f; z <= -1.0f + h; z += 0.1f)
+    {
+      for (float t = 0.0f; t <= 1.0f; t += 0.05f)
+      {
+        points.emplace_back(cx - sx / 2 + t * sx, cy - sy / 2, z);
+        points.emplace_back(cx - sx / 2 + t * sx, cy + sy / 2, z);
+        points.emplace_back(cx - sx / 2, cy - sy / 2 + t * sy, z);
+        points.emplace_back(cx + sx / 2, cy - sy / 2 + t * sy, z);
+      }
+    }
+  }
+  return points;
+}
+
+TEST(Icp, RecoversMetresOfDrift)
+{
+  // Loop closure case: the latest keyframe's scan (points within 10 m of the robot) lies inside the
+  // history submap but is off by 1.5 m / 0.5 m / 5 deg
+  const std::vector<Eigen::Vector3f> target_points = voxelCentroids(clutteredScene(), 0.2f);
+  KdTree3 target;
+  target.build(target_points);
+  const Eigen::Isometry3f offset = pose(1.5f, 0.5f, 0.0f, 0.0f, 0.0f, 5.0f * DEG);
+  std::vector<Eigen::Vector3f> source;
+  for (size_t i = 0; i < target_points.size(); i += 2)
+  {
+    if (target_points[i].head<2>().norm() < 10.0f)
+    {
+      source.push_back(offset.inverse() * target_points[i]);
+    }
+  }
+  const IcpResult r = icpPointToPoint(source, target, IcpConfig());
+  EXPECT_TRUE(r.converged_);
+  const Eigen::Isometry3f err = offset.inverse() * r.transform_;
+  EXPECT_LT(err.translation().norm(), 0.05f);
+  EXPECT_LT(Eigen::AngleAxisf(err.linear()).angle(), 0.3f * DEG);
+  EXPECT_LT(r.fitness_, 0.01f) << "LeGO-LOAM accepts below 0.3";
+  EXPECT_GT(icpFitness(source, target, Eigen::Isometry3f::Identity()), 0.05f) << "before the alignment";
 }
 
 TEST(KeyframeLocalMap, KeepsTheLatestKeyframes)

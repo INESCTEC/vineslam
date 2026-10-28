@@ -7,7 +7,8 @@
  *  - particle filter edges between consecutive keyframes (relative pose of the PF estimates), with
  *    a diagonal noise growing with the distance travelled;
  *  - attitude: gravity direction in the body frame from the IMU (roll/pitch only);
- *  - GNSS: antenna position in the map frame (ENU), with lever arm and Huber kernel.
+ *  - GNSS: antenna position in the map frame (ENU), with lever arm and Huber kernel;
+ *  - loop closures: relative pose between two keyframes from a scan registration (v3 S7).
  *
  * Only built with GTSAM (CMake option VINESLAM_WITH_GTSAM). The header has no GTSAM types, so
  * callers only need the definition to link it.
@@ -55,6 +56,7 @@ struct PoseGraphStats
   size_t pf_edges_ = 0;
   size_t attitude_factors_ = 0;
   size_t gnss_factors_ = 0;
+  size_t loop_factors_ = 0;
   float last_update_ms_ = 0.0f;
   float error_ = 0.0f;  ///< Total (whitened, robust) error of the graph after the last update
 };
@@ -66,6 +68,13 @@ struct GnssFactorInfo
   Eigen::Vector3d position_ = Eigen::Vector3d::Zero();  ///< Antenna position, map frame [m]
   double sigma_xy_ = 0.0;
   double sigma_z_ = 0.0;
+};
+
+/** @brief A loop closure factor, for visualisation */
+struct LoopFactorInfo
+{
+  size_t from_ = 0;  ///< Older keyframe
+  size_t to_ = 0;    ///< Newer keyframe
 };
 
 /**
@@ -96,6 +105,13 @@ public:
   void addGnss(size_t id, const Eigen::Vector3d& position, double sigma_xy, double sigma_z);
 
   /**
+   * @brief Loop closure: pose of keyframe `to` relative to keyframe `from` (T_from^-1 T_to)
+   * @param variance Variance of every component (rotation [rad^2] and translation [m^2]), as
+   *        LeGO-LOAM, which uses its ICP fitness score
+   */
+  void addLoop(size_t from, size_t to, const Pose& relative, double variance);
+
+  /**
    * @brief Pose the next PF edge starts from (default: the PF pose of the last keyframe)
    *
    * After the particles are re-anchored by the graph correction, the next keyframe's PF pose is
@@ -116,6 +132,7 @@ public:
   std::vector<Pose> estimates() const;
 
   const std::vector<GnssFactorInfo>& gnssFactors() const;
+  const std::vector<LoopFactorInfo>& loopFactors() const;
 
   const PoseGraphStats& getStats() const;
 

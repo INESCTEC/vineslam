@@ -4,7 +4,7 @@ Panels:
     Name: Displays
     Property Tree Widget:
       Expanded: ~
-      Splitter Ratio: 0.3403416574001312
+      Splitter Ratio: 0.4980289041996002
     Tree Height: 460
   - Class: rviz_common/Views
     Expanded:
@@ -54,8 +54,8 @@ Visualization Manager:
     - Alpha: 1
       Autocompute Intensity Bounds: true
       Autocompute Value Bounds:
-        Max Value: 3
-        Min Value: -1
+        Max Value: 12.365138053894043
+        Min Value: -5.751763820648193
         Value: true
       Axis: Z
       Channel Name: intensity
@@ -124,8 +124,8 @@ Visualization Manager:
         - Alpha: 0.6000000238418579
           Autocompute Intensity Bounds: true
           Autocompute Value Bounds:
-            Max Value: 0.8609160780906677
-            Min Value: -0.5581408739089966
+            Max Value: 2.0580365657806396
+            Min Value: -2.5917458534240723
             Value: true
           Axis: Z
           Channel Name: intensity
@@ -158,8 +158,8 @@ Visualization Manager:
         - Alpha: 1
           Autocompute Intensity Bounds: true
           Autocompute Value Bounds:
-            Max Value: 3.282771587371826
-            Min Value: -0.20594018697738647
+            Max Value: 5.333388805389404
+            Min Value: -1.2595021724700928
             Value: true
           Axis: Z
           Channel Name: intensity
@@ -496,7 +496,7 @@ Visualization Manager:
           Axes Radius: 0.07999999821186066
           Class: rviz_default_plugins/PoseArray
           Color: 255; 170; 0
-          Enabled: true
+          Enabled: false
           Head Length: 0.07000000029802322
           Head Radius: 0.029999999329447746
           Name: Keyframes
@@ -510,7 +510,7 @@ Visualization Manager:
             History Policy: Keep Last
             Reliability Policy: Reliable
             Value: /vineslam/keyframes
-          Value: true
+          Value: false
         - Class: rviz_default_plugins/MarkerArray
           Enabled: true
           Name: Graph (nodes, edges, GNSS, corrections)
@@ -604,16 +604,16 @@ Visualization Manager:
   Views:
     Current:
       Class: rviz_default_plugins/Orbit
-      Distance: 42.73438262939453
+      Distance: 74.6054916381836
       Enable Stereo Rendering:
         Stereo Eye Separation: 0.05999999865889549
         Stereo Focal Distance: 1
         Swap Stereo Eyes: false
         Value: false
       Focal Point:
-        X: 4.922691822052002
-        Y: -1.8600075244903564
-        Z: -0.002197535242885351
+        X: 0.02860952913761139
+        Y: 0.6679289937019348
+        Z: 0.0031133373267948627
       Focal Shape Fixed Size: true
       Focal Shape Size: 0.05000000074505806
       Invert Z Axis: false
@@ -622,7 +622,7 @@ Visualization Manager:
       Pitch: 1.5697963237762451
       Target Frame: base_link
       Value: Orbit (rviz)
-      Yaw: 4.735011100769043
+      Yaw: 6.1550116539001465
     Saved: ~
 Window Geometry:
   Displays:

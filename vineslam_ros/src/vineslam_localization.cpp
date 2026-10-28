@@ -500,6 +500,34 @@ void VineSLAMLocalization::loadParameters()
   this->get_parameter("mapping.backend.gnss_min_status", backend_gnss_min_status_);
   this->declare_parameter("mapping.backend.gnss_max_age", backend_gnss_max_age_);
   this->get_parameter("mapping.backend.gnss_max_age", backend_gnss_max_age_);
+  this->declare_parameter("mapping.backend.use_gnss", backend_use_gnss_);
+  this->get_parameter("mapping.backend.use_gnss", backend_use_gnss_);
+  // Loop closures (v3 S7)
+  this->declare_parameter("loop.enabled", loop_enabled_);
+  this->get_parameter("loop.enabled", loop_enabled_);
+  this->declare_parameter("loop.search_radius", loop_search_radius_);
+  this->get_parameter("loop.search_radius", loop_search_radius_);
+  this->declare_parameter("loop.min_time_gap", loop_min_time_gap_);
+  this->get_parameter("loop.min_time_gap", loop_min_time_gap_);
+  this->declare_parameter("loop.history_keyframes", loop_history_keyframes_);
+  this->get_parameter("loop.history_keyframes", loop_history_keyframes_);
+  this->declare_parameter("loop.max_fitness", loop_max_fitness_);
+  this->get_parameter("loop.max_fitness", loop_max_fitness_);
+  this->declare_parameter("loop.reject_degenerate", loop_reject_degenerate_);
+  this->get_parameter("loop.reject_degenerate", loop_reject_degenerate_);
+  this->declare_parameter("loop.min_interval", loop_min_interval_);
+  this->get_parameter("loop.min_interval", loop_min_interval_);
+  this->declare_parameter("loop.refine", loop_refine_);
+  this->get_parameter("loop.refine", loop_refine_);
+  this->declare_parameter("loop.max_correction_base", loop_max_correction_base_);
+  this->get_parameter("loop.max_correction_base", loop_max_correction_base_);
+  this->declare_parameter("loop.max_correction_ratio", loop_max_correction_ratio_);
+  this->get_parameter("loop.max_correction_ratio", loop_max_correction_ratio_);
+  if (loop_enabled_)
+  {
+    RCLCPP_INFO(this->get_logger(), "loop.enabled: candidates within %.1f m and %.0f s older, submap +-%d keyframes, ICP fitness <= %.2f, degenerate registrations %s; requires mapping.backend shadow/pose_graph and scan_to_map", loop_search_radius_,
+                loop_min_time_gap_, loop_history_keyframes_, loop_max_fitness_, loop_reject_degenerate_ ? "rejected" : "accepted");
+  }
   this->declare_parameter("mapping.backend.max_correction_xy", backend_max_correction_xy_);
   this->get_parameter("mapping.backend.max_correction_xy", backend_max_correction_xy_);
   this->declare_parameter("mapping.backend.max_correction_yaw", backend_max_correction_yaw_);
@@ -1814,7 +1842,7 @@ bool VineSLAMLocalization::maybeCreateKeyframe(const rclcpp::Time& timestamp, bo
   clouds.id_ = id;
   if (scan_to_map_)
   {
-    scanToMapClouds(clouds.lego_corners_, clouds.lego_surfaces_);
+    scanToMapClouds(clouds.lego_corners_, clouds.lego_surfaces_, clouds.lego_outliers_);
   }
   clouds.corners_ = latest_corners_;
   clouds.planars_ = latest_planars_;
@@ -1864,11 +1892,19 @@ void VineSLAMLocalization::addKeyframeToGraph(const rclcpp::Time& timestamp)
   // IMU attitude differs from it by its mounting error (~0.2 deg on greenhouse dataset), which tilts the
   // relative translations of the chain (z drift) and leaks into yaw
   pose_graph_->addAttitude(keyframe.id_, keyframe.pose_.R_, keyframe.pose_.P_);
-  if (last_gnss_fix_.stamp_ > 0.0 && std::abs(last_gnss_fix_.stamp_ - timestamp.seconds()) <= backend_gnss_max_age_ && last_gnss_fix_.status_ >= backend_gnss_min_status_)
+  if (backend_use_gnss_ && last_gnss_fix_.stamp_ > 0.0 && std::abs(last_gnss_fix_.stamp_ - timestamp.seconds()) <= backend_gnss_max_age_ && last_gnss_fix_.status_ >= backend_gnss_min_status_)
   {
     pose_graph_->addGnss(keyframe.id_, last_gnss_fix_.position_, std::max(last_gnss_fix_.sigma_xy_, backend_gnss_sigma_xy_min_), backend_gnss_sigma_z_);
   }
+  const bool loop_closed = loop_enabled_ && scan_to_map_ && tryLoopClosure(timestamp);
   pose_graph_->update();
+  if (loop_closed)
+  {
+    for (int k = 0; k < 4; ++k)  // LeGO-LOAM: a few more iterations after a loop closure
+    {
+      pose_graph_->update();
+    }
+  }
 
   // Re-anchoring (mapping.backend pose_graph): the particles follow the optimised pose of this
   // keyframe, capped per keyframe so that the published pose does not jump (the rest follows at
@@ -1879,7 +1915,12 @@ void VineSLAMLocalization::addKeyframeToGraph(const rclcpp::Time& timestamp)
     const vineslam_core::Pose& pf = keyframe.pose_;
     double dx = optimised.x_ - pf.x_, dy = optimised.y_ - pf.y_, dz = optimised.z_ - pf.z_;
     double dyaw = std::remainder(optimised.Y_ - pf.Y_, 2.0 * M_PI);
-    const double f = std::min({ 1.0, backend_max_correction_xy_ / std::max(1e-9, std::hypot(dx, dy)), backend_max_correction_yaw_ / std::max(1e-9, std::abs(dyaw)) });
+    // After a loop closure the whole correction is applied at once (LeGO-LOAM jumps to the corrected pose)
+    const double f = loop_closed ? 1.0 : std::min({ 1.0, backend_max_correction_xy_ / std::max(1e-9, std::hypot(dx, dy)), backend_max_correction_yaw_ / std::max(1e-9, std::abs(dyaw)) });
+    if (loop_closed)
+    {
+      loop_last_correction_ = std::hypot(dx, dy);
+    }
     backend_corrections_limited_ += f < 1.0 ? 1 : 0;
     dx *= f;
     dy *= f;
@@ -1895,7 +1936,8 @@ void VineSLAMLocalization::addKeyframeToGraph(const rclcpp::Time& timestamp)
     ++backend_corrections_;
     backend_last_correction_xy_ = std::hypot(dx, dy);
     backend_last_correction_yaw_ = dyaw;
-  }  // The maps use the optimised keyframe poses (v3 S5): the local map is rebuilt with them
+  }
+  // The maps use the optimised keyframe poses (v3 S5): the local map is rebuilt with them
   if (backend_feedback_)
   {
     const std::vector<vineslam_core::Pose> estimates = pose_graph_->estimates();
@@ -1909,6 +1951,142 @@ void VineSLAMLocalization::addKeyframeToGraph(const rclcpp::Time& timestamp)
   publishGraph(timestamp);
 #else
   (void)timestamp;
+#endif
+}
+
+bool VineSLAMLocalization::tryLoopClosure(const rclcpp::Time& timestamp)
+{
+#ifdef VINESLAM_WITH_GTSAM
+  if (!keyframe_clouds_ || keyframes_.size() < 2 || (loop_last_attempt_ >= 0.0 && timestamp.seconds() - loop_last_attempt_ < loop_min_interval_))
+  {
+    return false;
+  }
+  const vineslam_core::Keyframe& latest = keyframes_.back();
+  const vineslam_core::KeyframeClouds* scan = keyframe_clouds_->find(latest.node_, latest.id_);
+  if (!scan)
+  {
+    return false;
+  }
+  // Candidate (LeGO-LOAM): the closest keyframe within the search radius, old enough
+  size_t candidate = latest.id_;
+  double best = loop_search_radius_;
+  for (const auto& k : keyframes_.all())
+  {
+    if (latest.stamp_ - k.stamp_ < loop_min_time_gap_)
+    {
+      break;  // keyframes are in time order
+    }
+    const double d = std::sqrt(std::pow(k.map_pose_.x_ - latest.map_pose_.x_, 2.0) + std::pow(k.map_pose_.y_ - latest.map_pose_.y_, 2.0) + std::pow(k.map_pose_.z_ - latest.map_pose_.z_, 2.0));
+    if (d < best)
+    {
+      best = d;
+      candidate = k.id_;
+    }
+  }
+  if (candidate == latest.id_)
+  {
+    return false;
+  }
+  loop_last_attempt_ = timestamp.seconds();
+  ++loop_attempts_;
+
+  // History submap (LeGO-LOAM): corners and surfaces (no outliers) of the candidate +- the history
+  // keyframes at their current poses, voxel 0.4 m; the newest keyframe's corners and surfaces
+  std::vector<Eigen::Vector3f> history;
+  const size_t first = candidate > static_cast<size_t>(loop_history_keyframes_) ? candidate - static_cast<size_t>(loop_history_keyframes_) : 0;
+  const size_t last = std::min(keyframes_.size() - 2, candidate + static_cast<size_t>(loop_history_keyframes_));
+  std::vector<vineslam_core::KeyframeLocalMap::Source> sources;
+  for (size_t k = first; k <= last; ++k)
+  {
+    const vineslam_core::Keyframe& kf = keyframes_.at(k);
+    const vineslam_core::KeyframeClouds* c = keyframe_clouds_->find(kf.node_, k);
+    if (!c)
+    {
+      continue;
+    }
+    const Eigen::Isometry3f T = toIsometry(kf.map_pose_);
+    for (const auto& p : c->lego_corners_)
+    {
+      history.push_back(T * p);
+    }
+    for (const auto& p : c->lego_surfaces_)
+    {
+      history.push_back(T * p);
+    }
+    sources.push_back({ T, &c->lego_corners_, &c->lego_surfaces_, nullptr });
+  }
+  vineslam_core::KdTree3 target;
+  target.build(vineslam_core::voxelCentroids(history, 0.4f));
+  std::vector<Eigen::Vector3f> source = scan->lego_corners_;
+  source.insert(source.end(), scan->lego_surfaces_.begin(), scan->lego_surfaces_.end());
+  if (target.size() < 100 || source.size() < 100)
+  {
+    ++loop_failed_;
+    return false;
+  }
+
+  // Registration: LeGO-LOAM's ICP (100 m, 100 iterations), optionally refined by the scan-to-map
+  // optimiser with the degeneracy test
+  const Eigen::Isometry3f T_latest = toIsometry(latest.map_pose_);
+  const vineslam_core::IcpResult icp = vineslam_core::icpPointToPoint(source, target, vineslam_core::IcpConfig(), T_latest);
+  Eigen::Isometry3f T_corrected = icp.transform_;
+  vineslam_core::ScanToMapResult refined;
+  if (loop_refine_ || loop_reject_degenerate_)
+  {
+    vineslam_core::KeyframeLocalMap history_map(scan_to_map_map_config_);
+    history_map.build(sources);
+    vineslam_core::ScanToMapConfig refine_config = scan_to_map_config_;
+    refine_config.lego_port_compat_ = false;  // degeneracy test active
+    refined = vineslam_core::ScanToMapOptimizer(refine_config).optimize(scan->lego_corners_, scan->lego_surfaces_, icp.transform_, history_map.corners(), history_map.surfaces());
+    if (loop_refine_ && refined.optimised_)
+    {
+      T_corrected = refined.pose_;
+    }
+  }
+  loop_last_fitness_ = vineslam_core::icpFitness(source, target, T_corrected);
+  if (!icp.converged_)
+  {
+    loop_last_fitness_ = std::max(loop_last_fitness_, static_cast<float>(loop_max_fitness_) + 1.0f);
+  }
+  const bool degenerate = loop_reject_degenerate_ && (!refined.optimised_ || refined.degenerate_);
+  // Plausibility (vineyard rows look alike: ICP can lock onto a neighbouring row with a low
+  // fitness): the correction of the newest keyframe cannot exceed the drift possible since the
+  // candidate, base + ratio x path travelled between them
+  double path = 0.0;
+  for (size_t k = candidate + 1; k <= latest.id_; ++k)
+  {
+    const vineslam_core::Pose& a = keyframes_.at(k - 1).map_pose_;
+    const vineslam_core::Pose& b = keyframes_.at(k).map_pose_;
+    path += std::sqrt(std::pow(b.x_ - a.x_, 2.0) + std::pow(b.y_ - a.y_, 2.0) + std::pow(b.z_ - a.z_, 2.0));
+  }
+  const double correction = (T_corrected.translation() - T_latest.translation()).norm();
+  const double allowed = loop_max_correction_base_ + loop_max_correction_ratio_ * path;
+  const bool implausible = loop_max_correction_ratio_ > 0.0 && correction > allowed;
+  if (loop_last_fitness_ > loop_max_fitness_ || degenerate || implausible)
+  {
+    loop_rejected_fitness_ += loop_last_fitness_ > loop_max_fitness_ ? 1 : 0;
+    loop_rejected_degenerate_ += loop_last_fitness_ <= loop_max_fitness_ && degenerate ? 1 : 0;
+    loop_rejected_implausible_ += loop_last_fitness_ <= loop_max_fitness_ && !degenerate && implausible ? 1 : 0;
+    loop_rejected_pairs_.emplace_back(candidate, latest.id_);
+    while (loop_rejected_pairs_.size() > 20)
+    {
+      loop_rejected_pairs_.pop_front();
+    }
+    RCLCPP_INFO(this->get_logger(), "Loop %zu -> %zu rejected: fitness %.3f (max %.2f), %s, correction %.2f m (allowed %.2f m after %.0f m)", candidate, latest.id_, loop_last_fitness_, loop_max_fitness_, degenerate ? "degenerate" : "not degenerate",
+                correction, allowed, path);
+    return false;
+  }
+  // Factor: pose of the newest keyframe relative to the candidate, variance = fitness (LeGO-LOAM)
+  const Eigen::Isometry3f relative = toIsometry(keyframes_.at(candidate).map_pose_).inverse() * T_corrected;
+  pose_graph_->addLoop(candidate, latest.id_, fromIsometry(relative), std::max(1e-4, static_cast<double>(loop_last_fitness_)));
+  ++loop_accepted_;
+  const Eigen::Vector3f shift = T_corrected.translation() - T_latest.translation();
+  RCLCPP_INFO(this->get_logger(), "Loop %zu -> %zu accepted: fitness %.3f, newest keyframe moved %.2f m / %.2f deg", candidate, latest.id_, loop_last_fitness_, shift.norm(),
+              Eigen::AngleAxisf(T_latest.linear().transpose() * T_corrected.linear()).angle() * 180.0 / M_PI);
+  return true;
+#else
+  (void)timestamp;
+  return false;
 #endif
 }
 
@@ -2002,6 +2180,34 @@ void VineSLAMLocalization::publishGraph(const rclcpp::Time& timestamp)
       array.markers.push_back(disc);
     }
   }
+  // Loop closures: accepted (green) and the latest rejected attempts (red)
+  auto loops = marker("loops", visualization_msgs::msg::Marker::LINE_LIST, 0.08);
+  loops.color = color(0.1f, 1.0f, 0.1f, 1.0f);
+  for (const auto& l : pose_graph_->loopFactors())
+  {
+    loops.points.push_back(point(optimised.at(l.from_).x_, optimised.at(l.from_).y_, optimised.at(l.from_).z_));
+    loops.points.push_back(point(optimised.at(l.to_).x_, optimised.at(l.to_).y_, optimised.at(l.to_).z_));
+  }
+  auto rejected = marker("loops_rejected", visualization_msgs::msg::Marker::LINE_LIST, 0.04);
+  rejected.color = color(1.0f, 0.1f, 0.1f, 0.8f);
+  for (const auto& l : loop_rejected_pairs_)
+  {
+    if (l.first < optimised.size() && l.second < optimised.size())
+    {
+      rejected.points.push_back(point(optimised[l.first].x_, optimised[l.first].y_, optimised[l.first].z_));
+      rejected.points.push_back(point(optimised[l.second].x_, optimised[l.second].y_, optimised[l.second].z_));
+    }
+  }
+  if (loops.points.empty())
+  {
+    loops.action = visualization_msgs::msg::Marker::DELETE;
+  }
+  if (rejected.points.empty())
+  {
+    rejected.action = visualization_msgs::msg::Marker::DELETE;
+  }
+  array.markers.push_back(loops);
+  array.markers.push_back(rejected);
   graph_markers_publisher_->publish(array);
 
   // Paths: optimised and PF keyframe poses
@@ -2409,13 +2615,15 @@ void VineSLAMLocalization::updateProcessingStats(double processing_time)
   last_processing_time_ = (1.0 - alpha) * last_processing_time_ + alpha * processing_time;
 }
 
-void VineSLAMLocalization::scanToMapClouds(std::vector<Eigen::Vector3f>& corners, std::vector<Eigen::Vector3f>& surfaces) const
+void VineSLAMLocalization::scanToMapClouds(std::vector<Eigen::Vector3f>& corners, std::vector<Eigen::Vector3f>& surfaces, std::vector<Eigen::Vector3f>& outliers) const
 {
   const float corner_leaf = scan_to_map_map_config_.corner_leaf_, surface_leaf = scan_to_map_map_config_.surface_leaf_;
+  outliers.clear();
   if (scan_to_map_features_ == ScanToMapFeatures::LEGO)
   {
     // LeGO-LOAM: corners = less sharp (0.2 m); surfaces = less flat (0.2 m per scan in featureAssociation,
-    // then 0.4 m) and outliers (0.4 m), together at 0.4 m
+    // then 0.4 m); outliers (0.4 m), kept apart as LeGO-LOAM's keyframes (the loop registration uses
+    // corners and surfaces only)
     std::vector<Eigen::Vector3f> c, f, o;
     for (const auto& e : latest_less_sharp_)
     {
@@ -2430,10 +2638,8 @@ void VineSLAMLocalization::scanToMapClouds(std::vector<Eigen::Vector3f>& corners
       o.emplace_back(p.x_, p.y_, p.z_);
     }
     corners = vineslam_core::voxelCentroids(c, corner_leaf);
-    std::vector<Eigen::Vector3f> total = vineslam_core::voxelCentroids(vineslam_core::voxelCentroids(f, 0.2f), surface_leaf);
-    const std::vector<Eigen::Vector3f> outliers = vineslam_core::voxelCentroids(o, surface_leaf);
-    total.insert(total.end(), outliers.begin(), outliers.end());
-    surfaces = vineslam_core::voxelCentroids(total, surface_leaf);
+    surfaces = vineslam_core::voxelCentroids(vineslam_core::voxelCentroids(f, 0.2f), surface_leaf);
+    outliers = vineslam_core::voxelCentroids(o, surface_leaf);
     return;
   }
   std::vector<Eigen::Vector3f> c, s;
@@ -2451,8 +2657,8 @@ void VineSLAMLocalization::scanToMapClouds(std::vector<Eigen::Vector3f>& corners
   {
     s.emplace_back(p.x_, p.y_, p.z_);
   }
-  corners = vineslam_core::voxelCentroids(c, scan_to_map_map_config_.corner_leaf_);
-  surfaces = vineslam_core::voxelCentroids(s, scan_to_map_map_config_.surface_leaf_);
+  corners = vineslam_core::voxelCentroids(c, corner_leaf);
+  surfaces = vineslam_core::voxelCentroids(s, surface_leaf);
 }
 
 void VineSLAMLocalization::publishScanToMapMap(const rclcpp::Time& timestamp)
@@ -2536,6 +2742,10 @@ void VineSLAMLocalization::publishReleasedNode(const vineslam_core::KeyframeClou
     {
       surfaces.push_back(T * p);
     }
+    for (const auto& p : c.lego_outliers_)
+    {
+      surfaces.push_back(T * p);
+    }
   }
   std::vector<Eigen::Vector3f> points = vineslam_core::voxelCentroids(surfaces, scan_to_map_map_config_.surface_leaf_);
   const std::vector<Eigen::Vector3f> c = vineslam_core::voxelCentroids(corners, scan_to_map_map_config_.corner_leaf_);
@@ -2592,6 +2802,10 @@ void VineSLAMLocalization::exportKeyframeMap()
       {
         surfaces.push_back(T * p);
       }
+      for (const auto& p : c.lego_outliers_)
+      {
+        surfaces.push_back(T * p);
+      }
     }
     std::vector<Eigen::Vector3f> points = vineslam_core::voxelCentroids(surfaces, scan_to_map_map_config_.surface_leaf_);
     const std::vector<Eigen::Vector3f> c = vineslam_core::voxelCentroids(corners, scan_to_map_map_config_.corner_leaf_);
@@ -2637,7 +2851,7 @@ void VineSLAMLocalization::runScanToMap(const rclcpp::Time& timestamp)
     const vineslam_core::KeyframeClouds* c = keyframe_clouds_ ? keyframe_clouds_->find(kf.node_, k) : nullptr;
     if (c)
     {
-      sources.push_back({ toIsometry(kf.map_pose_), &c->lego_corners_, &c->lego_surfaces_ });
+      sources.push_back({ toIsometry(kf.map_pose_), &c->lego_corners_, &c->lego_surfaces_, &c->lego_outliers_ });
       used.push_back(k);
     }
   }
@@ -2657,8 +2871,14 @@ void VineSLAMLocalization::runScanToMap(const rclcpp::Time& timestamp)
       scan_to_map_last_map_publish_ = timestamp.seconds();
     }
   }
-  std::vector<Eigen::Vector3f> corners, surfaces;
-  scanToMapClouds(corners, surfaces);
+  // The optimiser's surfaces: less flat + outliers together at 0.4 m (LeGO-LOAM's surfTotalLastDS)
+  std::vector<Eigen::Vector3f> corners, surfaces, outliers;
+  scanToMapClouds(corners, surfaces, outliers);
+  if (!outliers.empty())
+  {
+    surfaces.insert(surfaces.end(), outliers.begin(), outliers.end());
+    surfaces = vineslam_core::voxelCentroids(surfaces, scan_to_map_map_config_.surface_leaf_);
+  }
   last_scan_to_map_ = scan_to_map_->optimize(corners, surfaces, toIsometry(start), scan_to_map_map_->corners(), scan_to_map_map_->surfaces());
   const vineslam_core::Pose optimised = fromIsometry(last_scan_to_map_.pose_);
   last_scan_to_map_correction_ = vineslam_core::Pose(optimised.x_ - start.x_, optimised.y_ - start.y_, optimised.z_ - start.z_, std::remainder(optimised.R_ - start.R_, 2.0f * static_cast<float>(M_PI)),
@@ -2811,6 +3031,8 @@ std::string VineSLAMLocalization::generateStatsJson() const
     const vineslam_core::Pose last = pose_graph_->estimate(pose_graph_->size() - 1);
     const vineslam_core::Pose& pf = keyframes_.at(pose_graph_->size() - 1).pose_;
     json << ",\"graph\":{\"nodes\":" << g.nodes_ << ",\"pf_edges\":" << g.pf_edges_ << ",\"attitude\":" << g.attitude_factors_ << ",\"gnss\":" << g.gnss_factors_ << std::setprecision(4) << ",\"error\":" << g.error_
+         << ",\"loops\":{\"attempts\":" << loop_attempts_ << ",\"accepted\":" << loop_accepted_ << ",\"rejected_fitness\":" << loop_rejected_fitness_ << ",\"rejected_degenerate\":" << loop_rejected_degenerate_
+         << ",\"rejected_implausible\":" << loop_rejected_implausible_ << ",\"failed\":" << loop_failed_ << ",\"last_fitness\":" << loop_last_fitness_ << ",\"last_correction\":" << loop_last_correction_ << "}"
          << ",\"update_ms\":" << g.last_update_ms_ << ",\"corrections\":" << backend_corrections_ << ",\"corrections_limited\":" << backend_corrections_limited_ << ",\"last_correction_xy\":" << backend_last_correction_xy_
          << ",\"last_correction_yaw\":" << backend_last_correction_yaw_ << ",\"last_dx\":" << last.x_ - pf.x_ << ",\"last_dy\":" << last.y_ - pf.y_ << ",\"last_dz\":" << last.z_ - pf.z_
          << ",\"last_dyaw\":" << std::remainder(last.Y_ - pf.Y_, 2.0 * M_PI) << std::setprecision(3) << "}";

@@ -63,6 +63,7 @@
 #include <vineslam_core/algorithms/localization/motion_buffer.h>
 #include <vineslam_core/algorithms/lidar_processing/voxel_filter.h>
 #include <vineslam_core/algorithms/localization/scan_to_map_optimizer.h>
+#include <vineslam_core/algorithms/mapping/icp.h>
 #include <vineslam_core/algorithms/mapping/keyframe_cloud_store.h>
 #include <vineslam_core/algorithms/mapping/keyframe_local_map.h>
 #include <vineslam_core/algorithms/mapping/feature_mapper.h>
@@ -76,6 +77,7 @@
 
 // Standard Library
 #include <future>
+#include <deque>
 #include <memory>
 #include <string>
 #include <chrono>
@@ -227,6 +229,28 @@ private:
   double scan_to_map_keyframe_voxel_ = 1.0;                             ///< [m]
   std::vector<size_t> scan_to_map_local_ids_;                           ///< Keyframes of the last local map build
   std::unique_ptr<vineslam_core::KeyframeCloudStore> keyframe_clouds_;  ///< Keyframe scans per topological node, released with the nodes
+
+  // Loop closures (v3 S7): LeGO-LOAM's detection and ICP registration, plus a degeneracy test
+  bool loop_enabled_ = false;                ///< loop.enabled (needs mapping.backend shadow / pose_graph and scan_to_map)
+  double loop_search_radius_ = 7.0;          ///< loop.search_radius: candidate keyframes within this distance [m]
+  double loop_min_time_gap_ = 30.0;          ///< loop.min_time_gap: and at least this older [s]
+  int loop_history_keyframes_ = 25;          ///< loop.history_keyframes: submap = candidate +- this many keyframes
+  double loop_max_fitness_ = 0.3;            ///< loop.max_fitness: ICP fitness score acceptance [m^2] (LeGO-LOAM)
+  bool loop_reject_degenerate_ = false;      ///< loop.reject_degenerate: reject registrations degenerate in some direction (rows); off = LeGO-LOAM
+  bool loop_refine_ = false;                 ///< loop.refine: refine the ICP result with the scan-to-map optimiser; off = LeGO-LOAM
+  double loop_max_correction_base_ = 0.5;    ///< loop.max_correction_base: plausible correction of the newest keyframe [m] ...
+  double loop_max_correction_ratio_ = 0.02;  ///< loop.max_correction_ratio: ... plus this fraction of the path since the candidate (0 = no test, LeGO-LOAM)
+  size_t loop_rejected_implausible_ = 0;
+  double loop_min_interval_ = 1.0;  ///< loop.min_interval: between attempts [s]
+  double loop_last_attempt_ = -1.0;
+  size_t loop_attempts_ = 0, loop_accepted_ = 0, loop_rejected_fitness_ = 0, loop_rejected_degenerate_ = 0, loop_failed_ = 0;
+  double loop_last_correction_ = 0.0;  ///< Translation of the last accepted loop's correction of the newest keyframe [m]
+  float loop_last_fitness_ = 0.0f;
+  std::deque<std::pair<size_t, size_t>> loop_rejected_pairs_;  ///< Latest rejected attempts (for RViz)
+  bool backend_use_gnss_ = true;                               ///< mapping.backend.use_gnss: GNSS factors in the pose graph
+
+  /** @brief Tries a loop closure between the newest keyframe and an old one nearby; adds the factor if accepted */
+  bool tryLoopClosure(const rclcpp::Time& timestamp);
   ScanToMapMode scan_to_map_mode_ = ScanToMapMode::OFF;
   /** @brief scan_to_map.features: which scan features the optimisation and its keyframes use */
   enum class ScanToMapFeatures
@@ -297,7 +321,7 @@ private:
   /** @brief Publishes a cloud (x, y, z, map frame) */
   void publishCloud(const rclcpp::Publisher<sensor_msgs::msg::PointCloud2>::SharedPtr& publisher, const std::vector<Eigen::Vector3f>& points, const rclcpp::Time& timestamp);
   /** @brief Scan features as the optimiser uses them: corners (voxel corner leaf), planars + ground (voxel surface leaf) */
-  void scanToMapClouds(std::vector<Eigen::Vector3f>& corners, std::vector<Eigen::Vector3f>& surfaces) const;
+  void scanToMapClouds(std::vector<Eigen::Vector3f>& corners, std::vector<Eigen::Vector3f>& surfaces, std::vector<Eigen::Vector3f>& outliers) const;
 
   // Pose graph back-end (Fase 2 F2.2): mapping.backend ("none" | "shadow")
   // GNSS use (gnss.use_in_filter, gnss.init_heading_from_track)
