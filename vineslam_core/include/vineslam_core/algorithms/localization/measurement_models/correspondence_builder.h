@@ -10,8 +10,7 @@
  * primitive (see GeometricCorrespondence::residual()).
  *
  * The reference pose only selects which part of the map is used; the primitive itself carries
- * no pose error. checkAssociations() measures how often a particle would have selected a
- * different primitive with its own pose.
+ * no pose error.
  */
 
 #pragma once
@@ -85,8 +84,6 @@ struct CorrespondenceBuilderConfig
   float max_plane_thickness_ = 0.05f;  ///< Maximum RMS distance of the neighbours to their plane [m]
   float max_line_thickness_ = 0.05f;   ///< Maximum RMS distance of the neighbours to their line [m]
   float max_thickness_ratio_ = 0.5f;   ///< Maximum thickness / spread: rejects compact non-planar clusters (vegetation)
-  float agree_angle_deg_ = 10.0f;      ///< checkAssociations(): maximum angle between primitives that agree
-  float agree_offset_ = 0.02f;         ///< checkAssociations(): maximum offset between primitives that agree [m]
 };
 
 /** @brief Counters of one build() call for one feature kind */
@@ -116,30 +113,6 @@ struct CorrespondenceBuildStats
   CorrespondenceKindStats corners_;
   CorrespondenceKindStats planars_;
   CorrespondenceKindStats ground_;
-};
-
-/**
- * @brief Result of checkAssociations(): would particles have chosen the same primitives?
- *
- * For a sample of correspondences built at the reference pose, every particle re-matches the
- * feature with its own pose. A pair (feature, particle) agrees when the particle finds a primitive
- * of the same orientation (within agree_angle_deg_) and position (within agree_offset_) as the
- * reference one. residual_diff_* compare, for each pair where the particle found a primitive, the
- * residual of the particle to the reference primitive with the residual to its own primitive.
- */
-struct AssociationCheckStats
-{
-  size_t features_ = 0;             ///< Sampled correspondences
-  size_t pairs_ = 0;                ///< features_ x particles
-  size_t agree_ = 0;                ///< Particle found the same primitive
-  size_t differ_ = 0;               ///< Particle found a different primitive
-  size_t particle_failed_ = 0;      ///< Particle found no valid primitive
-  float residual_diff_p50_ = 0.0f;  ///< [m]
-  float residual_diff_p95_ = 0.0f;  ///< [m]
-  float residual_diff_max_ = 0.0f;  ///< [m]
-  size_t pairs_by_kind_[3] = {};    ///< pairs_ per FeatureKind
-  size_t agree_by_kind_[3] = {};    ///< agree_ per FeatureKind
-  size_t failed_by_kind_[3] = {};   ///< particle_failed_ per FeatureKind
 };
 
 /** @brief Robust (Cauchy) cost of a pose given a set of correspondences (Fase 1, F1.3) */
@@ -187,14 +160,6 @@ public:
    */
   void build(TopologicalMap& map, const Tf& tf, const std::vector<Corner>& corners, const std::vector<Planar>& planars, const std::vector<Point>& ground_points, std::vector<GeometricCorrespondence>& out,
              CorrespondenceBuildStats* stats = nullptr) const;
-
-  /**
-   * @brief Re-match a sample of correspondences with every particle's own pose
-   * @param correspondences Built at the reference pose
-   * @param particles Particles (their transform_ is used)
-   * @param max_features Sampled correspondences, evenly spread over the vector
-   */
-  AssociationCheckStats checkAssociations(TopologicalMap& map, const std::vector<GeometricCorrespondence>& correspondences, const std::vector<Particle>& particles, size_t max_features) const;
 
   const CorrespondenceBuilderConfig& getConfig() const
   {

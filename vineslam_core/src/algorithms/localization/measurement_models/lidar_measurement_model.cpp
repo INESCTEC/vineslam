@@ -92,10 +92,6 @@ void LiDARMeasurementModel::applyMeasurementModel(std::vector<Particle>& particl
   }
   else
   {
-    if (config_.correspondence_diagnostics_)
-    {
-      buildCorrespondences(particles);
-    }
     const auto t0 = std::chrono::steady_clock::now();
     // CPU implementation
     for (auto& particle : particles)
@@ -252,10 +248,7 @@ void LiDARMeasurementModel::buildCorrespondences(const std::vector<Particle>& pa
   correspondence_builder_.build(*topological_map_, diagnostics_.reference_pose_.toTf(), config_.use_corners_ ? current_corners_ : no_corners, config_.use_planars_ ? current_planars_ : no_planars,
                                 config_.use_ground_plane_ ? current_ground_points_ : no_ground, correspondences_, &diagnostics_.build_);
   const auto t1 = std::chrono::steady_clock::now();
-  diagnostics_.check_ = correspondence_builder_.checkAssociations(*topological_map_, correspondences_, particles, config_.association_check_samples_);
-  const auto t2 = std::chrono::steady_clock::now();
   diagnostics_.build_time_ms_ = std::chrono::duration<float, std::milli>(t1 - t0).count();
-  diagnostics_.check_time_ms_ = std::chrono::duration<float, std::milli>(t2 - t1).count();
   diagnostics_.updates_++;
 }
 

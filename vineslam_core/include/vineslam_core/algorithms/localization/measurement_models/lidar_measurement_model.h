@@ -47,12 +47,8 @@ struct LiDARMeasurementModelConfig
   RobustCostConfig robust_cost_;                      ///< POINT_TO_PLANE: noise, kernel and corner use
   float effective_features_ = 50.0f;                  ///< POINT_TO_PLANE: tempering, the matched features count as this many independent ones
 
-  // Plane/line correspondences built once per update at the mean predicted pose (Fase 1, F1.2).
-  // Always built with POINT_TO_PLANE; with V2 only when correspondence_diagnostics_ is set
-  // (diagnostics only: the weights are still the v2 ones).
-  bool correspondence_diagnostics_ = false;      ///< Build the correspondences and fill getCorrespondenceDiagnostics()
+  // Plane/line correspondences built once per update at the mean predicted pose (POINT_TO_PLANE, Fase 1 F1.2)
   CorrespondenceBuilderConfig correspondences_;  ///< Neighbourhood and primitive fit parameters
-  size_t association_check_samples_ = 0;         ///< Correspondences re-matched with every particle's pose (0 = off)
 
   // Computation settings
   bool use_lidar_ = true;               ///< Enable LiDAR usage
@@ -75,12 +71,10 @@ struct LiDARCorrespondenceDiagnostics
 {
   size_t updates_ = 0;              ///< Updates with correspondences built so far
   CorrespondenceBuildStats build_;  ///< Per feature kind counters
-  AssociationCheckStats check_;     ///< Empty when association_check_samples_ is 0
   Pose reference_pose_;             ///< Mean of the predicted particles, where the map was searched
   float spread_xy_ = 0.0f;          ///< Std dev of the predicted particles in x/y (combined) [m]
   float spread_yaw_ = 0.0f;         ///< Std dev of the predicted particles in yaw [rad]
   float build_time_ms_ = 0.0f;
-  float check_time_ms_ = 0.0f;
   float weighting_time_ms_ = 0.0f;  ///< Per-particle weighting (v2 or point-to-plane)
   // POINT_TO_PLANE only
   size_t used_ = 0;                ///< Correspondences in the cost (planes, plus lines with use_corners_)

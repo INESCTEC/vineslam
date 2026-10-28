@@ -195,38 +195,5 @@ TEST_F(CorrespondenceBuilderTest, BuildCountsPerKind)
   }
 }
 
-TEST_F(CorrespondenceBuilderTest, AssociationCheck)
-{
-  CorrespondenceBuilder builder;
-  const Eigen::Vector3f u = wall_normal_.cross(Eigen::Vector3f::UnitZ()).normalized();
-  std::vector<Planar> planars;
-  for (float a = -1.0f; a <= 1.0f; a += 0.25f)
-  {
-    planars.emplace_back(toPoint(wall_point_ + a * u), 0, 0);
-  }
-  std::vector<GeometricCorrespondence> out;
-  builder.build(*map_, Tf(), {}, planars, {}, out);
-  ASSERT_EQ(out.size(), planars.size());
-
-  // Particles within a few cm / 0.2 deg of the reference pose: same planes
-  std::normal_distribution<float> xy(0.0f, 0.02f), yaw(0.0f, 0.0035f);
-  std::vector<Particle> close;
-  for (int i = 0; i < 50; ++i)
-  {
-    close.emplace_back(i, Pose(xy(rng_), xy(rng_), 0.0f, 0.0f, 0.0f, yaw(rng_)));
-  }
-  const AssociationCheckStats ok = builder.checkAssociations(*map_, out, close, 100);
-  EXPECT_EQ(ok.features_, planars.size());
-  EXPECT_EQ(ok.pairs_, planars.size() * close.size());
-  EXPECT_GT(static_cast<float>(ok.agree_), 0.95f * static_cast<float>(ok.pairs_));
-  EXPECT_LT(ok.residual_diff_p95_, 0.01f);
-
-  // A particle 3 m away sees no wall at all
-  std::vector<Particle> far{ Particle(0, Pose(0.0f, -3.0f, 0.0f, 0.0f, 0.0f, 0.0f)) };
-  const AssociationCheckStats bad = builder.checkAssociations(*map_, out, far, 100);
-  EXPECT_EQ(bad.agree_, 0u);
-  EXPECT_EQ(bad.particle_failed_ + bad.differ_, bad.pairs_);
-}
-
 }  // namespace
 }  // namespace vineslam_core

@@ -190,26 +190,11 @@ private:
   std::shared_ptr<vineslam_core::IMUMeasurementModel> imu_model_;      ///< IMU measurement model
   std::shared_ptr<vineslam_core::LiDARMeasurementModel> lidar_model_;  ///< LiDAR measurement model
 
-  /** @brief refinement.mode: Gauss-Newton refinement of the estimate (Fase 1, F1.5) */
-  enum class RefinementMode
-  {
-    OFF,          ///< Not run (v2)
-    DIAGNOSTICS,  ///< Run after every LiDAR update and reported in the stats; the estimate is unchanged
-  };
-  RefinementMode refinement_mode_ = RefinementMode::OFF;
-  vineslam_core::PoseRefinerConfig refiner_config_;           ///< refinement.* parameters (noise and kernel from lidar.point_to_plane.*)
-  std::unique_ptr<vineslam_core::PoseRefiner> pose_refiner_;  ///< Created when refinement_mode_ is not OFF
-  vineslam_core::RefineResult last_refinement_;               ///< Result of the last refinement
-  float last_refinement_cluster_mass_ = 0.0f;                 ///< Weight fraction of the dominant cluster it started from
-  size_t refinement_count_ = 0;                               ///< Refinements run
-  size_t refinement_outcomes_[5] = {};                        ///< Per vineslam_core::RefineOutcome
-
   /** @brief scan_to_map.mode: LeGO-LOAM scan-to-map optimisation against the latest keyframes (v3 S1) */
   enum class ScanToMapMode
   {
-    OFF,          ///< Not run (v2)
-    DIAGNOSTICS,  ///< Run after every LiDAR update from the dominant particle cluster, reported; the estimate is unchanged
-    APPLY,        ///< As DIAGNOSTICS, and the particles are moved rigidly to the optimised pose (v3 S3)
+    OFF,    ///< Not run (v2)
+    APPLY,  ///< Run after every LiDAR update from the dominant particle cluster; the particles are moved rigidly to the optimised pose (v3 S3)
   };
   double scan_to_map_gain_ = 1.0;                                     ///< scan_to_map.gain: fraction of the correction applied (1 = LeGO-LOAM)
   static constexpr double SCAN_TO_MAP_MAX_CORRECTION_XY = 0.5;        ///< Larger corrections are rejected [m]
@@ -234,7 +219,7 @@ private:
   std::unique_ptr<vineslam_core::KeyframeCloudStore> keyframe_clouds_;  ///< Keyframe scans per topological node, released with the nodes
 
   // Loop closures (v3 S7): LeGO-LOAM's detection and ICP registration, plus a degeneracy test
-  bool loop_enabled_ = false;                                ///< loop.enabled (needs mapping.backend shadow / pose_graph and scan_to_map)
+  bool loop_enabled_ = false;                                ///< loop.enabled (needs mapping.backend pose_graph and scan_to_map)
   static constexpr double LOOP_SEARCH_RADIUS = 7.0;          ///< Candidate keyframes within this distance [m]
   static constexpr double LOOP_MIN_TIME_GAP = 30.0;          ///< And at least this older [s]
   static constexpr int LOOP_HISTORY_KEYFRAMES = 25;          ///< Submap = candidate +- this many keyframes
@@ -348,7 +333,7 @@ private:
   /** @brief Scan features as the optimiser uses them: corners (voxel corner leaf), planars + ground (voxel surface leaf) */
   void scanToMapClouds(std::vector<Eigen::Vector3f>& corners, std::vector<Eigen::Vector3f>& surfaces, std::vector<Eigen::Vector3f>& outliers) const;
 
-  // Pose graph back-end (Fase 2 F2.2): mapping.backend ("none" | "shadow")
+  // Pose graph back-end (Fase 2 F2.2): mapping.backend ("none" | "pose_graph")
   // GNSS use (gnss.use_in_filter, gnss.init_heading_from_track)
   bool gnss_use_in_filter_ = true;         ///< GNSS measurement model in the particle weights (false: only initialisation and the graph)
   bool gnss_init_from_track_ = false;      ///< Initial yaw from the GNSS track instead of the heading topic
@@ -359,8 +344,7 @@ private:
   std::vector<Eigen::Vector2d> track_fixes_;    ///< Fixes of the current stretch (straightness check)
   double gnss_init_track_max_deviation_ = 0.1;  ///< Maximum distance of the stretch's fixes to its chord [m]
 
-  bool backend_shadow_ = false;                                 ///< Keyframe graph optimised and published; nothing fed back to the PF or the map
-  bool backend_feedback_ = false;                               ///< mapping.backend "pose_graph": the graph correction re-anchors the particles at every keyframe
+  bool backend_enabled_ = false;                                ///< mapping.backend "pose_graph": keyframe graph optimised, its correction re-anchors the particles at every keyframe
   static constexpr double BACKEND_MAX_CORRECTION_XY = 0.2;      ///< Larger corrections are applied over several keyframes [m]
   static constexpr double BACKEND_MAX_CORRECTION_YAW = 0.0175;  ///< [rad]
   size_t backend_corrections_ = 0;                              ///< Re-anchorings applied
@@ -571,14 +555,13 @@ private:
    * @brief Parameters of one module each, called by loadParameters() in this order
    *
    * The order matters: scan_to_map reads lidar.sync_features and the keyframes, the back-end the
-   * keyframes, the refinement and the ground observation the LiDAR robust cost.
+   * keyframes, the ground observation the LiDAR robust cost.
    */
   void loadFrameParameters();
   void loadParticleFilterParameters();
   void loadGnssParameters();
   void loadImuParameters();
   void loadLidarParameters();
-  void loadRefinementParameters();
   void loadKeyframeParameters();
   void loadScanToMapParameters();
   void loadBackendParameters();
