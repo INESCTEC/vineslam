@@ -185,22 +185,10 @@ Algorithm constants that were parameters before the v3 cleanup (correspondence f
 | `random_seed` | int | `0` | Seed of every random generator of the particle filter (initialisation, motion models, resampling; each gets `random_seed + k`); `0` = a random seed per run (non-deterministic, as before). With a fixed seed a replay of the same input gives the same output (`scripts/benchmark/golden_replay.sh`) |
 | `min_translation_update` | double | `0.1` | Minimum translation to trigger a filter update (m) |
 | `min_rotation_update` | double | `0.05` | Minimum rotation to trigger a filter update (rad) |
-| `resampling.type` | string | `"low_variance"` | `"low_variance"` (v2: resample after every update) or `"systematic"` (resample only when the ESS drops below `resampling.ess_threshold`, weights accumulate in between); unknown values fall back to `"low_variance"` with an error |
-| `resampling.ess_threshold` | double | `0.5` | `systematic` only: ESS fraction of the number of particles below which the set is resampled |
 | `scan_to_map.mode` | string | `"off"` | v3 S1, requires `mapping.keyframes.enabled`: `"off"` (v2) or `"apply"` (v3 S3): after every LiDAR update, the scan-to-map optimisation (`ScanToMapOptimizer`: 6 DoF, 5-NN point-to-line / point-to-plane, Gauss-Newton) of the scan against the latest keyframes, from the dominant particle cluster; the particles are then moved rigidly, spread preserved, to the optimised pose before the mapping and the keyframes. Reported under `scan_to_map` in `/vineslam/localization/stats` (counters `applied` / `rejected`) and on `/vineslam/scan_to_map/pose` |
-| `scan_to_map.gain` | double | `1.0` | `"apply"`: fraction of the correction applied (1 = LeGO-LOAM: the estimate is the optimised pose) |
 | `scan_to_map.publish_map` | bool | `false` | Publish the optimiser's local map on `/vineslam/scan_to_map/map` (at most every 2 s, when rebuilt) and the whole keyframe map at the current poses on `/vineslam/scan_to_map/map_global` (after loop closures and every 30 keyframes; `global_map_ms` in the stats) |
 | `scan_to_map.local_map` | string | `"recent"` | v3 S5: local map of the optimiser: `"recent"` (the latest `scan_to_map.keyframes`, LeGO-LOAM with loop closure) or `"radius"` (keyframes within 40 m, one per 1 m voxel of their positions, LeGO-LOAM without loop closure) |
-| `scan_to_map.port_compat` | bool | `true` | Reproduce the LeGO-LOAM-SR port used as the benchmark reference (corner line direction, degeneracy test); `false`: original LeGO-LOAM |
 | `scan_to_map.keyframes` | int | `50` | Latest keyframes in the local map of the optimisation |
-| `scan_to_map.features` | string | `"vineslam"` | Scan features of the optimisation and its keyframes: `"vineslam"` (corners, planars + ground of the filter) or `"lego"` (v3 S4: LeGO-LOAM's less-sharp edges, less flat with ground and outliers, from the extractor with `features.lego_sets`; requires `lidar.sync_features`) |
-| `ground.observation` | string | `"off"` | Ground observation (step G1) after every LiDAR update: z, roll and pitch of the estimate refined against the map ground planes (Gauss-Newton, Cauchy kernel; noise from `lidar.point_to_plane.*`) and every particle shifted by `ground.gain` times the correction. `"off"` (v2), `"z"` (z only; roll/pitch stay with the IMU and the ground roll/pitch are only reported) or `"z_roll_pitch"` (for robots without IMU). Statistics under `ground` in `/vineslam/localization/stats`; unknown values fall back to `"off"` with an error |
-| `ground.gain` | double | `0.3` | Fraction of the observed correction applied per update (0–1) |
-| `ground.iterations` | int | `3` | Gauss-Newton iterations (planes re-associated at each one) |
-| `ground.min_correspondences` | int | `30` | Fewer ground planes: no correction |
-| `ground.max_correction_z` | double | `0.3` | Larger z corrections are rejected [m] |
-| `ground.max_correction_tilt` | double | `0.0524` | Larger roll or pitch corrections are rejected [rad] |
-| `ground.max_normal_angle` | double | `0.349` | Only map planes whose normal is within this angle of the vertical are used [rad] |
 
 ### Motion Model (2D)
 | Parameter | Type | Default | Description |
@@ -243,17 +231,12 @@ Algorithm constants that were parameters before the v3 cleanup (correspondence f
 ### LiDAR Configuration
 | Parameter | Type | Default | Description |
 |-----------|------|---------|-------------|
-| `lidar.use_lidar` | bool | `true` | Enable LiDAR feature measurements |
-| `lidar.use_gpu` | bool | `false` | Enable GPU (CUDA) acceleration for the LiDAR measurement model |
 | `lidar.sync_features` | bool | `false` | Use only complete scans (corners, planars and ground with the same stamp), each in one update and mapped once with the pose of that update; `false` keeps the latest message of each feature topic (v2). Counters under `lidar_sync` in `/vineslam/localization/stats` |
 | `lidar.align_to_update_time` | bool | `false` | Requires `lidar.sync_features`: move each scan from its stamp to the robot frame at the update (odometry) time with the dead-reckoning motion in between (odometry, gyro yaw; roll/pitch/z changes neglected). Scans newer than the odometry wait for the next update; scans outside the 2 s history are used as they are, with a warning |
-| `lidar.scan_time_offset` | double | `0.0` | Added to the scan stamp for the alignment [s] (e.g. the mean point time relative to the stamp without deskew) |
 | `lidar.planar_source` | string | `"flat"` | Planar features of the filter, the map and the keyframes: `"flat"` (the extractor's flat planars, v2) or `"less_flat"` (the less-flat planars after a voxel filter, LeGO-LOAM-like: features at all ranges instead of mostly within 3 m). Counts under `planars` in `/vineslam/localization/stats` |
-| `lidar.planar_max_points` | int | `0` | `"less_flat"`: cap on the planars per scan after the voxel filter, uniform subsampling (`0` = no cap) |
 | `lidar.search_radius_cells` | int | `0` | Map cells searched around each feature for its correspondence: `0` = only its own cell (v2 behaviour), `1` = 3×3×3 neighbourhood. `1` is ~7× slower with the current nearest-neighbour model and does not run in real time on greenhouse dataset |
 | `lidar.measurement_model` | string | `"v2"` | LiDAR likelihood: `"v2"` (per-particle nearest map point, sum of Gaussians) or `"point_to_plane"` (Fase 1 F1.3: shared plane correspondences, Cauchy kernel, tempered). Unknown values fall back to `"v2"` with an error |
 | `lidar.point_to_plane.effective_features` | double | `50.0` | Tempering: the matched features count as this many independent measurements (lower = flatter weights, higher ESS) |
-| `lidar.point_to_plane.use_corners` | bool | `false` | Include corners as point-to-line correspondences |
 
 ### Localization
 | Parameter | Type | Default | Description |
@@ -277,8 +260,6 @@ Algorithm constants that were parameters before the v3 cleanup (correspondence f
 | `mapping.rebuild_on_export` | bool | `false` | v3 S7b: at shutdown, if loop closures or the pose graph moved the keyframes, the topological map is rebuilt from the keyframes' filter features at their final poses (node contents of the run discarded, nodes allocated / written / released as during the run); the map of the run is kept as `output_map/map_vineslam_before_rebuild.ply` |
 | `mapping.backend.use_gnss` | bool | `true` | GNSS factors in the pose graph; `false` for a LiDAR-only graph (odometry, attitude and loop factors), as LeGO-LOAM |
 | `loop.enabled` | bool | `false` | v3 S7, requires `mapping.backend` `pose_graph` and `scan_to_map`: at every keyframe the closest keyframe within 7 m and 30 s older is a loop candidate; the newest keyframe's scan is registered against the candidate ± 25 keyframes (corners and surfaces, no outliers; point-to-point ICP as LeGO-LOAM) and a loop factor (sigmas 0.02 rad / 0.1 m) is added if the fitness is ≤ 0.3 m² and the correction is plausible (≤ 0.5 m + 2 % of the path since the candidate, against neighbouring rows); at most one attempt per second. With `pose_graph` the particles then take the whole correction at once. `loops` under `graph` in `/vineslam/localization/stats`; `loops` / `loops_rejected` in `/vineslam/graph/markers` |
-| `loop.reject_degenerate` | bool | `false` | Also refine with the scan-to-map optimiser and reject registrations degenerate in some direction; with LeGO-LOAM's threshold it rejects most good loops between vine rows, so off |
-| `loop.refine` | bool | `false` | Use the scan-to-map optimiser's refinement of the ICP result as the loop pose (off = LeGO-LOAM: the ICP result) |
 | `topological_map.folder` | string | `""` | Directory for map storage — must be set explicitly (no in-code default) |
 | `topological_map.dimensions.x` | double | `50.0` | Map size in x (meters) |
 | `topological_map.dimensions.y` | double | `50.0` | Map size in y (meters) |
@@ -368,9 +349,6 @@ def generate_launch_description():
                 'grid_map.origin.z': -0.5,
                 'grid_map.height': 25.0,
                 'grid_map.resolution': 0.25,
-                
-                # LiDAR Configuration
-                'lidar.use_lidar': True,
                 
                 # IMU Configuration
                 'imu.use_gyro': False,

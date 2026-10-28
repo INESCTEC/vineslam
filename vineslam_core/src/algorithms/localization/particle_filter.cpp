@@ -11,6 +11,30 @@
 namespace vineslam_core
 {
 
+namespace
+{
+
+/** @brief ESS = 1 / sum(w_i^2), weights normalised */
+float effectiveSampleSize(const std::vector<Particle>& particles)
+{
+  if (particles.empty())
+  {
+    return 0.0f;
+  }
+  float sum_squared_weights = 0.0f;
+  for (const auto& particle : particles)
+  {
+    sum_squared_weights += particle.weight_ * particle.weight_;
+  }
+  if (sum_squared_weights <= 0.0f)
+  {
+    return 0.0f;
+  }
+  return 1.0f / sum_squared_weights;
+}
+
+}  // namespace
+
 ParticleFilter::ParticleFilter(const ParticleFilterConfig& config) : config_(config), initialized_(false), motion_step_count_(0)
 {
   seedGenerator();
@@ -326,7 +350,6 @@ void ParticleFilter::initializeMotionModels()
 
 void ParticleFilter::initializeResamplingAlgorithms()
 {
-  systematic_resampler_ = std::make_unique<SystematicResampling>(config_.systematic_resampling_config_);
   low_variance_resampler_ = std::make_unique<LowVarianceResampling>();
 
   // Set random seed for low variance resampler
@@ -385,27 +408,12 @@ bool ParticleFilter::normalizeWeights()
 
 bool ParticleFilter::performResampling()
 {
-  bool resampled = false;
-
-  switch (config_.resampling_type_)
+  if (!low_variance_resampler_)
   {
-    case ResamplingType::LOW_VARIANCE:
-      if (low_variance_resampler_)
-      {
-        low_variance_resampler_->resample(particles_);
-        resampled = true;  // Low variance always resamples
-      }
-      break;
-
-    case ResamplingType::SYSTEMATIC:
-      if (systematic_resampler_)
-      {
-        resampled = systematic_resampler_->resample(particles_);
-      }
-      break;
+    return false;
   }
-
-  return resampled;
+  low_variance_resampler_->resample(particles_);
+  return true;  // Low variance always resamples
 }
 
 bool ParticleFilter::shouldTriggerUpdate(const Pose& current_pose) const
@@ -433,16 +441,7 @@ void ParticleFilter::updateStats() const
   }
 
   // Calculate effective sample size
-  stats_.effective_sample_size_ = SystematicResampling::calculateEffectiveSampleSize(particles_);
-
-  // Get resampling stats if systematic resampler was used
-  if (config_.resampling_type_ == ResamplingType::SYSTEMATIC && systematic_resampler_)
-  {
-    float eff_size;
-    int duplicate_count;
-    systematic_resampler_->getLastResamplingStats(eff_size, stats_.last_resampled_, duplicate_count);
-    stats_.duplicate_particle_count_ = duplicate_count;
-  }
+  stats_.effective_sample_size_ = effectiveSampleSize(particles_);
 
   // Calculate pose estimate and uncertainty
   calculatePoseEstimate(stats_.estimated_pose_, stats_.pose_uncertainty_);

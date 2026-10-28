@@ -61,7 +61,6 @@ set(VINESLAM_CORE_SOURCES
   src/algorithms/localization/feature_scan_assembler.cpp
   src/algorithms/localization/motion_buffer.cpp
   src/algorithms/localization/resampling/low_variance_resampling.cpp
-  src/algorithms/localization/resampling/systematic_resampling.cpp
   
   # Algorithms - Mapping
   src/algorithms/mapping/feature_mapper.cpp

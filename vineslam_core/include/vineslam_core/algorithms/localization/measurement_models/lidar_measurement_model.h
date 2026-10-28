@@ -2,8 +2,7 @@
  * @file lidar_measurement_model.h
  * @brief LiDAR-based measurement model for particle filter localization
  *
- * Implements weight calculation using corner and planar features with both
- * CPU and GPU (CUDA) implementations for performance optimization.
+ * Implements weight calculation using corner and planar features.
  */
 
 #pragma once
@@ -52,15 +51,10 @@ struct LiDARMeasurementModelConfig
 
   // Computation settings
   bool use_lidar_ = true;               ///< Enable LiDAR usage
-  bool use_gpu_ = false;                ///< Enable GPU acceleration via CUDA
   bool use_simple_weights_ = false;     ///< Use simple weight calculation (binary matching)
   bool use_corners_ = use_lidar_;       ///< Enable corner feature matching
   bool use_planars_ = use_lidar_;       ///< Enable planar feature matching
   bool use_ground_plane_ = use_lidar_;  ///< Enable ground plane feature matching
-
-  // GPU settings
-  int gpu_block_dim_ = 16;  ///< CUDA block dimension
-  int gpu_device_id_ = 0;   ///< CUDA device ID
 };
 
 /**
@@ -89,7 +83,7 @@ struct LiDARCorrespondenceDiagnostics
  * @brief Measurement model using LiDAR corner and planar features
  *
  * Calculates particle weights based on how well current LiDAR features
- * match with features stored in the map. Supports both CPU and GPU execution.
+ * match with features stored in the map.
  */
 class LiDARMeasurementModel : public MeasurementModelBase
 {
@@ -101,10 +95,7 @@ public:
    */
   LiDARMeasurementModel(const LiDARMeasurementModelConfig& config, TopologicalMap* topological_map);
 
-  /**
-   * @brief Destructor - cleans up GPU resources if used
-   */
-  ~LiDARMeasurementModel() override;
+  ~LiDARMeasurementModel() override = default;
 
   /**
    * @brief Update current features for measurement
@@ -115,16 +106,10 @@ public:
   void updateFeatures(const std::vector<Corner>& corners, const std::vector<Planar>& planars, const std::vector<Point>& ground_points);
 
   /**
-   * @brief Apply measurement model to all particles (CPU version)
+   * @brief Apply measurement model to all particles
    * @param particles Vector of particles to update weights
    */
   void applyMeasurementModel(std::vector<Particle>& particles) override;
-
-  /**
-   * @brief Apply measurement model using GPU acceleration
-   * @param particles Vector of particles to update weights
-   */
-  void applyMeasurementModelGPU(std::vector<Particle>& particles);
 
   /**
    * @brief Check if valid measurement data is available
@@ -221,31 +206,6 @@ private:
   void calculateGroundPointsWeight(const Particle& particle, float& weight);
 
   // ========================================================================
-  // GPU Support Methods
-  // ========================================================================
-
-  /**
-   * @brief Initialize GPU resources
-   * @return True if initialization successful
-   */
-  bool initializeGPU();
-
-  /**
-   * @brief Cleanup GPU resources
-   */
-  void cleanupGPU();
-
-  /**
-   * @brief Transfer particle data to GPU
-   */
-  void transferParticlesToGPU(const std::vector<Particle>& particles);
-
-  /**
-   * @brief Retrieve particle weights from GPU
-   */
-  void retrieveWeightsFromGPU(std::vector<Particle>& particles);
-
-  // ========================================================================
   // Member Variables
   // ========================================================================
 
@@ -278,12 +238,6 @@ private:
   CorrespondenceBuilder correspondence_builder_;
   std::vector<GeometricCorrespondence> correspondences_;
   LiDARCorrespondenceDiagnostics diagnostics_;
-
-  // GPU-related members (only allocated if GPU is enabled)
-  // TODO (André Aguiar): is this needed???
-  // struct GPUResources;
-  // std::unique_ptr<GPUResources> gpu_resources_;  ///< GPU memory and resources
-  bool gpu_initialized_;  ///< Flag indicating GPU initialization status
 };
 
 }  // namespace vineslam_core

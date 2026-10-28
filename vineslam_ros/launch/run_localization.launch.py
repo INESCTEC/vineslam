@@ -57,9 +57,6 @@ def generate_launch_description():
                 'grid_map.height': 40.0,
                 'grid_map.resolution': 0.25,
                 
-                # LiDAR Configuration
-                'lidar.use_lidar': True,
-                
                 # IMU Configuration
                 'imu.use_gyro': True,
                 'imu.use_imu': False,

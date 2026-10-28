@@ -85,7 +85,7 @@ TEST(YawNoiseFloor, AddsInQuadratureWithRotationNoise)
 }
 
 // ---------------------------------------------------------------------------
-// B. Adaptive systematic resampling (resampling.type: systematic)
+// B. Resampling
 // ---------------------------------------------------------------------------
 
 // Multiplies each particle's weight by factor(particle index)
@@ -119,12 +119,10 @@ private:
   std::function<float(size_t)> factor_;
 };
 
-ParticleFilter makeFilter(ResamplingType type)
+ParticleFilter makeFilter()
 {
   ParticleFilterConfig config;
   config.num_particles_ = 100;
-  config.resampling_type_ = type;
-  config.systematic_resampling_config_.eff_sample_size_threshold_ = 0.5f;
   config.random_seed_ = 9;
   ParticleFilter pf(config);
   pf.initialize(Pose(), nullptr);
@@ -137,35 +135,9 @@ bool update(ParticleFilter& pf, std::function<float(size_t)> factor)
   return pf.update(true);
 }
 
-TEST(AdaptiveResampling, KeepsAndAccumulatesWeightsWhileTheEssIsHigh)
+TEST(Resampling, LowVarianceResamplesEveryUpdate)
 {
-  ParticleFilter pf = makeFilter(ResamplingType::SYSTEMATIC);
-  // Mild preference for the first half of the particles: ESS stays above 50 %
-  auto mild = [](size_t i) { return i < 50 ? 1.2f : 1.0f; };
-  ASSERT_TRUE(update(pf, mild));
-  ASSERT_TRUE(update(pf, mild));
-  EXPECT_EQ(pf.getStats().resample_count_, 0u);
-  const auto& p = pf.getParticlesRef();
-  // Not resampled, weights carried over and multiplied: ratio 1.2^2
-  EXPECT_NEAR(p[0].weight_ / p[99].weight_, 1.44f, 1e-4f);
-  EXPECT_GT(pf.getStats().effective_sample_size_, 50.0f);
-}
-
-TEST(AdaptiveResampling, ResamplesWhenTheEssDropsAndResetsWeights)
-{
-  ParticleFilter pf = makeFilter(ResamplingType::SYSTEMATIC);
-  // Only 10 particles keep meaningful weight: ESS ~10 %
-  ASSERT_TRUE(update(pf, [](size_t i) { return i < 10 ? 1.0f : 1e-4f; }));
-  EXPECT_EQ(pf.getStats().resample_count_, 1u);
-  for (const auto& p : pf.getParticlesRef())
-  {
-    EXPECT_FLOAT_EQ(p.weight_, 0.01f);
-  }
-}
-
-TEST(AdaptiveResampling, LowVarianceStillResamplesEveryUpdate)
-{
-  ParticleFilter pf = makeFilter(ResamplingType::LOW_VARIANCE);
+  ParticleFilter pf = makeFilter();
   auto mild = [](size_t i) { return i < 50 ? 1.2f : 1.0f; };
   ASSERT_TRUE(update(pf, mild));
   ASSERT_TRUE(update(pf, mild));
@@ -178,7 +150,7 @@ TEST(AdaptiveResampling, LowVarianceStillResamplesEveryUpdate)
 
 TEST(ShiftParticles, MovesPosesAndTransforms)
 {
-  ParticleFilter pf = makeFilter(ResamplingType::LOW_VARIANCE);
+  ParticleFilter pf = makeFilter();
   const std::vector<Particle> before = pf.getParticlesRef();
   pf.shiftParticles(Pose(0.0f, 0.0f, -0.15f, 0.01f, -0.02f, 0.0f));
   const auto& after = pf.getParticlesRef();
@@ -201,7 +173,7 @@ TEST(ShiftParticles, MovesPosesAndTransforms)
 
 TEST(ShiftParticles, RigidCorrectionPreservesTheSpread)
 {
-  ParticleFilter pf = makeFilter(ResamplingType::LOW_VARIANCE);
+  ParticleFilter pf = makeFilter();
   const std::vector<Particle> before = pf.getParticlesRef();
   const Pose pivot(0.0f, 0.0f, 0.0f);
   pf.applyRigidCorrection(pivot, 1.0f, 2.0f, 0.1f, static_cast<float>(M_PI) / 2.0f);
@@ -224,7 +196,7 @@ TEST(ShiftParticles, RigidCorrectionPreservesTheSpread)
 
 TEST(ShiftParticles, CorrectionMovesFromToTo)
 {
-  ParticleFilter pf = makeFilter(ResamplingType::LOW_VARIANCE);
+  ParticleFilter pf = makeFilter();
   const std::vector<Particle> before = pf.getParticlesRef();
   const Pose from = before[0].pose_;
   const Pose to(from.x_ + 0.3f, from.y_ - 0.2f, from.z_ + 0.05f, from.R_ + 0.01f, from.P_ - 0.02f, from.Y_ + 0.05f);

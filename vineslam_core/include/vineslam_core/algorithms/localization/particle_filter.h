@@ -10,7 +10,6 @@
 #include <vineslam_core/algorithms/localization/motion_models/odometry_motion_model_3d.h>
 #include <vineslam_core/algorithms/localization/measurement_models/gnss_measurement_model.h>
 #include <vineslam_core/algorithms/localization/measurement_models/imu_measurement_model.h>
-#include <vineslam_core/algorithms/localization/resampling/systematic_resampling.h>
 #include <vineslam_core/algorithms/localization/resampling/low_variance_resampling.h>
 #include <vineslam_core/data_structures/geometry/pose.h>
 
@@ -33,15 +32,6 @@ enum class MotionModelType
   ODOMETRY_2D,               ///< 2D odometry (x, y, yaw) with 3DOF noise
   ODOMETRY_3D,               ///< Full 3DOF odometry
   ODOMETRY_2D_IMU_ATTITUDE,  ///< 2D odometry (x, y, yaw) with roll/pitch set by the IMU attitude
-};
-
-/**
- * @brief Resampling algorithm selection
- */
-enum class ResamplingType
-{
-  LOW_VARIANCE,  ///< Low variance
-  SYSTEMATIC,    ///< Systematic resampling with adaptive features
 };
 
 /**
@@ -68,13 +58,6 @@ struct ParticleFilterConfig
 
   /** @brief 3D motion model configuration */
   OdometryMotionModel3DConfig motion_3d_config_;
-
-  // ========== Resampling Configuration ==========
-  /** @brief Type of resampling algorithm */
-  ResamplingType resampling_type_ = ResamplingType::LOW_VARIANCE;
-
-  /** @brief Systematic resampling configuration */
-  SystematicResamplingConfig systematic_resampling_config_;
 
   // ========== Update Control ==========
   /** @brief Minimum translation to trigger update (meters) */
@@ -306,8 +289,7 @@ private:
   std::unique_ptr<OdometryMotionModel2D> motion_model_2d_;
   std::unique_ptr<OdometryMotionModel3D> motion_model_3d_;
 
-  /** @brief Resampling algorithms */
-  std::unique_ptr<SystematicResampling> systematic_resampler_;
+  /** @brief Resampling (low variance, after every update) */
   std::unique_ptr<LowVarianceResampling> low_variance_resampler_;
 
   /** @brief Measurement models for current update cycle */

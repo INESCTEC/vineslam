@@ -48,18 +48,15 @@ private:
 };
 
 // Initialisation, prediction with noise and resampling, as the node: every random generator of the filter is used
-std::vector<Particle> runFilter(unsigned int seed, MotionModelType motion, ResamplingType resampling)
+std::vector<Particle> runFilter(unsigned int seed, MotionModelType motion)
 {
   ParticleFilterConfig config;
   config.num_particles_ = 200;
   config.motion_model_type_ = motion;
-  config.resampling_type_ = resampling;
-  config.systematic_resampling_config_.eff_sample_size_threshold_ = 0.9f;
   // Same derivation as the localization node's random_seed parameter
   config.random_seed_ = seed;
   config.motion_2d_config_.random_seed_ = seed + 1;
   config.motion_3d_config_.random_seed_ = seed + 2;
-  config.systematic_resampling_config_.random_seed_ = seed + 3;
   ParticleFilter pf(config);
   pf.initialize(Pose(), nullptr);
   Pose target;
@@ -110,35 +107,24 @@ bool anyDifferent(const std::vector<Particle>& a, const std::vector<Particle>& b
   return a.size() != b.size();
 }
 
-struct Combination
-{
-  MotionModelType motion_;
-  ResamplingType resampling_;
-};
-
-const Combination kCombinations[] = {
-  { MotionModelType::ODOMETRY_2D, ResamplingType::LOW_VARIANCE },
-  { MotionModelType::ODOMETRY_2D, ResamplingType::SYSTEMATIC },
-  { MotionModelType::ODOMETRY_2D_IMU_ATTITUDE, ResamplingType::SYSTEMATIC },
-  { MotionModelType::ODOMETRY_3D, ResamplingType::LOW_VARIANCE },
-};
+const MotionModelType kMotionModels[] = { MotionModelType::ODOMETRY_2D, MotionModelType::ODOMETRY_2D_IMU_ATTITUDE, MotionModelType::ODOMETRY_3D };
 
 TEST(Determinism, SameSeedSameParticles)
 {
-  for (const auto& c : kCombinations)
+  for (const auto motion : kMotionModels)
   {
-    SCOPED_TRACE("motion " + std::to_string(static_cast<int>(c.motion_)) + ", resampling " + std::to_string(static_cast<int>(c.resampling_)));
-    expectIdentical(runFilter(7, c.motion_, c.resampling_), runFilter(7, c.motion_, c.resampling_));
+    SCOPED_TRACE("motion " + std::to_string(static_cast<int>(motion)));
+    expectIdentical(runFilter(7, motion), runFilter(7, motion));
   }
 }
 
 TEST(Determinism, DifferentSeedDifferentParticles)
 {
   // Guards against a generator silently ignoring its seed (the test above would then still pass)
-  for (const auto& c : kCombinations)
+  for (const auto motion : kMotionModels)
   {
-    SCOPED_TRACE("motion " + std::to_string(static_cast<int>(c.motion_)) + ", resampling " + std::to_string(static_cast<int>(c.resampling_)));
-    EXPECT_TRUE(anyDifferent(runFilter(7, c.motion_, c.resampling_), runFilter(8, c.motion_, c.resampling_)));
+    SCOPED_TRACE("motion " + std::to_string(static_cast<int>(motion)));
+    EXPECT_TRUE(anyDifferent(runFilter(7, motion), runFilter(8, motion)));
   }
 }
 

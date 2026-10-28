@@ -196,7 +196,6 @@ private:
     OFF,    ///< Not run (v2)
     APPLY,  ///< Run after every LiDAR update from the dominant particle cluster; the particles are moved rigidly to the optimised pose (v3 S3)
   };
-  double scan_to_map_gain_ = 1.0;                                     ///< scan_to_map.gain: fraction of the correction applied (1 = LeGO-LOAM)
   static constexpr double SCAN_TO_MAP_MAX_CORRECTION_XY = 0.5;        ///< Larger corrections are rejected [m]
   static constexpr double SCAN_TO_MAP_MAX_CORRECTION_ANGLE = 0.0524;  ///< Larger roll / pitch / yaw corrections are rejected [rad]
   size_t scan_to_map_applied_ = 0, scan_to_map_rejected_ = 0;
@@ -224,8 +223,6 @@ private:
   static constexpr double LOOP_MIN_TIME_GAP = 30.0;          ///< And at least this older [s]
   static constexpr int LOOP_HISTORY_KEYFRAMES = 25;          ///< Submap = candidate +- this many keyframes
   static constexpr double LOOP_MAX_FITNESS = 0.3;            ///< ICP fitness score acceptance [m^2] (LeGO-LOAM)
-  bool loop_reject_degenerate_ = false;                      ///< loop.reject_degenerate: reject registrations degenerate in some direction (rows); off = LeGO-LOAM
-  bool loop_refine_ = false;                                 ///< loop.refine: refine the ICP result with the scan-to-map optimiser; off = LeGO-LOAM
   static constexpr double LOOP_MAX_CORRECTION_BASE = 0.5;    ///< Plausible correction of the newest keyframe [m] ...
   static constexpr double LOOP_MAX_CORRECTION_RATIO = 0.02;  ///< ... plus this fraction of the path since the candidate
   size_t loop_rejected_implausible_ = 0;
@@ -233,7 +230,7 @@ private:
   static constexpr double LOOP_SIGMA_TRANSLATION = 0.1;  ///< Loop factor noise, translation [m]
   static constexpr double LOOP_MIN_INTERVAL = 1.0;       ///< Between attempts [s]
   double loop_last_attempt_ = -1.0;
-  size_t loop_attempts_ = 0, loop_accepted_ = 0, loop_rejected_fitness_ = 0, loop_rejected_degenerate_ = 0, loop_failed_ = 0;
+  size_t loop_attempts_ = 0, loop_accepted_ = 0, loop_rejected_fitness_ = 0, loop_failed_ = 0;
   double loop_last_correction_ = 0.0;  ///< Translation of the last accepted loop's correction of the newest keyframe [m]
   float loop_last_fitness_ = 0.0f;
   std::deque<std::pair<size_t, size_t>> loop_rejected_pairs_;  ///< Latest rejected attempts (for RViz)
@@ -245,13 +242,6 @@ private:
   /** @brief Tries a loop closure between the newest keyframe and an old one nearby; adds the factor if accepted */
   bool tryLoopClosure(const rclcpp::Time& timestamp);
   ScanToMapMode scan_to_map_mode_ = ScanToMapMode::OFF;
-  /** @brief scan_to_map.features: which scan features the optimisation and its keyframes use */
-  enum class ScanToMapFeatures
-  {
-    VINESLAM,  ///< corners, planars + ground of the filter
-    LEGO,      ///< LeGO-LOAM's: less-sharp edges, less flat + outliers (features.lego_sets in the extractor)
-  };
-  ScanToMapFeatures scan_to_map_features_ = ScanToMapFeatures::VINESLAM;
   std::vector<vineslam_core::Corner> latest_less_sharp_;  ///< LeGO-LOAM sets of the latest scan
   std::vector<vineslam_core::Planar> latest_lego_less_flat_;
   std::vector<vineslam_core::Point> latest_outliers_;
@@ -270,21 +260,6 @@ private:
   size_t scan_to_map_no_map_ = 0;                                                             ///< LiDAR updates without a local map yet
   double scan_to_map_sum_dyaw_ = 0.0, scan_to_map_sum_dz_ = 0.0;                              ///< Sums of the corrections (systematic bias)
   rclcpp::Publisher<geometry_msgs::msg::PoseStamped>::SharedPtr scan_to_map_pose_publisher_;  ///< /vineslam/scan_to_map/pose
-
-  /** @brief ground.observation: z/roll/pitch observed from the ground planes after each LiDAR update (G1) */
-  enum class GroundObservation
-  {
-    OFF,           ///< Not run (v2)
-    Z,             ///< Shift the particles' z (roll/pitch from the IMU; the ground roll/pitch only reported)
-    Z_ROLL_PITCH,  ///< Shift z, roll and pitch (without an IMU attitude)
-  };
-  GroundObservation ground_observation_ = GroundObservation::OFF;
-  vineslam_core::PoseRefinerConfig ground_config_;                ///< ground.* parameters: z/roll/pitch against the ground planes only
-  float ground_gain_ = 0.3f;                                      ///< Fraction of the observed correction applied per update
-  std::unique_ptr<vineslam_core::PoseRefiner> ground_estimator_;  ///< Created when ground_observation_ is not OFF
-  vineslam_core::RefineResult last_ground_;                       ///< Last ground observation
-  size_t ground_count_ = 0;                                       ///< Ground observations run
-  size_t ground_outcomes_[5] = {};                                ///< Per vineslam_core::RefineOutcome
 
   // Keyframes (Fase 2 F2.1): mapping.keyframes.* / mapping.map_from_keyframes
   bool keyframes_enabled_ = false;                         ///< Create and store keyframes (no effect on the map by itself)
@@ -503,7 +478,6 @@ private:
     LESS_FLAT,  ///< The less-flat planars after a voxel filter (LeGO-LOAM-like, features at all ranges)
   } planar_source_ = PlanarSource::FLAT;
   static constexpr double PLANAR_VOXEL_SIZE = 0.2;  ///< Voxel of the less-flat planars [m]
-  int planar_max_points_ = 0;                       ///< lidar.planar_max_points (0 = no cap)
   size_t planars_input_ = 0;                        ///< Less-flat planars of the last scan before the voxel filter
   size_t planars_kept_ = 0;                         ///< ... and after it
   vineslam_core::SemiPlane latest_ground_plane_;    ///< Latest ground plane from LiDAR
@@ -511,7 +485,6 @@ private:
   // LiDAR scan synchronisation (lidar.sync_features / lidar.align_to_update_time)
   bool sync_features_ = false;                          ///< Use only complete scans (all feature topics with the same stamp), each once
   bool align_to_update_time_ = false;                   ///< Move the scan to the robot frame at the odometry (update) time
-  double scan_time_offset_ = 0.0;                       ///< Added to the scan stamp for the alignment [s]
   vineslam_core::FeatureScanAssembler scan_assembler_;  ///< Groups the feature topics by stamp
   vineslam_core::MotionBuffer motion_buffer_{ 2.0 };    ///< Dead-reckoning history (odometry + gyro yaw) for the alignment
   double dr_x_ = 0.0, dr_y_ = 0.0, dr_yaw_ = 0.0;       ///< Dead-reckoning pose fed to motion_buffer_
@@ -566,7 +539,6 @@ private:
   void loadScanToMapParameters();
   void loadBackendParameters();
   void loadLoopParameters();
-  void loadGroundParameters();
   void loadMapParameters();
   void logParameters();
 

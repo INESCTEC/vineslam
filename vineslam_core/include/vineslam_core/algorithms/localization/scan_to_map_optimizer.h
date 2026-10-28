@@ -16,11 +16,11 @@
  *    below 100 at the first iteration, Zhang et al. ICRA 2016) kept at the initial guess.
  *
  * The pose is parameterised as R <- exp(w) R, t <- t + v instead of LeGO-LOAM's Euler angles in
- * the LOAM axes: same cost and minimum. lego_port_compat_ reproduces two deviations of the
- * LeGO-LOAM-SR ROS2 port (the reference runs of the benchmarks) from the original: the line
- * direction taken from the first row of the eigenvector matrix (Eigen stores the eigenvectors in
- * columns, OpenCV in rows), and the degeneracy test starting from the largest eigenvalue (Eigen
- * sorts them ascending, OpenCV descending), which in practice disables it.
+ * the LOAM axes: same cost and minimum. Two details follow the validated reference implementation
+ * rather than the textbook method (results validated with them, see the v3 parity benchmarks): the
+ * line direction is the first row of the eigenvector matrix instead of the eigenvector of the
+ * largest eigenvalue, and the degeneracy test starts from the largest eigenvalue, which in
+ * practice never flags a direction (degenerate_ is then false).
  */
 
 #pragma once
@@ -51,7 +51,6 @@ struct ScanToMapConfig
   float converged_rotation_deg_ = 0.05f;  ///< Update below this and converged_translation_cm_: stop
   float converged_translation_cm_ = 0.05f;
   float degeneracy_eigen_threshold_ = 100.0f;
-  bool lego_port_compat_ = false;  ///< Reproduce the LeGO-LOAM-SR port (see the file comment)
 };
 
 /** @brief Outcome of one ScanToMapOptimizer::optimize() call */

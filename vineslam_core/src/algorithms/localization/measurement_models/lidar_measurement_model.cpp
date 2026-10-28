@@ -17,32 +17,12 @@ namespace vineslam_core
 // Constructor / Destructor
 // ============================================================================
 
-LiDARMeasurementModel::LiDARMeasurementModel(const LiDARMeasurementModelConfig& config, TopologicalMap* topological_map)
-  : config_(config), topological_map_(topological_map), has_features_(false), correspondence_builder_(config.correspondences_), gpu_initialized_(false)
+LiDARMeasurementModel::LiDARMeasurementModel(const LiDARMeasurementModelConfig& config, TopologicalMap* topological_map) : config_(config), topological_map_(topological_map), has_features_(false), correspondence_builder_(config.correspondences_)
 {
   // Initialize normalizers
   normalizer_corner_ = 1.0f / (config_.sigma_corner_matching_ * std::sqrt(2.0f * M_PI));
   normalizer_planar_ = 1.0f / (config_.sigma_planar_matching_ * std::sqrt(2.0f * M_PI));
   normalizer_ground_plane_ = 1.0f / (config_.sigma_ground_plane_matching_ * std::sqrt(2.0f * M_PI));
-
-  // Initialize GPU if enabled
-  if (config_.use_gpu_)
-  {
-    gpu_initialized_ = initializeGPU();
-    if (!gpu_initialized_)
-    {
-      std::cerr << "[LiDARMeasurementModel] Failed to initialize GPU, falling back to CPU" << std::endl;
-      config_.use_gpu_ = false;
-    }
-  }
-}
-
-LiDARMeasurementModel::~LiDARMeasurementModel()
-{
-  if (gpu_initialized_)
-  {
-    cleanupGPU();
-  }
 }
 
 // ============================================================================
@@ -85,12 +65,6 @@ void LiDARMeasurementModel::applyMeasurementModel(std::vector<Particle>& particl
     applyPointToPlane(particles);
     return;
   }
-  // Choose between GPU and CPU implementation
-  if (config_.use_gpu_ && gpu_initialized_)
-  {
-    applyMeasurementModelGPU(particles);
-  }
-  else
   {
     const auto t0 = std::chrono::steady_clock::now();
     // CPU implementation
@@ -267,28 +241,12 @@ void LiDARMeasurementModel::reset()
 
 void LiDARMeasurementModel::updateConfig(const LiDARMeasurementModelConfig& config)
 {
-  bool gpu_state_changed = (config.use_gpu_ != config_.use_gpu_);
-
   config_ = config;
   correspondence_builder_ = CorrespondenceBuilder(config_.correspondences_);
 
   // Reinitialize normalizers
   normalizer_corner_ = 1.0f / (config_.sigma_corner_matching_ * std::sqrt(2.0f * M_PI));
   normalizer_planar_ = 1.0f / (config_.sigma_planar_matching_ * std::sqrt(2.0f * M_PI));
-
-  // Handle GPU state changes
-  if (gpu_state_changed)
-  {
-    if (config_.use_gpu_ && !gpu_initialized_)
-    {
-      gpu_initialized_ = initializeGPU();
-    }
-    else if (!config_.use_gpu_ && gpu_initialized_)
-    {
-      cleanupGPU();
-      gpu_initialized_ = false;
-    }
-  }
 }
 
 namespace
@@ -451,6 +409,7 @@ void LiDARMeasurementModel::calculateGroundPointsWeight(const Particle& particle
 
   weight = w_ground_plane;
 }
+
 size_t LiDARMeasurementModel::getMeasurementCount() const
 {
   return measurement_count_;
@@ -460,41 +419,5 @@ std::string LiDARMeasurementModel::getName() const
 {
   return "LiDARMeasurementModel";
 }
-
-// ============================================================================
-// GPU Stub Methods (implemented in .cu file)
-// ============================================================================
-
-// These are implemented in lidar_measurement_model.cu when CUDA is available
-#ifndef USE_CUDA
-
-bool LiDARMeasurementModel::initializeGPU()
-{
-  std::cerr << "[LiDARMeasurementModel] CUDA not available, GPU initialization failed" << std::endl;
-  return false;
-}
-
-void LiDARMeasurementModel::cleanupGPU()
-{
-  // No-op without CUDA
-}
-
-void LiDARMeasurementModel::applyMeasurementModelGPU(std::vector<Particle>& particles)
-{
-  std::cerr << "[LiDARMeasurementModel] CUDA not available, falling back to CPU" << std::endl;
-  applyMeasurementModel(particles);
-}
-
-void LiDARMeasurementModel::transferParticlesToGPU(const std::vector<Particle>& particles)
-{
-  // No-op without CUDA
-}
-
-void LiDARMeasurementModel::retrieveWeightsFromGPU(std::vector<Particle>& particles)
-{
-  // No-op without CUDA
-}
-
-#endif  // !USE_CUDA
 
 }  // namespace vineslam_core

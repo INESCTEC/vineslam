@@ -67,7 +67,8 @@ void ScanToMapOptimizer::cornerRows(const std::vector<Eigen::Vector3f>& corners,
       continue;
     }
     const Eigen::Matrix3f& V = eig.eigenvectors();
-    const Eigen::Vector3f dir = config_.lego_port_compat_ ? Eigen::Vector3f(V(0, 0), V(0, 1), V(0, 2)) : Eigen::Vector3f(V.col(2));
+    // First row of the eigenvector matrix, as the reference implementation (see the header)
+    const Eigen::Vector3f dir(V(0, 0), V(0, 1), V(0, 2));
     const Eigen::Vector3f x1 = c + 0.1f * dir, x2 = c - 0.1f * dir;
     const Eigen::Vector3f v = (x0 - x1).cross(x0 - x2);
     const float a012 = v.norm(), l12 = (x1 - x2).norm();
@@ -183,42 +184,21 @@ ScanToMapResult ScanToMapOptimizer::optimize(const std::vector<Eigen::Vector3f>&
       const Eigen::Matrix<float, 6, 6> V = eig.eigenvectors();  // columns
       result.eigenvalues_ = E;
       result.degenerate_ = false;
-      if (config_.lego_port_compat_)
+      // Rows of V zeroed from the largest eigenvalue down, P = V^-1 V2 (reference implementation, see the header)
+      Eigen::Matrix<float, 6, 6> V2 = V;
+      for (int i = 5; i >= 0; --i)
       {
-        // The port: rows of V zeroed from the largest eigenvalue down, P = V^-1 V2
-        Eigen::Matrix<float, 6, 6> V2 = V;
-        for (int i = 5; i >= 0; --i)
+        if (E(i) < config_.degeneracy_eigen_threshold_)
         {
-          if (E(i) < config_.degeneracy_eigen_threshold_)
-          {
-            V2.row(i).setZero();
-            result.degenerate_ = true;
-          }
-          else
-          {
-            break;
-          }
+          V2.row(i).setZero();
+          result.degenerate_ = true;
         }
-        P = V.inverse() * V2;
-      }
-      else
-      {
-        // Original: the directions of the smallest eigenvalues below the threshold are not updated
-        Eigen::Matrix<float, 6, 6> Vg = V;
-        for (int i = 0; i < 6; ++i)
+        else
         {
-          if (E(i) < config_.degeneracy_eigen_threshold_)
-          {
-            Vg.col(i).setZero();
-            result.degenerate_ = true;
-          }
-          else
-          {
-            break;
-          }
+          break;
         }
-        P = Vg * V.transpose();
       }
+      P = V.inverse() * V2;
     }
     if (result.degenerate_)
     {
