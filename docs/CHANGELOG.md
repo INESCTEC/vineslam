@@ -49,6 +49,7 @@ routine `Updated README`/`Updated gitlab-ci` commits are omitted.
 - `imu.offset_pitch` parameter for out-of-the-box IMU sensor usage without hardware-specific recalibration.
 
 ### Changed
+- Localization parameters cleaned up (v3): `loadParameters()` split per module; 43 algorithm constants are no longer parameters (`motion_model.sigma_xy`, `imu.attitude_tau` / `attitude_compensate_centripetal` / `max_gap`, `lidar.planar_voxel_size`, `lidar.point_to_plane.sigma` / `kernel_scale`, `lidar.correspondences.*` except `diagnostics` / `association_check_samples`, `mapping.keyframes.min_cluster_mass`, `scan_to_map.max_correction_*` / `local_radius` / `keyframe_voxel`, `mapping.backend.edge_sigma_*` / `attitude_sigma` / `gnss_huber_k` / `gnss_sigma_xy` / `gnss_max_age` / `max_correction_*`, `loop.*` except `enabled` / `reject_degenerate` / `refine`), same values; a parameter file that still sets one gets a warning. The loop factor noise is now always 0.02 rad / 0.1 m (the variance = fitness option, never used since its validation, is gone). Golden replay of the full vineyard dataset A bag byte for byte identical; 135 → 92 parameters.
 - Increased the number of planar features extracted by `vineslam_feature_extractor_node`.
 - Reworked the 2D motion measurement model: roll, pitch and Z noise are no longer proportional to odometry translation (previously all motion-model noise terms scaled with translation distance).
 - Removed the hard-coded TF previously applied to `/odom` in `vineslam_localization_node`.

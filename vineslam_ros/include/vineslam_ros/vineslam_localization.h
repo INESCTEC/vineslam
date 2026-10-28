@@ -211,9 +211,9 @@ private:
     DIAGNOSTICS,  ///< Run after every LiDAR update from the dominant particle cluster, reported; the estimate is unchanged
     APPLY,        ///< As DIAGNOSTICS, and the particles are moved rigidly to the optimised pose (v3 S3)
   };
-  double scan_to_map_gain_ = 1.0;                     ///< scan_to_map.gain: fraction of the correction applied (1 = LeGO-LOAM)
-  double scan_to_map_max_correction_xy_ = 0.5;        ///< Larger corrections are rejected [m]
-  double scan_to_map_max_correction_angle_ = 0.0524;  ///< Larger roll / pitch / yaw corrections are rejected [rad]
+  double scan_to_map_gain_ = 1.0;                                     ///< scan_to_map.gain: fraction of the correction applied (1 = LeGO-LOAM)
+  static constexpr double SCAN_TO_MAP_MAX_CORRECTION_XY = 0.5;        ///< Larger corrections are rejected [m]
+  static constexpr double SCAN_TO_MAP_MAX_CORRECTION_ANGLE = 0.0524;  ///< Larger roll / pitch / yaw corrections are rejected [rad]
   size_t scan_to_map_applied_ = 0, scan_to_map_rejected_ = 0;
   bool scan_to_map_publish_map_ = false;                                                      ///< scan_to_map.publish_map: global map of the keyframe clouds on /vineslam/scan_to_map/map
   rclcpp::Publisher<sensor_msgs::msg::PointCloud2>::SharedPtr scan_to_map_map_publisher_;     ///< /vineslam/scan_to_map/map (local map)
@@ -228,25 +228,25 @@ private:
     RADIUS,  ///< Within scan_to_map.local_radius, one per scan_to_map.keyframe_voxel (LeGO-LOAM without loop closure)
   };
   LocalMapSelection scan_to_map_local_map_ = LocalMapSelection::RECENT;
-  double scan_to_map_local_radius_ = 40.0;                              ///< [m] (inside the 50 m of the resident topological nodes)
-  double scan_to_map_keyframe_voxel_ = 1.0;                             ///< [m]
+  static constexpr double SCAN_TO_MAP_LOCAL_RADIUS = 40.0;              ///< [m] (inside the 50 m of the resident topological nodes)
+  static constexpr double SCAN_TO_MAP_KEYFRAME_VOXEL = 1.0;             ///< [m]
   std::vector<size_t> scan_to_map_local_ids_;                           ///< Keyframes of the last local map build
   std::unique_ptr<vineslam_core::KeyframeCloudStore> keyframe_clouds_;  ///< Keyframe scans per topological node, released with the nodes
 
   // Loop closures (v3 S7): LeGO-LOAM's detection and ICP registration, plus a degeneracy test
-  bool loop_enabled_ = false;                ///< loop.enabled (needs mapping.backend shadow / pose_graph and scan_to_map)
-  double loop_search_radius_ = 7.0;          ///< loop.search_radius: candidate keyframes within this distance [m]
-  double loop_min_time_gap_ = 30.0;          ///< loop.min_time_gap: and at least this older [s]
-  int loop_history_keyframes_ = 25;          ///< loop.history_keyframes: submap = candidate +- this many keyframes
-  double loop_max_fitness_ = 0.3;            ///< loop.max_fitness: ICP fitness score acceptance [m^2] (LeGO-LOAM)
-  bool loop_reject_degenerate_ = false;      ///< loop.reject_degenerate: reject registrations degenerate in some direction (rows); off = LeGO-LOAM
-  bool loop_refine_ = false;                 ///< loop.refine: refine the ICP result with the scan-to-map optimiser; off = LeGO-LOAM
-  double loop_max_correction_base_ = 0.5;    ///< loop.max_correction_base: plausible correction of the newest keyframe [m] ...
-  double loop_max_correction_ratio_ = 0.02;  ///< loop.max_correction_ratio: ... plus this fraction of the path since the candidate (0 = no test, LeGO-LOAM)
+  bool loop_enabled_ = false;                                ///< loop.enabled (needs mapping.backend shadow / pose_graph and scan_to_map)
+  static constexpr double LOOP_SEARCH_RADIUS = 7.0;          ///< Candidate keyframes within this distance [m]
+  static constexpr double LOOP_MIN_TIME_GAP = 30.0;          ///< And at least this older [s]
+  static constexpr int LOOP_HISTORY_KEYFRAMES = 25;          ///< Submap = candidate +- this many keyframes
+  static constexpr double LOOP_MAX_FITNESS = 0.3;            ///< ICP fitness score acceptance [m^2] (LeGO-LOAM)
+  bool loop_reject_degenerate_ = false;                      ///< loop.reject_degenerate: reject registrations degenerate in some direction (rows); off = LeGO-LOAM
+  bool loop_refine_ = false;                                 ///< loop.refine: refine the ICP result with the scan-to-map optimiser; off = LeGO-LOAM
+  static constexpr double LOOP_MAX_CORRECTION_BASE = 0.5;    ///< Plausible correction of the newest keyframe [m] ...
+  static constexpr double LOOP_MAX_CORRECTION_RATIO = 0.02;  ///< ... plus this fraction of the path since the candidate
   size_t loop_rejected_implausible_ = 0;
-  double loop_sigma_rotation_ = 0.0;     ///< loop.sigma_rotation [rad]; 0 = sqrt(fitness) (LeGO-LOAM)
-  double loop_sigma_translation_ = 0.0;  ///< loop.sigma_translation [m]; 0 = sqrt(fitness) (LeGO-LOAM)
-  double loop_min_interval_ = 1.0;       ///< loop.min_interval: between attempts [s]
+  static constexpr double LOOP_SIGMA_ROTATION = 0.02;    ///< Loop factor noise, rotation [rad] (LeGO-LOAM: sqrt(fitness), less sharp maps near the closed loops)
+  static constexpr double LOOP_SIGMA_TRANSLATION = 0.1;  ///< Loop factor noise, translation [m]
+  static constexpr double LOOP_MIN_INTERVAL = 1.0;       ///< Between attempts [s]
   double loop_last_attempt_ = -1.0;
   size_t loop_attempts_ = 0, loop_accepted_ = 0, loop_rejected_fitness_ = 0, loop_rejected_degenerate_ = 0, loop_failed_ = 0;
   double loop_last_correction_ = 0.0;  ///< Translation of the last accepted loop's correction of the newest keyframe [m]
@@ -359,12 +359,12 @@ private:
   std::vector<Eigen::Vector2d> track_fixes_;    ///< Fixes of the current stretch (straightness check)
   double gnss_init_track_max_deviation_ = 0.1;  ///< Maximum distance of the stretch's fixes to its chord [m]
 
-  bool backend_shadow_ = false;                 ///< Keyframe graph optimised and published; nothing fed back to the PF or the map
-  bool backend_feedback_ = false;               ///< mapping.backend "pose_graph": the graph correction re-anchors the particles at every keyframe
-  double backend_max_correction_xy_ = 0.2;      ///< Larger corrections are applied over several keyframes [m]
-  double backend_max_correction_yaw_ = 0.0175;  ///< [rad]
-  size_t backend_corrections_ = 0;              ///< Re-anchorings applied
-  size_t backend_corrections_limited_ = 0;      ///< Of which capped by the maximum
+  bool backend_shadow_ = false;                                 ///< Keyframe graph optimised and published; nothing fed back to the PF or the map
+  bool backend_feedback_ = false;                               ///< mapping.backend "pose_graph": the graph correction re-anchors the particles at every keyframe
+  static constexpr double BACKEND_MAX_CORRECTION_XY = 0.2;      ///< Larger corrections are applied over several keyframes [m]
+  static constexpr double BACKEND_MAX_CORRECTION_YAW = 0.0175;  ///< [rad]
+  size_t backend_corrections_ = 0;                              ///< Re-anchorings applied
+  size_t backend_corrections_limited_ = 0;                      ///< Of which capped by the maximum
   double backend_last_correction_xy_ = 0.0, backend_last_correction_yaw_ = 0.0;
   struct GnssFix
   {
@@ -373,11 +373,11 @@ private:
     double sigma_xy_ = 0.0;                               ///< From the message covariance, or the parameter
     int status_ = -1;
   } last_gnss_fix_;
-  double backend_gnss_sigma_xy_ = 0.05;                                                         ///< When the fix has no covariance [m]
+  static constexpr double BACKEND_GNSS_SIGMA_XY = 0.05;                                         ///< When the fix has no covariance [m]
   double backend_gnss_sigma_z_ = 0.1;                                                           ///< Vertical sigma [m] (large when the receiver gives no altitude)
   double backend_gnss_sigma_xy_min_ = 0.0;                                                      ///< Floor of the horizontal sigma of the GNSS factors (consecutive fixes have correlated errors) [m]
   int backend_gnss_min_status_ = 0;                                                             ///< Minimum NavSatStatus.status for a GNSS factor
-  double backend_gnss_max_age_ = 0.15;                                                          ///< Maximum time between the fix and the keyframe [s]
+  static constexpr double BACKEND_GNSS_MAX_AGE = 0.15;                                          ///< Maximum time between the fix and the keyframe [s]
   rclcpp::Publisher<visualization_msgs::msg::MarkerArray>::SharedPtr graph_markers_publisher_;  ///< /vineslam/graph/markers
   rclcpp::Publisher<nav_msgs::msg::Path>::SharedPtr graph_path_publisher_;                      ///< /vineslam/graph/path (optimised keyframes)
   rclcpp::Publisher<nav_msgs::msg::Path>::SharedPtr graph_pf_path_publisher_;                   ///< /vineslam/graph/pf_path (PF keyframe poses)
@@ -486,12 +486,12 @@ private:
   float first_imu_pitch_ = 0.0f;         ///> Previous angular velocity (Z) for integration [rad/s]
   bool has_last_imu_ = false;            ///> Flag indicating first IMU message received
 
-  vineslam_core::AttitudeEstimatorConfig attitude_config_;     ///< Attitude estimator configuration
-  vineslam_core::AttitudeEstimator attitude_estimator_;        ///< Roll/pitch from gyro + accelerometer in base frame
-  bool attitude_compensate_centripetal_ = true;                ///< Remove odometry centripetal acceleration (v * w) from the accelerometer
-  Eigen::Matrix3d imu_to_base_ = Eigen::Matrix3d::Identity();  ///< Rotation from IMU frame to base frame (from TF)
-  bool has_imu_to_base_ = false;                               ///< Whether imu_to_base_ was obtained from TF
-  double last_odom_linear_vel_ = 0.0;                          ///< Latest odometry forward velocity [m/s]
+  vineslam_core::AttitudeEstimatorConfig attitude_config_;       ///< Attitude estimator configuration
+  vineslam_core::AttitudeEstimator attitude_estimator_;          ///< Roll/pitch from gyro + accelerometer in base frame
+  static constexpr bool ATTITUDE_COMPENSATE_CENTRIPETAL = true;  ///< Remove odometry centripetal acceleration (v * w) from the accelerometer
+  Eigen::Matrix3d imu_to_base_ = Eigen::Matrix3d::Identity();    ///< Rotation from IMU frame to base frame (from TF)
+  bool has_imu_to_base_ = false;                                 ///< Whether imu_to_base_ was obtained from TF
+  double last_odom_linear_vel_ = 0.0;                            ///< Latest odometry forward velocity [m/s]
   double last_odom_angular_vel_ = 0.0;
   bool gyro_bias_correction_ = false;  ///< Use the bias-corrected base_link yaw rate in the motion model
   double base_yaw_rate_ = 0.0;         ///< Latest bias-corrected yaw rate in base_link [rad/s]
@@ -499,9 +499,9 @@ private:
 
   std::vector<std::future<void>> node_write_tasks_;  ///< Background writes of detached topological nodes
 
-  double imu_max_gap_ = 0.5;           ///< Largest IMU message gap whose rotation is still integrated [s]
-  double expected_imu_period_ = 0.05;  ///< Running estimate of the nominal IMU period [s]
-  size_t imu_period_samples_ = 0;      ///< Samples used for the initial IMU period estimate
+  static constexpr double IMU_MAX_GAP = 0.5;  ///< Largest IMU message gap whose rotation is still integrated [s]
+  double expected_imu_period_ = 0.05;         ///< Running estimate of the nominal IMU period [s]
+  size_t imu_period_samples_ = 0;             ///< Samples used for the initial IMU period estimate
 
   vineslam_core::Parameters core_params_;  ///> Core VineSLAM parameters
 
@@ -518,11 +518,11 @@ private:
     FLAT,       ///< The flat planars of the extractor (v2)
     LESS_FLAT,  ///< The less-flat planars after a voxel filter (LeGO-LOAM-like, features at all ranges)
   } planar_source_ = PlanarSource::FLAT;
-  double planar_voxel_size_ = 0.2;                ///< lidar.planar_voxel_size [m]
-  int planar_max_points_ = 0;                     ///< lidar.planar_max_points (0 = no cap)
-  size_t planars_input_ = 0;                      ///< Less-flat planars of the last scan before the voxel filter
-  size_t planars_kept_ = 0;                       ///< ... and after it
-  vineslam_core::SemiPlane latest_ground_plane_;  ///< Latest ground plane from LiDAR
+  static constexpr double PLANAR_VOXEL_SIZE = 0.2;  ///< Voxel of the less-flat planars [m]
+  int planar_max_points_ = 0;                       ///< lidar.planar_max_points (0 = no cap)
+  size_t planars_input_ = 0;                        ///< Less-flat planars of the last scan before the voxel filter
+  size_t planars_kept_ = 0;                         ///< ... and after it
+  vineslam_core::SemiPlane latest_ground_plane_;    ///< Latest ground plane from LiDAR
 
   // LiDAR scan synchronisation (lidar.sync_features / lidar.align_to_update_time)
   bool sync_features_ = false;                          ///< Use only complete scans (all feature topics with the same stamp), each once
@@ -586,6 +586,9 @@ private:
   void loadGroundParameters();
   void loadMapParameters();
   void logParameters();
+
+  /** @brief Warns about parameters that became constants and are still given (their value is ignored) */
+  void warnRemovedParameters();
 
   /** @brief Declares a parameter with the current `value` as default and reads it back into `value` */
   template <typename T>

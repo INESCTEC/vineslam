@@ -76,7 +76,64 @@ void VineSLAMLocalization::loadParameters()
   loadBackendParameters();
   loadGroundParameters();
   loadMapParameters();
+  warnRemovedParameters();
   logParameters();
+}
+
+void VineSLAMLocalization::warnRemovedParameters()
+{
+  // Parameters that became constants of the algorithm (v3 cleanup): a value given for them is ignored
+  static const std::vector<std::string> removed = { "motion_model.sigma_xy",
+                                                    "imu.attitude_tau",
+                                                    "imu.attitude_compensate_centripetal",
+                                                    "imu.max_gap",
+                                                    "lidar.planar_voxel_size",
+                                                    "lidar.point_to_plane.sigma",
+                                                    "lidar.point_to_plane.kernel_scale",
+                                                    "lidar.correspondences.k_neighbours",
+                                                    "lidar.correspondences.min_neighbours",
+                                                    "lidar.correspondences.search_radius_cells",
+                                                    "lidar.correspondences.max_neighbour_dist",
+                                                    "lidar.correspondences.min_extent",
+                                                    "lidar.correspondences.max_plane_thickness",
+                                                    "lidar.correspondences.max_line_thickness",
+                                                    "lidar.correspondences.max_thickness_ratio",
+                                                    "mapping.keyframes.min_cluster_mass",
+                                                    "scan_to_map.max_correction_xy",
+                                                    "scan_to_map.max_correction_angle",
+                                                    "scan_to_map.local_radius",
+                                                    "scan_to_map.keyframe_voxel",
+                                                    "mapping.backend.edge_sigma_xy",
+                                                    "mapping.backend.edge_sigma_xy_per_m",
+                                                    "mapping.backend.edge_sigma_z",
+                                                    "mapping.backend.edge_sigma_z_per_m",
+                                                    "mapping.backend.edge_sigma_tilt",
+                                                    "mapping.backend.edge_sigma_tilt_per_m",
+                                                    "mapping.backend.edge_sigma_yaw",
+                                                    "mapping.backend.edge_sigma_yaw_per_m",
+                                                    "mapping.backend.attitude_sigma",
+                                                    "mapping.backend.gnss_huber_k",
+                                                    "mapping.backend.gnss_sigma_xy",
+                                                    "mapping.backend.gnss_max_age",
+                                                    "mapping.backend.max_correction_xy",
+                                                    "mapping.backend.max_correction_yaw",
+                                                    "loop.search_radius",
+                                                    "loop.min_time_gap",
+                                                    "loop.history_keyframes",
+                                                    "loop.max_fitness",
+                                                    "loop.min_interval",
+                                                    "loop.sigma_rotation",
+                                                    "loop.sigma_translation",
+                                                    "loop.max_correction_base",
+                                                    "loop.max_correction_ratio" };
+  const auto& overrides = this->get_node_parameters_interface()->get_parameter_overrides();
+  for (const auto& name : removed)
+  {
+    if (overrides.count(name) > 0)
+    {
+      RCLCPP_WARN(this->get_logger(), "Parameter %s is no longer configurable (a constant of the algorithm): the value given is ignored", name.c_str());
+    }
+  }
 }
 
 void VineSLAMLocalization::loadFrameParameters()
@@ -119,7 +176,6 @@ void VineSLAMLocalization::loadParticleFilterParameters()
   declareAndGet("motion_model.sigma_xx", motion.sigma_xx_);
   declareAndGet("motion_model.sigma_yy", motion.sigma_yy_);
   declareAndGet("motion_model.sigma_zz", motion.sigma_zz_);
-  declareAndGet("motion_model.sigma_xy", motion.sigma_xy_);
   declareAndGet("motion_model.sigma_yaw_yaw", motion.sigma_yaw_yaw_);
   declareAndGet("motion_model.sigma_yaw_trans", motion.sigma_yaw_trans_);
   declareAndGet("motion_model.sigma_roll", motion.sigma_roll_);
@@ -180,9 +236,6 @@ void VineSLAMLocalization::loadImuParameters()
   declareAndGet("imu.use_gyro", imu_config_.use_gyro_);
   declareAndGet("imu.use_imu", imu_config_.use_imu_);
   declareAndGet("imu.offset_pitch", imu_config_.offset_pitch_);
-  declareAndGet("imu.attitude_tau", attitude_config_.time_constant_);
-  declareAndGet("imu.attitude_compensate_centripetal", attitude_compensate_centripetal_);
-  declareAndGet("imu.max_gap", imu_max_gap_);
   declareAndGet("imu.gyro_bias_estimation", attitude_config_.estimate_gyro_bias_);
   declareAndGet("imu.gyro_bias_correction", gyro_bias_correction_);
   RCLCPP_INFO(this->get_logger(), "imu.gyro_bias_estimation: %s, imu.gyro_bias_correction (yaw): %s", attitude_config_.estimate_gyro_bias_ ? "true" : "false", gyro_bias_correction_ ? "true" : "false");
@@ -216,12 +269,11 @@ void VineSLAMLocalization::loadLidarParameters()
   // Planar features: the flat planars (v2) or the less-flat planars after a voxel filter
   std::string planar_source = "flat";
   declareAndGet("lidar.planar_source", planar_source);
-  declareAndGet("lidar.planar_voxel_size", planar_voxel_size_);
   declareAndGet("lidar.planar_max_points", planar_max_points_);
   if (planar_source == "less_flat")
   {
     planar_source_ = PlanarSource::LESS_FLAT;
-    RCLCPP_INFO(this->get_logger(), "lidar.planar_source: less_flat (voxel %.2f m, at most %d points per scan, 0 = no cap)", planar_voxel_size_, planar_max_points_);
+    RCLCPP_INFO(this->get_logger(), "lidar.planar_source: less_flat (voxel %.2f m, at most %d points per scan, 0 = no cap)", PLANAR_VOXEL_SIZE, planar_max_points_);
   }
   else if (planar_source != "flat")
   {
@@ -243,8 +295,6 @@ void VineSLAMLocalization::loadLidarParameters()
     RCLCPP_ERROR(this->get_logger(), "Unknown lidar.measurement_model '%s' (expected 'v2' or 'point_to_plane'), using 'v2'", lidar_likelihood.c_str());
     lidar_likelihood = "v2";
   }
-  declareAndGet("lidar.point_to_plane.sigma", lidar_config_.robust_cost_.sigma_sensor_);
-  declareAndGet("lidar.point_to_plane.kernel_scale", lidar_config_.robust_cost_.kernel_scale_);
   declareAndGet("lidar.point_to_plane.effective_features", lidar_config_.effective_features_);
   declareAndGet("lidar.point_to_plane.use_corners", lidar_config_.robust_cost_.use_corners_);
   if (lidar_config_.likelihood_ == vineslam_core::LiDARLikelihood::POINT_TO_PLANE)
@@ -260,14 +310,6 @@ void VineSLAMLocalization::loadLidarParameters()
   // Plane/line correspondences at the mean predicted pose (Fase 1 F1.2; always built with point_to_plane)
   auto& corr = lidar_config_.correspondences_;
   declareAndGet("lidar.correspondences.diagnostics", lidar_config_.correspondence_diagnostics_);
-  declareAndGet("lidar.correspondences.k_neighbours", corr.k_neighbours_);
-  declareAndGet("lidar.correspondences.min_neighbours", corr.min_neighbours_);
-  declareAndGet("lidar.correspondences.search_radius_cells", corr.search_radius_cells_);
-  declareAndGet("lidar.correspondences.max_neighbour_dist", corr.max_neighbour_dist_);
-  declareAndGet("lidar.correspondences.min_extent", corr.min_extent_);
-  declareAndGet("lidar.correspondences.max_plane_thickness", corr.max_plane_thickness_);
-  declareAndGet("lidar.correspondences.max_line_thickness", corr.max_line_thickness_);
-  declareAndGet("lidar.correspondences.max_thickness_ratio", corr.max_thickness_ratio_);
   int association_check_samples = static_cast<int>(lidar_config_.association_check_samples_);
   declareAndGet("lidar.correspondences.association_check_samples", association_check_samples);
   lidar_config_.association_check_samples_ = static_cast<size_t>(std::max(0, association_check_samples));
@@ -307,15 +349,13 @@ void VineSLAMLocalization::loadRefinementParameters()
 void VineSLAMLocalization::loadKeyframeParameters()
 {
   // Keyframes (Fase 2 F2.1)
-  double keyframe_min_distance = keyframe_config_.min_distance_, keyframe_min_rotation = keyframe_config_.min_rotation_, keyframe_min_cluster_mass = keyframe_config_.min_cluster_mass_;
+  double keyframe_min_distance = keyframe_config_.min_distance_, keyframe_min_rotation = keyframe_config_.min_rotation_;
   declareAndGet("mapping.keyframes.enabled", keyframes_enabled_);
   declareAndGet("mapping.keyframes.min_distance", keyframe_min_distance);
   declareAndGet("mapping.keyframes.min_rotation", keyframe_min_rotation);
-  declareAndGet("mapping.keyframes.min_cluster_mass", keyframe_min_cluster_mass);
   declareAndGet("mapping.map_from_keyframes", map_from_keyframes_);
   keyframe_config_.min_distance_ = static_cast<float>(keyframe_min_distance);
   keyframe_config_.min_rotation_ = static_cast<float>(keyframe_min_rotation);
-  keyframe_config_.min_cluster_mass_ = static_cast<float>(keyframe_min_cluster_mass);
   if (map_from_keyframes_ && !keyframes_enabled_)
   {
     RCLCPP_ERROR(this->get_logger(), "mapping.map_from_keyframes requires mapping.keyframes.enabled: mapping every scan");
@@ -357,13 +397,9 @@ void VineSLAMLocalization::loadScanToMapParameters()
     RCLCPP_ERROR(this->get_logger(), "Unknown scan_to_map.features '%s' (expected 'vineslam' or 'lego'), using 'vineslam'", scan_to_map_features.c_str());
   }
   declareAndGet("scan_to_map.gain", scan_to_map_gain_);
-  declareAndGet("scan_to_map.max_correction_xy", scan_to_map_max_correction_xy_);
-  declareAndGet("scan_to_map.max_correction_angle", scan_to_map_max_correction_angle_);
   declareAndGet("scan_to_map.publish_map", scan_to_map_publish_map_);
   std::string local_map = "recent";
   declareAndGet("scan_to_map.local_map", local_map);
-  declareAndGet("scan_to_map.local_radius", scan_to_map_local_radius_);
-  declareAndGet("scan_to_map.keyframe_voxel", scan_to_map_keyframe_voxel_);
   if (local_map == "radius")
   {
     scan_to_map_local_map_ = LocalMapSelection::RADIUS;
@@ -389,8 +425,7 @@ void VineSLAMLocalization::loadScanToMapParameters()
       }
       if (scan_to_map_mode_ == ScanToMapMode::APPLY)
       {
-        RCLCPP_INFO(this->get_logger(), "scan_to_map.mode: apply (the particles follow the optimised pose, gain %.2f; corrections above %.2f m / %.4f rad rejected)", scan_to_map_gain_, scan_to_map_max_correction_xy_,
-                    scan_to_map_max_correction_angle_);
+        RCLCPP_INFO(this->get_logger(), "scan_to_map.mode: apply (the particles follow the optimised pose, gain %.2f; corrections above %.2f m / %.4f rad rejected)", scan_to_map_gain_, SCAN_TO_MAP_MAX_CORRECTION_XY, SCAN_TO_MAP_MAX_CORRECTION_ANGLE);
       }
       RCLCPP_INFO(this->get_logger(), "scan_to_map: LeGO-LOAM scan-to-map against the latest %zu keyframes, %s, %s features", scan_to_map_map_config_.keyframes_,
                   scan_to_map_config_.lego_port_compat_ ? "LeGO-LOAM-SR port behaviour" : "original LeGO-LOAM behaviour", scan_to_map_features_ == ScanToMapFeatures::LEGO ? "LeGO-LOAM" : "VineSLAM");
@@ -408,16 +443,6 @@ void VineSLAMLocalization::loadBackendParameters()
   std::string backend = "none";
   declareAndGet("mapping.backend", backend);
   vineslam_core::PoseGraphConfig graph_config;
-  declareAndGet("mapping.backend.edge_sigma_xy", graph_config.edge_sigma_xy_);
-  declareAndGet("mapping.backend.edge_sigma_xy_per_m", graph_config.edge_sigma_xy_per_m_);
-  declareAndGet("mapping.backend.edge_sigma_z", graph_config.edge_sigma_z_);
-  declareAndGet("mapping.backend.edge_sigma_z_per_m", graph_config.edge_sigma_z_per_m_);
-  declareAndGet("mapping.backend.edge_sigma_tilt", graph_config.edge_sigma_tilt_);
-  declareAndGet("mapping.backend.edge_sigma_tilt_per_m", graph_config.edge_sigma_tilt_per_m_);
-  declareAndGet("mapping.backend.edge_sigma_yaw", graph_config.edge_sigma_yaw_);
-  declareAndGet("mapping.backend.edge_sigma_yaw_per_m", graph_config.edge_sigma_yaw_per_m_);
-  declareAndGet("mapping.backend.attitude_sigma", graph_config.attitude_sigma_);
-  declareAndGet("mapping.backend.gnss_huber_k", graph_config.gnss_huber_k_);
   std::vector<double> gnss_lever_arm{ 0.0, 0.0, 0.0 };
   declareAndGet("mapping.backend.gnss_lever_arm", gnss_lever_arm);
   if (gnss_lever_arm.size() == 3)
@@ -428,17 +453,13 @@ void VineSLAMLocalization::loadBackendParameters()
   {
     RCLCPP_ERROR(this->get_logger(), "mapping.backend.gnss_lever_arm must have 3 values [x, y, z]: using zero");
   }
-  declareAndGet("mapping.backend.gnss_sigma_xy", backend_gnss_sigma_xy_);
   declareAndGet("mapping.backend.gnss_sigma_z", backend_gnss_sigma_z_);
   declareAndGet("mapping.backend.gnss_sigma_xy_min", backend_gnss_sigma_xy_min_);
   declareAndGet("mapping.backend.gnss_min_status", backend_gnss_min_status_);
-  declareAndGet("mapping.backend.gnss_max_age", backend_gnss_max_age_);
   declareAndGet("mapping.rebuild_after_loop", rebuild_after_loop_);
   declareAndGet("mapping.rebuild_on_export", rebuild_on_export_);
   declareAndGet("mapping.backend.use_gnss", backend_use_gnss_);
   loadLoopParameters();
-  declareAndGet("mapping.backend.max_correction_xy", backend_max_correction_xy_);
-  declareAndGet("mapping.backend.max_correction_yaw", backend_max_correction_yaw_);
   if (backend == "shadow" || backend == "pose_graph")
   {
 #ifdef VINESLAM_WITH_GTSAM
@@ -453,9 +474,9 @@ void VineSLAMLocalization::loadBackendParameters()
       pose_graph_ = std::make_unique<vineslam_core::PoseGraph>(graph_config);
       if (backend_feedback_)
       {
-        RCLCPP_INFO(this->get_logger(), "mapping.backend: pose_graph (the graph correction re-anchors the particles at every keyframe, at most %.2f m / %.4f rad per keyframe)", backend_max_correction_xy_, backend_max_correction_yaw_);
+        RCLCPP_INFO(this->get_logger(), "mapping.backend: pose_graph (the graph correction re-anchors the particles at every keyframe, at most %.2f m / %.4f rad per keyframe)", BACKEND_MAX_CORRECTION_XY, BACKEND_MAX_CORRECTION_YAW);
       }
-      RCLCPP_INFO(this->get_logger(), "mapping.backend: shadow (pose graph optimised and published, not fed back); GNSS factors: sigma xy %.3f / z %.3f m when the fix has no covariance, min status %d", backend_gnss_sigma_xy_, backend_gnss_sigma_z_,
+      RCLCPP_INFO(this->get_logger(), "mapping.backend: shadow (pose graph optimised and published, not fed back); GNSS factors: sigma xy %.3f / z %.3f m when the fix has no covariance, min status %d", BACKEND_GNSS_SIGMA_XY, backend_gnss_sigma_z_,
                   backend_gnss_min_status_);
     }
 #else
@@ -472,21 +493,12 @@ void VineSLAMLocalization::loadLoopParameters()
 {
   // Loop closures (v3 S7)
   declareAndGet("loop.enabled", loop_enabled_);
-  declareAndGet("loop.search_radius", loop_search_radius_);
-  declareAndGet("loop.min_time_gap", loop_min_time_gap_);
-  declareAndGet("loop.history_keyframes", loop_history_keyframes_);
-  declareAndGet("loop.max_fitness", loop_max_fitness_);
   declareAndGet("loop.reject_degenerate", loop_reject_degenerate_);
-  declareAndGet("loop.min_interval", loop_min_interval_);
-  declareAndGet("loop.sigma_rotation", loop_sigma_rotation_);
-  declareAndGet("loop.sigma_translation", loop_sigma_translation_);
   declareAndGet("loop.refine", loop_refine_);
-  declareAndGet("loop.max_correction_base", loop_max_correction_base_);
-  declareAndGet("loop.max_correction_ratio", loop_max_correction_ratio_);
   if (loop_enabled_)
   {
-    RCLCPP_INFO(this->get_logger(), "loop.enabled: candidates within %.1f m and %.0f s older, submap +-%d keyframes, ICP fitness <= %.2f, degenerate registrations %s; requires mapping.backend shadow/pose_graph and scan_to_map", loop_search_radius_,
-                loop_min_time_gap_, loop_history_keyframes_, loop_max_fitness_, loop_reject_degenerate_ ? "rejected" : "accepted");
+    RCLCPP_INFO(this->get_logger(), "loop.enabled: candidates within %.1f m and %.0f s older, submap +-%d keyframes, ICP fitness <= %.2f, degenerate registrations %s; requires mapping.backend shadow/pose_graph and scan_to_map", LOOP_SEARCH_RADIUS,
+                LOOP_MIN_TIME_GAP, LOOP_HISTORY_KEYFRAMES, LOOP_MAX_FITNESS, loop_reject_degenerate_ ? "rejected" : "accepted");
   }
 }
 
@@ -1076,7 +1088,7 @@ void VineSLAMLocalization::imuCallback(const sensor_msgs::msg::Imu::SharedPtr ms
 
     // Integrate every plausible gap: a dropped IMU message (e.g. CPU overload) must not discard
     // the rotation that happened meanwhile (v2 discarded every dt >= 0.1 s)
-    if (dt_imu > 0.0 && dt_imu <= imu_max_gap_)
+    if (dt_imu > 0.0 && dt_imu <= IMU_MAX_GAP)
     {
       if (imu_period_samples_ >= 50 && dt_imu > 2.5 * expected_imu_period_)
       {
@@ -1102,7 +1114,7 @@ void VineSLAMLocalization::imuCallback(const sensor_msgs::msg::Imu::SharedPtr ms
     }
     else
     {
-      RCLCPP_WARN_THROTTLE(this->get_logger(), *this->get_clock(), 5000, "IMU dt %.3f s not integrated (outside (0, %.2f] s): yaw from the gyro loses this interval", dt_imu, imu_max_gap_);
+      RCLCPP_WARN_THROTTLE(this->get_logger(), *this->get_clock(), 5000, "IMU dt %.3f s not integrated (outside (0, %.2f] s): yaw from the gyro loses this interval", dt_imu, IMU_MAX_GAP);
     }
 
     last_imu_time_ = current_imu_time;
@@ -1144,7 +1156,7 @@ void VineSLAMLocalization::updateAttitude(const sensor_msgs::msg::Imu& msg)
   const Eigen::Vector3d gyro = imu_to_base_ * Eigen::Vector3d(msg.angular_velocity.x, msg.angular_velocity.y, msg.angular_velocity.z);
   const Eigen::Vector3d accel = imu_to_base_ * Eigen::Vector3d(msg.linear_acceleration.x, msg.linear_acceleration.y, msg.linear_acceleration.z);
   Eigen::Vector3d kinematic_accel = Eigen::Vector3d::Zero();
-  if (attitude_compensate_centripetal_)
+  if (ATTITUDE_COMPENSATE_CENTRIPETAL)
   {
     kinematic_accel.y() = last_odom_linear_vel_ * last_odom_angular_vel_;
   }
@@ -1311,7 +1323,7 @@ void VineSLAMLocalization::gpsCallback(const sensor_msgs::msg::NavSatFix::Shared
     last_gnss_fix_.stamp_ = rclcpp::Time(msg->header.stamp).seconds();
     last_gnss_fix_.position_ = Eigen::Vector3d(e, n, -d);
     last_gnss_fix_.status_ = msg->status.status;
-    last_gnss_fix_.sigma_xy_ = backend_gnss_sigma_xy_;
+    last_gnss_fix_.sigma_xy_ = BACKEND_GNSS_SIGMA_XY;
     if (msg->position_covariance_type != sensor_msgs::msg::NavSatFix::COVARIANCE_TYPE_UNKNOWN && msg->position_covariance[0] > 0.0)
     {
       last_gnss_fix_.sigma_xy_ = std::sqrt(std::max(msg->position_covariance[0], msg->position_covariance[4]));
@@ -1530,7 +1542,7 @@ void VineSLAMLocalization::planarsLessFlatCallback(const sensor_msgs::msg::Point
   if (planar_source_ == PlanarSource::LESS_FLAT)
   {
     // The planars of the filter and the map: one per voxel, so that the near points do not dominate
-    std::vector<vineslam_core::Planar> planars = vineslam_core::voxelFilter(latest_planars_less_flat_, static_cast<float>(planar_voxel_size_), static_cast<size_t>(std::max(0, planar_max_points_)));
+    std::vector<vineslam_core::Planar> planars = vineslam_core::voxelFilter(latest_planars_less_flat_, static_cast<float>(PLANAR_VOXEL_SIZE), static_cast<size_t>(std::max(0, planar_max_points_)));
     planars_input_ = latest_planars_less_flat_.size();
     planars_kept_ = planars.size();
     if (sync_features_)
@@ -1790,7 +1802,7 @@ void VineSLAMLocalization::addKeyframeToGraph(const rclcpp::Time& timestamp)
   // IMU attitude differs from it by its mounting error (~0.2 deg on greenhouse dataset), which tilts the
   // relative translations of the chain (z drift) and leaks into yaw
   pose_graph_->addAttitude(keyframe.id_, keyframe.pose_.R_, keyframe.pose_.P_);
-  if (backend_use_gnss_ && last_gnss_fix_.stamp_ > 0.0 && std::abs(last_gnss_fix_.stamp_ - timestamp.seconds()) <= backend_gnss_max_age_ && last_gnss_fix_.status_ >= backend_gnss_min_status_)
+  if (backend_use_gnss_ && last_gnss_fix_.stamp_ > 0.0 && std::abs(last_gnss_fix_.stamp_ - timestamp.seconds()) <= BACKEND_GNSS_MAX_AGE && last_gnss_fix_.status_ >= backend_gnss_min_status_)
   {
     pose_graph_->addGnss(keyframe.id_, last_gnss_fix_.position_, std::max(last_gnss_fix_.sigma_xy_, backend_gnss_sigma_xy_min_), backend_gnss_sigma_z_);
   }
@@ -1814,7 +1826,7 @@ void VineSLAMLocalization::addKeyframeToGraph(const rclcpp::Time& timestamp)
     double dx = optimised.x_ - pf.x_, dy = optimised.y_ - pf.y_, dz = optimised.z_ - pf.z_;
     double dyaw = std::remainder(optimised.Y_ - pf.Y_, 2.0 * M_PI);
     // After a loop closure the whole correction is applied at once (LeGO-LOAM jumps to the corrected pose)
-    const double f = loop_closed ? 1.0 : std::min({ 1.0, backend_max_correction_xy_ / std::max(1e-9, std::hypot(dx, dy)), backend_max_correction_yaw_ / std::max(1e-9, std::abs(dyaw)) });
+    const double f = loop_closed ? 1.0 : std::min({ 1.0, BACKEND_MAX_CORRECTION_XY / std::max(1e-9, std::hypot(dx, dy)), BACKEND_MAX_CORRECTION_YAW / std::max(1e-9, std::abs(dyaw)) });
     if (loop_closed)
     {
       loop_last_correction_ = std::hypot(dx, dy);
@@ -1863,7 +1875,7 @@ void VineSLAMLocalization::addKeyframeToGraph(const rclcpp::Time& timestamp)
 bool VineSLAMLocalization::tryLoopClosure(const rclcpp::Time& timestamp)
 {
 #ifdef VINESLAM_WITH_GTSAM
-  if (!keyframe_clouds_ || keyframes_.size() < 2 || (loop_last_attempt_ >= 0.0 && timestamp.seconds() - loop_last_attempt_ < loop_min_interval_))
+  if (!keyframe_clouds_ || keyframes_.size() < 2 || (loop_last_attempt_ >= 0.0 && timestamp.seconds() - loop_last_attempt_ < LOOP_MIN_INTERVAL))
   {
     return false;
   }
@@ -1875,10 +1887,10 @@ bool VineSLAMLocalization::tryLoopClosure(const rclcpp::Time& timestamp)
   }
   // Candidate (LeGO-LOAM): the closest keyframe within the search radius, old enough
   size_t candidate = latest.id_;
-  double best = loop_search_radius_;
+  double best = LOOP_SEARCH_RADIUS;
   for (const auto& k : keyframes_.all())
   {
-    if (latest.stamp_ - k.stamp_ < loop_min_time_gap_)
+    if (latest.stamp_ - k.stamp_ < LOOP_MIN_TIME_GAP)
     {
       break;  // keyframes are in time order
     }
@@ -1899,8 +1911,8 @@ bool VineSLAMLocalization::tryLoopClosure(const rclcpp::Time& timestamp)
   // History submap (LeGO-LOAM): corners and surfaces (no outliers) of the candidate +- the history
   // keyframes at their current poses, voxel 0.4 m; the newest keyframe's corners and surfaces
   std::vector<Eigen::Vector3f> history;
-  const size_t first = candidate > static_cast<size_t>(loop_history_keyframes_) ? candidate - static_cast<size_t>(loop_history_keyframes_) : 0;
-  const size_t last = std::min(keyframes_.size() - 2, candidate + static_cast<size_t>(loop_history_keyframes_));
+  const size_t first = candidate > static_cast<size_t>(LOOP_HISTORY_KEYFRAMES) ? candidate - static_cast<size_t>(LOOP_HISTORY_KEYFRAMES) : 0;
+  const size_t last = std::min(keyframes_.size() - 2, candidate + static_cast<size_t>(LOOP_HISTORY_KEYFRAMES));
   std::vector<vineslam_core::KeyframeLocalMap::Source> sources;
   for (size_t k = first; k <= last; ++k)
   {
@@ -1952,7 +1964,7 @@ bool VineSLAMLocalization::tryLoopClosure(const rclcpp::Time& timestamp)
   loop_last_fitness_ = vineslam_core::icpFitness(source, target, T_corrected);
   if (!icp.converged_)
   {
-    loop_last_fitness_ = std::max(loop_last_fitness_, static_cast<float>(loop_max_fitness_) + 1.0f);
+    loop_last_fitness_ = std::max(loop_last_fitness_, static_cast<float>(LOOP_MAX_FITNESS) + 1.0f);
   }
   const bool degenerate = loop_reject_degenerate_ && (!refined.optimised_ || refined.degenerate_);
   // Plausibility (vineyard rows look alike: ICP can lock onto a neighbouring row with a low
@@ -1966,27 +1978,26 @@ bool VineSLAMLocalization::tryLoopClosure(const rclcpp::Time& timestamp)
     path += std::sqrt(std::pow(b.x_ - a.x_, 2.0) + std::pow(b.y_ - a.y_, 2.0) + std::pow(b.z_ - a.z_, 2.0));
   }
   const double correction = (T_corrected.translation() - T_latest.translation()).norm();
-  const double allowed = loop_max_correction_base_ + loop_max_correction_ratio_ * path;
-  const bool implausible = loop_max_correction_ratio_ > 0.0 && correction > allowed;
-  if (loop_last_fitness_ > loop_max_fitness_ || degenerate || implausible)
+  const double allowed = LOOP_MAX_CORRECTION_BASE + LOOP_MAX_CORRECTION_RATIO * path;
+  const bool implausible = LOOP_MAX_CORRECTION_RATIO > 0.0 && correction > allowed;
+  if (loop_last_fitness_ > LOOP_MAX_FITNESS || degenerate || implausible)
   {
-    loop_rejected_fitness_ += loop_last_fitness_ > loop_max_fitness_ ? 1 : 0;
-    loop_rejected_degenerate_ += loop_last_fitness_ <= loop_max_fitness_ && degenerate ? 1 : 0;
-    loop_rejected_implausible_ += loop_last_fitness_ <= loop_max_fitness_ && !degenerate && implausible ? 1 : 0;
+    loop_rejected_fitness_ += loop_last_fitness_ > LOOP_MAX_FITNESS ? 1 : 0;
+    loop_rejected_degenerate_ += loop_last_fitness_ <= LOOP_MAX_FITNESS && degenerate ? 1 : 0;
+    loop_rejected_implausible_ += loop_last_fitness_ <= LOOP_MAX_FITNESS && !degenerate && implausible ? 1 : 0;
     loop_rejected_pairs_.emplace_back(candidate, latest.id_);
     while (loop_rejected_pairs_.size() > 20)
     {
       loop_rejected_pairs_.pop_front();
     }
-    RCLCPP_INFO(this->get_logger(), "Loop %zu -> %zu rejected: fitness %.3f (max %.2f), %s, correction %.2f m (allowed %.2f m after %.0f m)", candidate, latest.id_, loop_last_fitness_, loop_max_fitness_, degenerate ? "degenerate" : "not degenerate",
+    RCLCPP_INFO(this->get_logger(), "Loop %zu -> %zu rejected: fitness %.3f (max %.2f), %s, correction %.2f m (allowed %.2f m after %.0f m)", candidate, latest.id_, loop_last_fitness_, LOOP_MAX_FITNESS, degenerate ? "degenerate" : "not degenerate",
                 correction, allowed, path);
     return false;
   }
-  // Factor: pose of the newest keyframe relative to the candidate, variance = fitness (LeGO-LOAM)
+  // Factor: pose of the newest keyframe relative to the candidate
   const Eigen::Isometry3f relative = toIsometry(keyframes_.at(candidate).map_pose_).inverse() * T_corrected;
-  // Noise: LeGO-LOAM's variance = fitness for rotation and translation, unless given
-  const double fitness_sigma = std::sqrt(std::max(1e-4, static_cast<double>(loop_last_fitness_)));
-  pose_graph_->addLoop(candidate, latest.id_, fromIsometry(relative), loop_sigma_rotation_ > 0.0 ? loop_sigma_rotation_ : fitness_sigma, loop_sigma_translation_ > 0.0 ? loop_sigma_translation_ : fitness_sigma);
+  // Noise: fixed sigmas (LeGO-LOAM uses variance = fitness; the fixed sigmas give sharper maps near the closed loops)
+  pose_graph_->addLoop(candidate, latest.id_, fromIsometry(relative), LOOP_SIGMA_ROTATION, LOOP_SIGMA_TRANSLATION);
   ++loop_accepted_;
   const Eigen::Vector3f shift = T_corrected.translation() - T_latest.translation();
   RCLCPP_INFO(this->get_logger(), "Loop %zu -> %zu accepted: fitness %.3f, newest keyframe moved %.2f m / %.2f deg", candidate, latest.id_, loop_last_fitness_, shift.norm(),
@@ -2873,7 +2884,7 @@ void VineSLAMLocalization::runScanToMap(const rclcpp::Time& timestamp)
   std::vector<size_t> ids;
   if (scan_to_map_local_map_ == LocalMapSelection::RADIUS)
   {
-    ids = vineslam_core::selectNearbyKeyframes(keyframes_.all(), start.x_, start.y_, static_cast<float>(scan_to_map_local_radius_), static_cast<float>(scan_to_map_keyframe_voxel_));
+    ids = vineslam_core::selectNearbyKeyframes(keyframes_.all(), start.x_, start.y_, static_cast<float>(SCAN_TO_MAP_LOCAL_RADIUS), static_cast<float>(SCAN_TO_MAP_KEYFRAME_VOXEL));
   }
   else
   {
@@ -2927,7 +2938,7 @@ void VineSLAMLocalization::runScanToMap(const rclcpp::Time& timestamp)
   if (scan_to_map_mode_ == ScanToMapMode::APPLY && last_scan_to_map_.optimised_)
   {
     const vineslam_core::Pose& d = last_scan_to_map_correction_;
-    const bool plausible = std::hypot(d.x_, d.y_) <= scan_to_map_max_correction_xy_ && std::abs(d.R_) <= scan_to_map_max_correction_angle_ && std::abs(d.P_) <= scan_to_map_max_correction_angle_ && std::abs(d.Y_) <= scan_to_map_max_correction_angle_;
+    const bool plausible = std::hypot(d.x_, d.y_) <= SCAN_TO_MAP_MAX_CORRECTION_XY && std::abs(d.R_) <= SCAN_TO_MAP_MAX_CORRECTION_ANGLE && std::abs(d.P_) <= SCAN_TO_MAP_MAX_CORRECTION_ANGLE && std::abs(d.Y_) <= SCAN_TO_MAP_MAX_CORRECTION_ANGLE;
     if (plausible)
     {
       const float g = static_cast<float>(scan_to_map_gain_);
