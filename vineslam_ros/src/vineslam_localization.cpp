@@ -500,6 +500,8 @@ void VineSLAMLocalization::loadParameters()
   this->get_parameter("mapping.backend.gnss_min_status", backend_gnss_min_status_);
   this->declare_parameter("mapping.backend.gnss_max_age", backend_gnss_max_age_);
   this->get_parameter("mapping.backend.gnss_max_age", backend_gnss_max_age_);
+  this->declare_parameter("mapping.rebuild_after_loop", rebuild_after_loop_);
+  this->get_parameter("mapping.rebuild_after_loop", rebuild_after_loop_);
   this->declare_parameter("mapping.rebuild_on_export", rebuild_on_export_);
   this->get_parameter("mapping.rebuild_on_export", rebuild_on_export_);
   this->declare_parameter("mapping.backend.use_gnss", backend_use_gnss_);
@@ -519,6 +521,10 @@ void VineSLAMLocalization::loadParameters()
   this->get_parameter("loop.reject_degenerate", loop_reject_degenerate_);
   this->declare_parameter("loop.min_interval", loop_min_interval_);
   this->get_parameter("loop.min_interval", loop_min_interval_);
+  this->declare_parameter("loop.sigma_rotation", loop_sigma_rotation_);
+  this->get_parameter("loop.sigma_rotation", loop_sigma_rotation_);
+  this->declare_parameter("loop.sigma_translation", loop_sigma_translation_);
+  this->get_parameter("loop.sigma_translation", loop_sigma_translation_);
   this->declare_parameter("loop.refine", loop_refine_);
   this->get_parameter("loop.refine", loop_refine_);
   this->declare_parameter("loop.max_correction_base", loop_max_correction_base_);
@@ -1957,6 +1963,10 @@ void VineSLAMLocalization::addKeyframeToGraph(const rclcpp::Time& timestamp)
       keyframes_.setMapPose(k, estimates[k]);
     }
     scan_to_map_map_dirty_ = true;
+    if (loop_closed && rebuild_after_loop_ && loop_last_correction_ > 0.1)  // local loops move it by centimetres
+    {
+      rebuildActiveTopologicalNodes();  // the filter's map around the robot at the corrected poses
+    }
     if (loop_closed && scan_to_map_global_publisher_)
     {
       publishGlobalMap(timestamp);  // the whole map at the corrected poses
@@ -2093,7 +2103,9 @@ bool VineSLAMLocalization::tryLoopClosure(const rclcpp::Time& timestamp)
   }
   // Factor: pose of the newest keyframe relative to the candidate, variance = fitness (LeGO-LOAM)
   const Eigen::Isometry3f relative = toIsometry(keyframes_.at(candidate).map_pose_).inverse() * T_corrected;
-  pose_graph_->addLoop(candidate, latest.id_, fromIsometry(relative), std::max(1e-4, static_cast<double>(loop_last_fitness_)));
+  // Noise: LeGO-LOAM's variance = fitness for rotation and translation, unless given
+  const double fitness_sigma = std::sqrt(std::max(1e-4, static_cast<double>(loop_last_fitness_)));
+  pose_graph_->addLoop(candidate, latest.id_, fromIsometry(relative), loop_sigma_rotation_ > 0.0 ? loop_sigma_rotation_ : fitness_sigma, loop_sigma_translation_ > 0.0 ? loop_sigma_translation_ : fitness_sigma);
   ++loop_accepted_;
   const Eigen::Vector3f shift = T_corrected.translation() - T_latest.translation();
   RCLCPP_INFO(this->get_logger(), "Loop %zu -> %zu accepted: fitness %.3f, newest keyframe moved %.2f m / %.2f deg", candidate, latest.id_, loop_last_fitness_, shift.norm(),
@@ -2877,6 +2889,51 @@ void VineSLAMLocalization::rebuildTopologicalMapFromKeyframes()
   }
   RCLCPP_INFO(this->get_logger(), "mapping.rebuild_on_export: topological map rebuilt from %zu keyframes at their final poses (max shift %.2f m, %zu without scan) in %.1f s", inserted, moved, missing,
               std::chrono::duration<double>(std::chrono::steady_clock::now() - t0).count());
+}
+
+void VineSLAMLocalization::rebuildActiveTopologicalNodes()
+{
+  if (!keyframe_clouds_ || !feature_mapper_ || !map_)
+  {
+    return;
+  }
+  const auto t0 = std::chrono::steady_clock::now();
+  // Clear the loaded nodes (not written: their content is about to be replaced); their old files,
+  // if any, must not be loaded again
+  const std::vector<vineslam_core::vertex_t> loaded = map_->allocated_nodes_vertexes_;
+  map_->deallocateNodes(loaded, false);
+  map_->allocated_nodes_vertexes_.clear();
+  for (const auto& v : loaded)
+  {
+    map_->map_[v].has_file_ = false;
+  }
+  // Nodes near the robot that are on file hold the old poses too: their files are not loaded again
+  // (the resident keyframes fill them); farther ones keep their file until the export rebuild
+  const vineslam_core::Pose robot = particle_filter_->getEstimatedPose();
+  for (const auto& v : map_->graph_vertexes_)
+  {
+    if (map_->map_[v].has_file_ && std::hypot(map_->map_[v].center_.x_ - robot.x_, map_->map_[v].center_.y_ - robot.y_) <= 50.0f)
+    {
+      map_->map_[v].has_file_ = false;
+    }
+  }
+  // Resident keyframes, in id order, at their corrected poses
+  size_t inserted = 0;
+  for (const auto& k : keyframes_.all())
+  {
+    const vineslam_core::KeyframeClouds* c = keyframe_clouds_->find(k.node_, k.id_);
+    if (!c)
+    {
+      continue;
+    }
+    map_->allocateNodes(k.map_pose_, c->planars_);
+    map_->allocateNodes(k.map_pose_, c->ground_);
+    feature_mapper_->mapFeatures(k.map_pose_, c->corners_, c->planars_, c->ground_, *map_, false);
+    ++inserted;
+  }
+  map_->getActiveNodes(particle_filter_->getEstimatedPose());
+  last_active_rebuild_ms_ = std::chrono::duration<float, std::milli>(std::chrono::steady_clock::now() - t0).count();
+  RCLCPP_INFO(this->get_logger(), "mapping.rebuild_after_loop: %zu loaded nodes rebuilt from %zu resident keyframes in %.0f ms", loaded.size(), inserted, last_active_rebuild_ms_);
 }
 
 void VineSLAMLocalization::exportKeyframeMap()

@@ -16,6 +16,7 @@
 #include <gtsam/slam/PriorFactor.h>
 
 #include <chrono>
+#include <cmath>
 #include <stdexcept>
 
 namespace vineslam_core
@@ -126,12 +127,20 @@ void PoseGraph::addGnss(size_t id, const Eigen::Vector3d& position, double sigma
 
 void PoseGraph::addLoop(size_t from, size_t to, const Pose& relative, double variance)
 {
+  addLoop(from, to, relative, std::sqrt(variance), std::sqrt(variance));
+}
+
+void PoseGraph::addLoop(size_t from, size_t to, const Pose& relative, double sigma_rotation, double sigma_translation)
+{
   auto& m = *impl_;
   if (from >= m.pf_poses_.size() || to >= m.pf_poses_.size() || from == to)
   {
     throw std::invalid_argument("PoseGraph::addLoop: unknown keyframe");
   }
-  m.pending_factors_.emplace_shared<gtsam::BetweenFactor<gtsam::Pose3>>(key(from), key(to), toGtsam(relative), gtsam::noiseModel::Isotropic::Variance(6, variance));
+  // Pose3 tangent order: rotation, then translation
+  gtsam::Vector6 sigmas;
+  sigmas << sigma_rotation, sigma_rotation, sigma_rotation, sigma_translation, sigma_translation, sigma_translation;
+  m.pending_factors_.emplace_shared<gtsam::BetweenFactor<gtsam::Pose3>>(key(from), key(to), toGtsam(relative), gtsam::noiseModel::Diagonal::Sigmas(sigmas));
   m.loops_.push_back({ from, to });
   ++m.stats_.loop_factors_;
 }

@@ -111,6 +111,9 @@ public:
    */
   void addLoop(size_t from, size_t to, const Pose& relative, double variance);
 
+  /** @brief As addLoop(), with separate rotation [rad] and translation [m] sigmas */
+  void addLoop(size_t from, size_t to, const Pose& relative, double sigma_rotation, double sigma_translation);
+
   /**
    * @brief Pose the next PF edge starts from (default: the PF pose of the last keyframe)
    *

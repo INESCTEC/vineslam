@@ -243,14 +243,18 @@ private:
   double loop_max_correction_base_ = 0.5;    ///< loop.max_correction_base: plausible correction of the newest keyframe [m] ...
   double loop_max_correction_ratio_ = 0.02;  ///< loop.max_correction_ratio: ... plus this fraction of the path since the candidate (0 = no test, LeGO-LOAM)
   size_t loop_rejected_implausible_ = 0;
-  double loop_min_interval_ = 1.0;  ///< loop.min_interval: between attempts [s]
+  double loop_sigma_rotation_ = 0.0;     ///< loop.sigma_rotation [rad]; 0 = sqrt(fitness) (LeGO-LOAM)
+  double loop_sigma_translation_ = 0.0;  ///< loop.sigma_translation [m]; 0 = sqrt(fitness) (LeGO-LOAM)
+  double loop_min_interval_ = 1.0;       ///< loop.min_interval: between attempts [s]
   double loop_last_attempt_ = -1.0;
   size_t loop_attempts_ = 0, loop_accepted_ = 0, loop_rejected_fitness_ = 0, loop_rejected_degenerate_ = 0, loop_failed_ = 0;
   double loop_last_correction_ = 0.0;  ///< Translation of the last accepted loop's correction of the newest keyframe [m]
   float loop_last_fitness_ = 0.0f;
   std::deque<std::pair<size_t, size_t>> loop_rejected_pairs_;  ///< Latest rejected attempts (for RViz)
-  bool rebuild_on_export_ = false;                             ///< mapping.rebuild_on_export: rebuild the topological map from the keyframes at their final poses
-  bool backend_use_gnss_ = true;                               ///< mapping.backend.use_gnss: GNSS factors in the pose graph
+  bool rebuild_on_export_ = false;
+  bool rebuild_after_loop_ = false;      ///< mapping.rebuild_after_loop
+  float last_active_rebuild_ms_ = 0.0f;  ///< mapping.rebuild_on_export: rebuild the topological map from the keyframes at their final poses
+  bool backend_use_gnss_ = true;         ///< mapping.backend.use_gnss: GNSS factors in the pose graph
 
   /** @brief Tries a loop closure between the newest keyframe and an old one nearby; adds the factor if accepted */
   bool tryLoopClosure(const rclcpp::Time& timestamp);
@@ -333,6 +337,12 @@ private:
    * graph moved the keyframes (mapping.rebuild_on_export).
    */
   void rebuildTopologicalMapFromKeyframes();
+  /**
+   * @brief After a loop closure: the loaded topological nodes are cleared and the resident keyframes'
+   *        filter features inserted again at their corrected poses (mapping.rebuild_after_loop); the
+   *        nodes on file keep their content until rebuildTopologicalMapFromKeyframes()
+   */
+  void rebuildActiveTopologicalNodes();
   void exportKeyframeMap();
   /** @brief Publishes a cloud (x, y, z, map frame) */
   void publishCloud(const rclcpp::Publisher<sensor_msgs::msg::PointCloud2>::SharedPtr& publisher, const std::vector<Eigen::Vector3f>& points, const rclcpp::Time& timestamp);
