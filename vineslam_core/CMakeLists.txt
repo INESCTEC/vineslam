@@ -274,6 +274,10 @@ if(BUILD_TESTING)
     test/test_keyframe_cloud_store.cpp
   )
   target_link_libraries(test_keyframe_cloud_store ${PROJECT_NAME})
+  ament_add_gtest(test_determinism
+    test/test_determinism.cpp
+  )
+  target_link_libraries(test_determinism ${PROJECT_NAME})
   if(VINESLAM_BACKEND_BUILT)
     ament_add_gtest(test_pose_graph
       test/test_pose_graph.cpp

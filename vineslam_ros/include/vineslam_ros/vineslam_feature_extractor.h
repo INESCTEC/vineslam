@@ -32,17 +32,13 @@
 namespace vineslam_ros
 {
 
+class GoldenReplay;
+
 /**
  * @brief Configuration parameters for VineSLAM FeatureExtractor component
  */
 struct FeatureExtractorConfig
 {
-  /// @brief Transform timeout for TF lookups (seconds)
-  double transform_timeout_ = 1.0;
-
-  /// @brief Maximum age of transform (seconds)
-  double max_transform_age_ = 0.1;
-
   /// @brief Publishing queue size
   size_t queue_size_ = 10;
 };
@@ -71,6 +67,8 @@ public:
   ~VineSLAMFeatureExtractor() = default;
 
 private:
+  friend class GoldenReplay;  ///< Deterministic replay tool (tools/golden_replay.cpp): drives the callbacks directly
+
   /**
    * @brief Load ROS2 parameters
    */
@@ -152,16 +150,6 @@ private:
   void extractLidarToBaseTransform(const geometry_msgs::msg::TransformStamped& transform_msg);
 
   /**
-   * @brief Get transform from source to target frame
-   * @param source_frame Source coordinate frame
-   * @param target_frame Target coordinate frame
-   * @param timestamp Time for transform lookup
-   * @param transform Output transform
-   * @return True if transform obtained successfully
-   */
-  bool getTransform(const std::string& source_frame, const std::string& target_frame, const rclcpp::Time& timestamp, geometry_msgs::msg::TransformStamped& transform);
-
-  /**
    * @brief Convert corner features to ROS2 PointCloud2 message
    * @param corners Input corner features
    * @param msg Output point cloud message
@@ -187,13 +175,6 @@ private:
    * @param timestamp Message timestamp
    */
   void groundPlaneToPointCloud(const vineslam_core::SemiPlane& ground_plane, sensor_msgs::msg::PointCloud2& msg, const std::string& frame_id, const rclcpp::Time& timestamp);
-
-  /**
-   * @brief Log processing statistics
-   * @param processing_time Processing time in milliseconds
-   * @param feature_count Number of extracted features
-   */
-  void logProcessingStats(double processing_time, size_t feature_count);
 
   // ROS2 Configuration
   /// @brief FeatureExtractor configuration parameters
@@ -243,19 +224,6 @@ private:
   /// @brief LiDAR processing pipeline
   std::unique_ptr<vineslam_core::LidarProcessor> lidar_processor_;
 
-  // Statistics
-  /// @brief Count of processed point clouds
-  size_t processed_clouds_count_ = 0;
-
-  /// @brief Average processing time (milliseconds)
-  double avg_processing_time_ = 0.0;
-
-  /// @brief Average number of features extracted
-  double avg_feature_count_ = 0.0;
-
-  /// @brief Last message timestamp for logging
-  rclcpp::Time last_message_time_;
-
   // Deskewing (lidar.deskew)
   bool deskew_enabled_ = false;  ///< Compensate the robot motion during each scan
   // Ring of each point (lidar.ring_source): "elevation" (v2), "field", "organized" or "auto"
@@ -285,6 +253,7 @@ private:
   bool has_odom_ = false;                                      ///< Whether odometry was received
   std::string last_deskew_report_;                             ///< Last reported deskew sources (to log changes)
   std::string deskew_status_ = "disabled";                     ///< Deskew sources used for the last scan (stats)
+  size_t published_scans_ = 0;                                 ///< Scans whose features were published
 };
 
 }  // namespace vineslam_ros

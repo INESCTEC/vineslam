@@ -9,6 +9,7 @@
 #include <tf2/LinearMath/Quaternion.h>
 
 #include <cmath>
+#include <cstdlib>
 #include <map>
 
 namespace vineslam_ros
@@ -45,6 +46,20 @@ void VineSLAMFeatureExtractor::loadParameters()
   // LiDAR configuration
   this->declare_parameter("lidar_type", "Velodyne");
   this->get_parameter("lidar_type", core_params_.lidar_type_);
+
+  // Seed of the RANSAC generator (std::rand); 0 = left unseeded, as before
+  int random_seed = 0;
+  this->declare_parameter("random_seed", random_seed);
+  this->get_parameter("random_seed", random_seed);
+  if (random_seed > 0)
+  {
+    std::srand(static_cast<unsigned int>(random_seed));
+    RCLCPP_INFO(this->get_logger(), "random_seed: %d (deterministic)", random_seed);
+  }
+  else if (random_seed < 0)
+  {
+    RCLCPP_WARN(this->get_logger(), "random_seed %d is negative, ignored (generator left unseeded)", random_seed);
+  }
 
   // Core parameters (basic ones for now)
   this->declare_parameter("robot_dimensions.x", 1.0);
@@ -175,8 +190,6 @@ void VineSLAMFeatureExtractor::initializeCore()
 
 void VineSLAMFeatureExtractor::pointCloudCallback(const sensor_msgs::msg::PointCloud2::SharedPtr msg)
 {
-  auto start_time = std::chrono::high_resolution_clock::now();
-
   // Ring source, resolved on the first cloud
   if (!ring_source_resolved_)
   {
@@ -306,11 +319,6 @@ void VineSLAMFeatureExtractor::pointCloudCallback(const sensor_msgs::msg::PointC
     outliers_publisher_->publish(outliers_msg);
   }
 
-  // Calculate processing time and update statistics
-  auto end_time = std::chrono::high_resolution_clock::now();
-  auto duration = std::chrono::duration_cast<std::chrono::microseconds>(end_time - start_time);
-  double processing_time = duration.count() / 1000.0;  // Convert to milliseconds
-
   // Publish feature extraction stats
   std::ostringstream json;
   json << std::fixed << std::setprecision(0);
@@ -325,6 +333,7 @@ void VineSLAMFeatureExtractor::pointCloudCallback(const sensor_msgs::msg::PointC
   std_msgs::msg::String stats_msg;
   stats_msg.data = json.str();
   stats_publisher_->publish(stats_msg);
+  ++published_scans_;
 }
 
 bool VineSLAMFeatureExtractor::readRings(const sensor_msgs::msg::PointCloud2& msg, std::vector<int>& rings)
@@ -588,31 +597,6 @@ void VineSLAMFeatureExtractor::odomCallback(const nav_msgs::msg::Odometry::Share
   has_odom_ = true;
 }
 
-bool VineSLAMFeatureExtractor::getTransform(const std::string& source_frame, const std::string& target_frame, const rclcpp::Time& timestamp, geometry_msgs::msg::TransformStamped& transform)
-{
-  try
-  {
-    // Look up transform with timeout
-    transform = tf_buffer_->lookupTransform(target_frame, source_frame, timestamp, rclcpp::Duration::from_seconds(config_.transform_timeout_));
-
-    // Check transform age
-    rclcpp::Time transform_time = transform.header.stamp;
-    rclcpp::Duration age = timestamp - transform_time;
-
-    if (age.seconds() > config_.max_transform_age_)
-    {
-      RCLCPP_WARN(this->get_logger(), "Transform from %s to %s is %.3f seconds old", source_frame.c_str(), target_frame.c_str(), age.seconds());
-    }
-
-    return true;
-  }
-  catch (const tf2::TransformException& e)
-  {
-    RCLCPP_WARN(this->get_logger(), "Could not get transform from %s to %s: %s", source_frame.c_str(), target_frame.c_str(), e.what());
-    return false;
-  }
-}
-
 void VineSLAMFeatureExtractor::initializeLidarToBaseTransform()
 {
   const int max_retries = 10;
@@ -835,24 +819,10 @@ void VineSLAMFeatureExtractor::groundPlaneToPointCloud(const vineslam_core::Semi
   }
 }
 
-void VineSLAMFeatureExtractor::logProcessingStats(double processing_time, size_t feature_count)
-{
-  processed_clouds_count_++;
-
-  // Update moving averages
-  double alpha = 1.0 / processed_clouds_count_;  // Simple average
-  if (processed_clouds_count_ > 100)
-  {
-    alpha = 0.01;  // Exponential moving average for large counts
-  }
-
-  avg_processing_time_ = (1.0 - alpha) * avg_processing_time_ + alpha * processing_time;
-  avg_feature_count_ = (1.0 - alpha) * avg_feature_count_ + alpha * feature_count;
-}
-
 }  // namespace vineslam_ros
 
-// Main function for standalone node
+// Main function for standalone node (left out of the golden replay tool, which builds this file too)
+#ifndef VINESLAM_NO_MAIN
 int main(int argc, char** argv)
 {
   rclcpp::init(argc, argv);
@@ -871,3 +841,4 @@ int main(int argc, char** argv)
   rclcpp::shutdown();
   return 0;
 }
+#endif

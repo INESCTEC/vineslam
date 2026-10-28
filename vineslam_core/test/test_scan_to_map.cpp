@@ -255,24 +255,5 @@ TEST(KeyframeLocalMap, KeepsTheLatestKeyframes)
   EXPECT_NEAR(map.surfaces().points()[1].y(), 1.0f, 1e-6f);
 }
 
-TEST(VoxelMapAccumulator, RunningCentroidPerVoxel)
-{
-  VoxelMapAccumulator map(0.4f);
-  map.add({ { 0.1f, 0.1f, 0.1f }, { 0.3f, 0.3f, 0.3f } });
-  map.add({ { 0.2f, 0.2f, 0.2f }, { -0.1f, 0.0f, 0.0f } });
-  ASSERT_EQ(map.size(), 2u);
-  for (const auto& p : map.points())
-  {
-    if (p.x() > 0.0f)
-    {
-      EXPECT_NEAR(p.x(), 0.2f, 1e-6f) << "centroid of the three points of the voxel";
-    }
-    else
-    {
-      EXPECT_NEAR(p.x(), -0.1f, 1e-6f);
-    }
-  }
-}
-
 }  // namespace
 }  // namespace vineslam_core

@@ -42,6 +42,7 @@ Processes raw LiDAR point clouds and extracts geometric features.
 | Parameter | Type | Default | Description |
 |-----------|------|---------|-------------|
 | `lidar_type` | string | `"Velodyne"` | LiDAR sensor type. Supported (`"Velodyne`, `"Robosense"`, `"Ouster"`) |
+| `random_seed` | int | `0` | Seed of the RANSAC plane fits (`std::srand`); `0` leaves the generator unseeded, as before. Set it (with the localization's) for reproducible replays (`scripts/benchmark/golden_replay.sh`) |
 | `world_frame_id` | string | `"map"` | World/map frame ID |
 | `base_frame_id` | string | `"base_link"` | Robot base frame ID |
 | `lidar_frame_id` | string | `"lidar"` | LiDAR sensor frame ID |
@@ -179,6 +180,7 @@ Multi-sensor particle filter localization with topological mapping.
 | Parameter | Type | Default | Description |
 |-----------|------|---------|-------------|
 | `num_particles` | int | `100` | Number of particles |
+| `random_seed` | int | `0` | Seed of every random generator of the particle filter (initialisation, motion models, resampling; each gets `random_seed + k`); `0` = a random seed per run (non-deterministic, as before). With a fixed seed a replay of the same input gives the same output (`scripts/benchmark/golden_replay.sh`) |
 | `min_translation_update` | double | `0.1` | Minimum translation to trigger a filter update (m) |
 | `min_rotation_update` | double | `0.05` | Minimum rotation to trigger a filter update (rad) |
 | `resampling.type` | string | `"low_variance"` | `"low_variance"` (v2: resample after every update) or `"systematic"` (resample only when the ESS drops below `resampling.ess_threshold`, weights accumulate in between); unknown values fall back to `"low_variance"` with an error |

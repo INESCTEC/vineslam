@@ -82,6 +82,27 @@ void VineSLAMLocalization::loadParameters()
   this->declare_parameter("num_particles", static_cast<int>(pf_config_.num_particles_));
   this->get_parameter("num_particles", pf_config_.num_particles_);
 
+  // Seed of every random generator of the particle filter (initialisation, motion models, resampling);
+  // 0 = random seed per run (non-deterministic). A fixed seed makes replays of the same input reproducible.
+  int random_seed = 0;
+  this->declare_parameter("random_seed", random_seed);
+  this->get_parameter("random_seed", random_seed);
+  if (random_seed < 0)
+  {
+    RCLCPP_WARN(this->get_logger(), "random_seed %d is negative, using 0 (random seed per run)", random_seed);
+    random_seed = 0;
+  }
+  if (random_seed != 0)
+  {
+    // Distinct seeds per generator so that their streams are not identical (positive int + 3: never 0)
+    const unsigned int seed = static_cast<unsigned int>(random_seed);
+    pf_config_.random_seed_ = seed;
+    pf_config_.motion_2d_config_.random_seed_ = seed + 1;
+    pf_config_.motion_3d_config_.random_seed_ = seed + 2;
+    pf_config_.systematic_resampling_config_.random_seed_ = seed + 3;
+    RCLCPP_INFO(this->get_logger(), "random_seed: %d (deterministic)", random_seed);
+  }
+
   this->declare_parameter("min_translation_update", pf_config_.min_translation_update_);
   this->get_parameter("min_translation_update", pf_config_.min_translation_update_);
 
@@ -2591,20 +2612,6 @@ vineslam_core::Pose VineSLAMLocalization::transformOdomToMapFrame(const vineslam
   return relative_pose;
 }
 
-bool VineSLAMLocalization::getTransform(const std::string& source_frame, const std::string& target_frame, const rclcpp::Time& timestamp, geometry_msgs::msg::TransformStamped& transform)
-{
-  try
-  {
-    transform = tf_buffer_->lookupTransform(target_frame, source_frame, timestamp, rclcpp::Duration::from_seconds(config_.transform_timeout_));
-    return true;
-  }
-  catch (const tf2::TransformException& e)
-  {
-    RCLCPP_WARN(this->get_logger(), "Could not get transform from %s to %s: %s", source_frame.c_str(), target_frame.c_str(), e.what());
-    return false;
-  }
-}
-
 void VineSLAMLocalization::transformIMUNedToEnu(sensor_msgs::msg::Imu& imu_msg)
 {
   double qx = imu_msg.orientation.x;
@@ -2635,12 +2642,6 @@ void VineSLAMLocalization::transformIMUNedToEnu(sensor_msgs::msg::Imu& imu_msg)
 // ============================================================================
 // STATISTICS & MONITORING
 // ============================================================================
-
-void VineSLAMLocalization::updateProcessingStats(double processing_time)
-{
-  double alpha = (processed_updates_ > 100) ? 0.01 : (1.0 / processed_updates_);
-  last_processing_time_ = (1.0 - alpha) * last_processing_time_ + alpha * processing_time;
-}
 
 void VineSLAMLocalization::scanToMapClouds(std::vector<Eigen::Vector3f>& corners, std::vector<Eigen::Vector3f>& surfaces, std::vector<Eigen::Vector3f>& outliers) const
 {
@@ -2686,11 +2687,6 @@ void VineSLAMLocalization::scanToMapClouds(std::vector<Eigen::Vector3f>& corners
   }
   corners = vineslam_core::voxelCentroids(c, corner_leaf);
   surfaces = vineslam_core::voxelCentroids(s, surface_leaf);
-}
-
-void VineSLAMLocalization::publishScanToMapMap(const rclcpp::Time& timestamp)
-{
-  publishCloud(scan_to_map_map_publisher_, scan_to_map_map_->points(), timestamp);
 }
 
 void VineSLAMLocalization::publishCloud(const rclcpp::Publisher<sensor_msgs::msg::PointCloud2>::SharedPtr& publisher, const std::vector<Eigen::Vector3f>& points, const rclcpp::Time& timestamp)
@@ -3264,24 +3260,13 @@ std::string VineSLAMLocalization::generateStatsJson() const
   return json.str();
 }
 
-bool VineSLAMLocalization::shouldPublishUpdate() const
-{
-  if (last_publish_time_.nanoseconds() == 0)
-  {
-    return true;
-  }
-
-  rclcpp::Time current_time = this->now();
-  double elapsed_seconds = (current_time - last_publish_time_).seconds();
-  return elapsed_seconds >= (1.0 / config_.max_publish_rate_);
-}
-
 }  // namespace vineslam_ros
 
 // ============================================================================
 // MAIN
 // ============================================================================
 
+#ifndef VINESLAM_NO_MAIN
 int main(int argc, char** argv)
 {
   rclcpp::init(argc, argv);
@@ -3300,3 +3285,4 @@ int main(int argc, char** argv)
   rclcpp::shutdown();
   return 0;
 }
+#endif

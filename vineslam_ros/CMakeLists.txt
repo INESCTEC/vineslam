@@ -117,6 +117,35 @@ install(TARGETS vineslam_localization_node
   DESTINATION lib/${PROJECT_NAME}
 )
 
+# ------------ golden_replay (tool) ------------  #
+
+# Deterministic replay of a bag through both nodes, callbacks called directly (no executor). Built from
+# the node sources without their main() (VINESLAM_NO_MAIN).
+find_package(rosbag2_cpp QUIET)
+if(rosbag2_cpp_FOUND)
+  add_executable(golden_replay
+    tools/golden_replay.cpp
+    src/vineslam_feature_extractor.cpp
+    src/vineslam_utilities.cpp
+    src/vineslam_localization.cpp
+  )
+  target_compile_definitions(golden_replay PRIVATE VINESLAM_NO_MAIN)
+  target_link_libraries(golden_replay
+    vineslam_core::vineslam_core
+    ${PCL_LIBRARIES}
+    stdc++fs
+  )
+  ament_target_dependencies(golden_replay ${dependencies} rosbag2_cpp)
+  if(TARGET vineslam_core::vineslam_backend)
+    target_link_libraries(golden_replay vineslam_core::vineslam_backend)
+  endif()
+  install(TARGETS golden_replay
+    DESTINATION lib/${PROJECT_NAME}
+  )
+else()
+  message(STATUS "rosbag2_cpp not found: golden_replay not built")
+endif()
+
 # ------------------------------------------------------- #
 
 # Install headers

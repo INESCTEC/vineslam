@@ -87,6 +87,8 @@
 namespace vineslam_ros
 {
 
+class GoldenReplay;
+
 /**
  * @brief Configuration parameters for VineSLAM Localization Node
  *
@@ -96,18 +98,15 @@ namespace vineslam_ros
 struct VineSLAMLocalizationConfig
 {
   // ROS Communication Settings
-  int queue_size_ = 10;             ///< Subscriber/publisher queue size
-  double transform_timeout_ = 0.1;  ///< TF lookup timeout (seconds)
-  double max_transform_age_ = 1.0;  ///< Maximum acceptable transform age (seconds)
+  int queue_size_ = 10;  ///< Subscriber/publisher queue size
 
   // SLAM Settings
   bool enable_mapping_;  ///> Boolean - SLAM or Localization-only
 
   // Publishing Settings
-  bool publish_particles_ = true;   ///< Whether to publish particle cloud for visualization
-  bool publish_tf_ = true;          ///< Whether to publish map->base_link transform
-  bool publish_stats_ = true;       ///< Whether to publish filter statistics
-  double max_publish_rate_ = 10.0;  ///< Maximum publishing rate (Hz)
+  bool publish_particles_ = true;  ///< Whether to publish particle cloud for visualization
+  bool publish_tf_ = true;         ///< Whether to publish map->base_link transform
+  bool publish_stats_ = true;      ///< Whether to publish filter statistics
 
   double max_pose_uncertainty_xyz_ = 0.5;                  ///< Maximum uncertainty value for estimated position
   double max_pose_uncertainty_yaw_ = 20.0 * M_PI / 180.0;  ///< Maximum uncertainty value for estimated orientation
@@ -169,6 +168,8 @@ public:
   ~VineSLAMLocalization();
 
 private:
+  friend class GoldenReplay;  ///< Deterministic replay tool (tools/golden_replay.cpp): drives the callbacks directly
+
   // ============================================================================
   // CONFIGURATION
   // ============================================================================
@@ -317,8 +318,6 @@ private:
   bool maybeCreateKeyframe(const rclcpp::Time& timestamp, bool force);
   /** @brief Scan-to-map optimisation of the current scan from the dominant particle cluster (scan_to_map.mode) */
   void runScanToMap(const rclcpp::Time& timestamp);
-  /** @brief Publishes the global map of the keyframe clouds (scan_to_map.publish_map) */
-  void publishScanToMapMap(const rclcpp::Time& timestamp);
   /** @brief Releases (write to file, free) the keyframe scans of nodes far from the robot and reloads the near ones */
   void manageKeyframeResidency(const vineslam_core::Pose& robot_pose);
   /**
@@ -477,13 +476,11 @@ private:
   vineslam_core::Pose init_odom_pose_;  ///< Initial odometry pose (establishes odometry origin)
   vineslam_core::Pose init_gnss_pose_;  ///< Initial GNSS pose (establishes map origin if GNSS-based)
 
-  rclcpp::Time last_update_time_;   ///< Timestamp of last filter update
-  rclcpp::Time last_publish_time_;  ///< Timestamp of last pose publication
+  rclcpp::Time last_update_time_;  ///< Timestamp of last filter update
 
   float accumulated_gyro_roll_ = 0.0f;   ///> Accumulated roll from gyro integration between PF predicts [rad]
   float accumulated_gyro_pitch_ = 0.0f;  ///> Accumulated pitch from gyro integration between PF predicts [rad]
   float accumulated_gyro_yaw_ = 0.0f;    ///> Accumulated yaw from gyro integration between PF predicts [rad]
-  rclcpp::Time last_predict_time_;       ///> Timestamp of last particle filter predict step
   rclcpp::Time last_imu_time_;           ///> Timestamp of last IMU message for dt calculation
   float first_imu_roll_ = 0.0f;          ///> Previous angular velocity (X) for integration [rad/s]
   float first_imu_pitch_ = 0.0f;         ///> Previous angular velocity (Z) for integration [rad/s]
@@ -505,8 +502,6 @@ private:
   double imu_max_gap_ = 0.5;           ///< Largest IMU message gap whose rotation is still integrated [s]
   double expected_imu_period_ = 0.05;  ///< Running estimate of the nominal IMU period [s]
   size_t imu_period_samples_ = 0;      ///< Samples used for the initial IMU period estimate
-
-  std::string map_folder_;  ///> Folder where all map files are stored
 
   vineslam_core::Parameters core_params_;  ///> Core VineSLAM parameters
 
@@ -601,11 +596,6 @@ private:
    * @brief Create new topological empty map
    */
   void createTopologicalMap();
-
-  /**
-   * @brief Initialize LiDAR measurement model
-   */
-  void initializeLiDARModel();
 
   /**
    * @brief Initialize feature mapper for online mapping
@@ -785,7 +775,6 @@ private:
    * @see initializeParticleFilterFromFile() for file-based initialization
    */
   void initializeLocalizationOnlyMode();
-  vineslam_core::Pose initial_imarker_pose_;
 
   // ============================================================================
   // LOCALIZATION UPDATE
@@ -805,15 +794,6 @@ private:
    * @param timestamp ROS timestamp for output messages
    */
   void performLocalizationUpdate(vineslam_core::Pose current_odom_transformed, const rclcpp::Time& timestamp);
-
-  /**
-   * @brief Check if pose should be published based on rate limiting
-   *
-   * Prevents excessive publishing by enforcing maximum publish rate.
-   *
-   * @return true if sufficient time has elapsed since last publication
-   */
-  bool shouldPublishUpdate() const;
 
   // ========================================================================
   // Feature Mapping
@@ -1039,17 +1019,6 @@ private:
   // ============================================================================
 
   /**
-   * @brief Look up coordinate transform using TF2
-   *
-   * @param source_frame Source coordinate frame ID
-   * @param target_frame Target coordinate frame ID
-   * @param timestamp Time at which to get the transform
-   * @param transform Output transform (if successful)
-   * @return true if transform found, false if lookup failed
-   */
-  bool getTransform(const std::string& source_frame, const std::string& target_frame, const rclcpp::Time& timestamp, geometry_msgs::msg::TransformStamped& transform);
-
-  /**
    * @brief Transform odometry pose from odometry frame to map frame
    *
    * Applies the transformation: T_map = T_odom_origin^-1 * T_odom
@@ -1071,13 +1040,6 @@ private:
   // ============================================================================
   // STATISTICS & MONITORING
   // ============================================================================
-
-  /**
-   * @brief Update processing time statistics with exponential moving average
-   *
-   * @param processing_time Latest processing time in milliseconds
-   */
-  void updateProcessingStats(double processing_time);
 
   /**
    * @brief Generate comprehensive statistics as JSON string
