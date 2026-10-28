@@ -214,10 +214,12 @@ private:
   double scan_to_map_max_correction_xy_ = 0.5;        ///< Larger corrections are rejected [m]
   double scan_to_map_max_correction_angle_ = 0.0524;  ///< Larger roll / pitch / yaw corrections are rejected [rad]
   size_t scan_to_map_applied_ = 0, scan_to_map_rejected_ = 0;
-  bool scan_to_map_publish_map_ = false;                                                        ///< scan_to_map.publish_map: global map of the keyframe clouds on /vineslam/scan_to_map/map
-  rclcpp::Publisher<sensor_msgs::msg::PointCloud2>::SharedPtr scan_to_map_map_publisher_;       ///< /vineslam/scan_to_map/map (local map)
-  rclcpp::Publisher<sensor_msgs::msg::PointCloud2>::SharedPtr scan_to_map_released_publisher_;  ///< /vineslam/scan_to_map/map_released (each released node, once)
-  double scan_to_map_last_map_publish_ = -1.0;                                                  ///< [s]
+  bool scan_to_map_publish_map_ = false;                                                      ///< scan_to_map.publish_map: global map of the keyframe clouds on /vineslam/scan_to_map/map
+  rclcpp::Publisher<sensor_msgs::msg::PointCloud2>::SharedPtr scan_to_map_map_publisher_;     ///< /vineslam/scan_to_map/map (local map)
+  rclcpp::Publisher<sensor_msgs::msg::PointCloud2>::SharedPtr scan_to_map_global_publisher_;  ///< /vineslam/scan_to_map/map_global (whole map at the current keyframe poses)
+  double scan_to_map_last_global_publish_ = -1.0;                                             ///< [s]
+  float scan_to_map_global_ms_ = 0.0f;                                                        ///< Time of the last global map rebuild
+  double scan_to_map_last_map_publish_ = -1.0;                                                ///< [s]
   /** @brief scan_to_map.local_map: which keyframes make the optimiser's local map (v3 S5) */
   enum class LocalMapSelection
   {
@@ -247,6 +249,7 @@ private:
   double loop_last_correction_ = 0.0;  ///< Translation of the last accepted loop's correction of the newest keyframe [m]
   float loop_last_fitness_ = 0.0f;
   std::deque<std::pair<size_t, size_t>> loop_rejected_pairs_;  ///< Latest rejected attempts (for RViz)
+  bool rebuild_on_export_ = false;                             ///< mapping.rebuild_on_export: rebuild the topological map from the keyframes at their final poses
   bool backend_use_gnss_ = true;                               ///< mapping.backend.use_gnss: GNSS factors in the pose graph
 
   /** @brief Tries a loop closure between the newest keyframe and an old one nearby; adds the factor if accepted */
@@ -314,9 +317,22 @@ private:
   void publishScanToMapMap(const rclcpp::Time& timestamp);
   /** @brief Releases (write to file, free) the keyframe scans of nodes far from the robot and reloads the near ones */
   void manageKeyframeResidency(const vineslam_core::Pose& robot_pose);
-  /** @brief Publishes a released node's clouds once on /vineslam/scan_to_map/map_released */
-  void publishReleasedNode(const vineslam_core::KeyframeCloudStore::Detached& detached);
+  /**
+   * @brief Publishes the whole map of the keyframe clouds at their current poses (after loop
+   *        closures and every 30 keyframes), node by node: the nodes on file are read and dropped
+   *        one at a time, so only the published message holds the whole map
+   */
+  void publishGlobalMap(const rclcpp::Time& timestamp);
   /** @brief Writes the resident keyframe scans and the LeGO-LOAM-like map of every keyframe at its final pose (PLY) */
+  /**
+   * @brief Rebuilds the topological map from the keyframes at their final (pose graph) poses (v3 S7b)
+   *
+   * The node contents written during the run are discarded and the filter features of every
+   * keyframe are inserted again in id order, allocating and releasing nodes (written to file) as
+   * the run does, so that memory stays bounded. Used at shutdown when loop closures or the pose
+   * graph moved the keyframes (mapping.rebuild_on_export).
+   */
+  void rebuildTopologicalMapFromKeyframes();
   void exportKeyframeMap();
   /** @brief Publishes a cloud (x, y, z, map frame) */
   void publishCloud(const rclcpp::Publisher<sensor_msgs::msg::PointCloud2>::SharedPtr& publisher, const std::vector<Eigen::Vector3f>& points, const rclcpp::Time& timestamp);
