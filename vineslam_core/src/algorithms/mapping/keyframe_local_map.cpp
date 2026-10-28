@@ -92,6 +92,31 @@ void KeyframeLocalMap::addKeyframe(const Eigen::Isometry3f& pose, std::vector<Ei
   }
 }
 
+void KeyframeLocalMap::build(const std::vector<Source>& keyframes)
+{
+  std::vector<Eigen::Vector3f> corners, surfaces;
+  for (const auto& k : keyframes)
+  {
+    for (const auto& p : *k.corners_)
+    {
+      corners.push_back(k.pose_ * p);
+    }
+    for (const auto& p : *k.surfaces_)
+    {
+      surfaces.push_back(k.pose_ * p);
+    }
+  }
+  corner_tree_.build(voxelCentroids(corners, config_.corner_leaf_));
+  surface_tree_.build(voxelCentroids(surfaces, config_.surface_leaf_));
+}
+
+std::vector<Eigen::Vector3f> KeyframeLocalMap::points() const
+{
+  std::vector<Eigen::Vector3f> out = surface_tree_.points();
+  out.insert(out.end(), corner_tree_.points().begin(), corner_tree_.points().end());
+  return out;
+}
+
 void KeyframeLocalMap::build()
 {
   std::vector<Eigen::Vector3f> corners, surfaces;

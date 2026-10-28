@@ -55,6 +55,7 @@ set(VINESLAM_CORE_SOURCES
   src/algorithms/lidar_processing/voxel_filter.cpp
   src/algorithms/mapping/kd_tree.cpp
   src/algorithms/mapping/keyframe_local_map.cpp
+  src/algorithms/mapping/keyframe_cloud_store.cpp
   src/algorithms/localization/scan_to_map_optimizer.cpp
   src/algorithms/localization/feature_scan_assembler.cpp
   src/algorithms/localization/motion_buffer.cpp
@@ -268,6 +269,10 @@ if(BUILD_TESTING)
     test/test_lego_feature_sets.cpp
   )
   target_link_libraries(test_lego_feature_sets ${PROJECT_NAME})
+  ament_add_gtest(test_keyframe_cloud_store
+    test/test_keyframe_cloud_store.cpp
+  )
+  target_link_libraries(test_keyframe_cloud_store ${PROJECT_NAME})
   if(VINESLAM_BACKEND_BUILT)
     ament_add_gtest(test_pose_graph
       test/test_pose_graph.cpp

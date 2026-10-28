@@ -2,6 +2,7 @@
 
 #include <vineslam_core/algorithms/mapping/keyframes.h>
 
+#include <algorithm>
 #include <cmath>
 
 namespace vineslam_core
@@ -45,7 +46,7 @@ TEST(KeyframeSelector, PostponedWhileMultimodal)
   EXPECT_EQ(selector.decide(Pose(0.1f, 0.0f, 0.0f), 0.1f), KeyframeDecision::NOT_MOVED);
 }
 
-TEST(KeyframeStore, SequentialIdsAndIntactScans)
+TEST(KeyframeStore, SequentialIdsAndMapPoses)
 {
   KeyframeStore store;
   for (int i = 0; i < 3; ++i)
@@ -53,16 +54,46 @@ TEST(KeyframeStore, SequentialIdsAndIntactScans)
     Keyframe k;
     k.id_ = 42;  // overwritten
     k.pose_ = Pose(static_cast<float>(i), 0.0f, 0.0f);
-    k.planars_.assign(static_cast<size_t>(i + 1), Planar(Point(1.0f, 2.0f, 3.0f), 0, 0));
-    k.ground_.assign(2, Point(0.0f, 0.0f, -1.0f));
+    k.node_ = static_cast<uint32_t>(10 + i);
     EXPECT_EQ(store.add(k), static_cast<size_t>(i));
   }
   ASSERT_EQ(store.size(), 3u);
   EXPECT_EQ(store.at(2).id_, 2u);
   EXPECT_FLOAT_EQ(store.at(1).pose_.x_, 1.0f);
-  EXPECT_EQ(store.at(2).planars_.size(), 3u);
-  EXPECT_FLOAT_EQ(store.back().planars_[0].pos_.y_, 2.0f);
-  EXPECT_EQ(store.at(0).ground_.size(), 2u);
+  EXPECT_FLOAT_EQ(store.at(1).map_pose_.x_, 1.0f) << "map pose starts at the PF pose";
+  EXPECT_EQ(store.back().node_, 12u);
+  store.setMapPose(1, Pose(1.5f, 0.2f, 0.0f));
+  EXPECT_FLOAT_EQ(store.at(1).map_pose_.x_, 1.5f);
+  EXPECT_FLOAT_EQ(store.at(1).pose_.x_, 1.0f) << "the PF pose (graph edges) is kept";
+}
+
+TEST(SelectNearbyKeyframes, RadiusAndOneKeyframePerVoxel)
+{
+  KeyframeStore store;
+  // A row driven out and back: 0.3 m spacing along x, back 2.5 m to the side
+  for (int i = 0; i < 100; ++i)
+  {
+    Keyframe k;
+    k.pose_ = Pose(0.3f * static_cast<float>(i), 0.0f, 0.0f);
+    store.add(k);
+  }
+  for (int i = 0; i < 100; ++i)
+  {
+    Keyframe k;
+    k.pose_ = Pose(30.0f - 0.3f * static_cast<float>(i), 2.5f, 0.0f);
+    store.add(k);
+  }
+  const std::vector<size_t> all = selectNearbyKeyframes(store.all(), 0.0f, 0.0f, 10.0f, 0.0f);
+  for (size_t id : all)
+  {
+    EXPECT_LE(std::hypot(store.at(id).map_pose_.x_, store.at(id).map_pose_.y_), 10.0f);
+  }
+  EXPECT_GT(all.size(), 60u) << "both passes within the radius";
+  const std::vector<size_t> voxel = selectNearbyKeyframes(store.all(), 0.0f, 0.0f, 10.0f, 1.0f);
+  EXPECT_LT(voxel.size(), all.size() / 2) << "~1 keyframe per metre per pass";
+  EXPECT_TRUE(std::is_sorted(voxel.begin(), voxel.end()));
+  // The latest keyframe of each voxel: the first one (x = 0, y = 0) shares its voxel with id 1..3
+  EXPECT_EQ(std::count(voxel.begin(), voxel.end(), 0u), 0);
 }
 
 }  // namespace

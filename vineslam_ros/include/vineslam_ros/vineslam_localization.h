@@ -63,6 +63,7 @@
 #include <vineslam_core/algorithms/localization/motion_buffer.h>
 #include <vineslam_core/algorithms/lidar_processing/voxel_filter.h>
 #include <vineslam_core/algorithms/localization/scan_to_map_optimizer.h>
+#include <vineslam_core/algorithms/mapping/keyframe_cloud_store.h>
 #include <vineslam_core/algorithms/mapping/keyframe_local_map.h>
 #include <vineslam_core/algorithms/mapping/feature_mapper.h>
 #include <vineslam_core/algorithms/mapping/keyframes.h>
@@ -211,9 +212,21 @@ private:
   double scan_to_map_max_correction_xy_ = 0.5;        ///< Larger corrections are rejected [m]
   double scan_to_map_max_correction_angle_ = 0.0524;  ///< Larger roll / pitch / yaw corrections are rejected [rad]
   size_t scan_to_map_applied_ = 0, scan_to_map_rejected_ = 0;
-  bool scan_to_map_publish_map_ = false;  ///< scan_to_map.publish_map: global map of the keyframe clouds on /vineslam/scan_to_map/map
-  std::unique_ptr<vineslam_core::VoxelMapAccumulator> scan_to_map_global_corners_, scan_to_map_global_surfaces_;
-  rclcpp::Publisher<sensor_msgs::msg::PointCloud2>::SharedPtr scan_to_map_map_publisher_;  ///< /vineslam/scan_to_map/map
+  bool scan_to_map_publish_map_ = false;                                                        ///< scan_to_map.publish_map: global map of the keyframe clouds on /vineslam/scan_to_map/map
+  rclcpp::Publisher<sensor_msgs::msg::PointCloud2>::SharedPtr scan_to_map_map_publisher_;       ///< /vineslam/scan_to_map/map (local map)
+  rclcpp::Publisher<sensor_msgs::msg::PointCloud2>::SharedPtr scan_to_map_released_publisher_;  ///< /vineslam/scan_to_map/map_released (each released node, once)
+  double scan_to_map_last_map_publish_ = -1.0;                                                  ///< [s]
+  /** @brief scan_to_map.local_map: which keyframes make the optimiser's local map (v3 S5) */
+  enum class LocalMapSelection
+  {
+    RECENT,  ///< The latest scan_to_map.keyframes (LeGO-LOAM with loop closure)
+    RADIUS,  ///< Within scan_to_map.local_radius, one per scan_to_map.keyframe_voxel (LeGO-LOAM without loop closure)
+  };
+  LocalMapSelection scan_to_map_local_map_ = LocalMapSelection::RECENT;
+  double scan_to_map_local_radius_ = 40.0;                              ///< [m] (inside the 50 m of the resident topological nodes)
+  double scan_to_map_keyframe_voxel_ = 1.0;                             ///< [m]
+  std::vector<size_t> scan_to_map_local_ids_;                           ///< Keyframes of the last local map build
+  std::unique_ptr<vineslam_core::KeyframeCloudStore> keyframe_clouds_;  ///< Keyframe scans per topological node, released with the nodes
   ScanToMapMode scan_to_map_mode_ = ScanToMapMode::OFF;
   /** @brief scan_to_map.features: which scan features the optimisation and its keyframes use */
   enum class ScanToMapFeatures
@@ -275,6 +288,14 @@ private:
   void runScanToMap(const rclcpp::Time& timestamp);
   /** @brief Publishes the global map of the keyframe clouds (scan_to_map.publish_map) */
   void publishScanToMapMap(const rclcpp::Time& timestamp);
+  /** @brief Releases (write to file, free) the keyframe scans of nodes far from the robot and reloads the near ones */
+  void manageKeyframeResidency(const vineslam_core::Pose& robot_pose);
+  /** @brief Publishes a released node's clouds once on /vineslam/scan_to_map/map_released */
+  void publishReleasedNode(const vineslam_core::KeyframeCloudStore::Detached& detached);
+  /** @brief Writes the resident keyframe scans and the LeGO-LOAM-like map of every keyframe at its final pose (PLY) */
+  void exportKeyframeMap();
+  /** @brief Publishes a cloud (x, y, z, map frame) */
+  void publishCloud(const rclcpp::Publisher<sensor_msgs::msg::PointCloud2>::SharedPtr& publisher, const std::vector<Eigen::Vector3f>& points, const rclcpp::Time& timestamp);
   /** @brief Scan features as the optimiser uses them: corners (voxel corner leaf), planars + ground (voxel surface leaf) */
   void scanToMapClouds(std::vector<Eigen::Vector3f>& corners, std::vector<Eigen::Vector3f>& surfaces) const;
 

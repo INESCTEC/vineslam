@@ -86,6 +86,20 @@ public:
   /** @brief Rebuilds the map clouds and their kd-trees from the keyframes at their poses */
   void build();
 
+  /** @brief A keyframe of an external store (KeyframeCloudStore): pose and clouds, not copied */
+  struct Source
+  {
+    Eigen::Isometry3f pose_;
+    const std::vector<Eigen::Vector3f>* corners_;
+    const std::vector<Eigen::Vector3f>* surfaces_;
+  };
+
+  /** @brief Rebuilds the map from the given keyframes instead of the internal window */
+  void build(const std::vector<Source>& keyframes);
+
+  /** @brief The map clouds of the last build (for display) */
+  std::vector<Eigen::Vector3f> points() const;
+
   size_t keyframes() const
   {
     return keyframes_.size();

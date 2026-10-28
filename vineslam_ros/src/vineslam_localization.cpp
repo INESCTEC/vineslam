@@ -7,6 +7,8 @@
 #include <tf2/LinearMath/Transform.h>
 
 #include <chrono>
+#include <fstream>
+#include <unistd.h>
 #include <sstream>
 #include <iomanip>
 
@@ -408,6 +410,21 @@ void VineSLAMLocalization::loadParameters()
   this->get_parameter("scan_to_map.max_correction_angle", scan_to_map_max_correction_angle_);
   this->declare_parameter("scan_to_map.publish_map", scan_to_map_publish_map_);
   this->get_parameter("scan_to_map.publish_map", scan_to_map_publish_map_);
+  std::string local_map = "recent";
+  this->declare_parameter("scan_to_map.local_map", local_map);
+  this->get_parameter("scan_to_map.local_map", local_map);
+  this->declare_parameter("scan_to_map.local_radius", scan_to_map_local_radius_);
+  this->get_parameter("scan_to_map.local_radius", scan_to_map_local_radius_);
+  this->declare_parameter("scan_to_map.keyframe_voxel", scan_to_map_keyframe_voxel_);
+  this->get_parameter("scan_to_map.keyframe_voxel", scan_to_map_keyframe_voxel_);
+  if (local_map == "radius")
+  {
+    scan_to_map_local_map_ = LocalMapSelection::RADIUS;
+  }
+  else if (local_map != "recent")
+  {
+    RCLCPP_ERROR(this->get_logger(), "Unknown scan_to_map.local_map '%s' (expected 'recent' or 'radius'), using 'recent'", local_map.c_str());
+  }
   if (scan_to_map_mode == "diagnostics" || scan_to_map_mode == "apply")
   {
     if (!keyframes_enabled_)
@@ -417,11 +434,6 @@ void VineSLAMLocalization::loadParameters()
     else
     {
       scan_to_map_mode_ = scan_to_map_mode == "apply" ? ScanToMapMode::APPLY : ScanToMapMode::DIAGNOSTICS;
-      if (scan_to_map_publish_map_)
-      {
-        scan_to_map_global_corners_ = std::make_unique<vineslam_core::VoxelMapAccumulator>(scan_to_map_map_config_.corner_leaf_);
-        scan_to_map_global_surfaces_ = std::make_unique<vineslam_core::VoxelMapAccumulator>(scan_to_map_map_config_.surface_leaf_);
-      }
       scan_to_map_ = std::make_unique<vineslam_core::ScanToMapOptimizer>(scan_to_map_config_);
       scan_to_map_map_ = std::make_unique<vineslam_core::KeyframeLocalMap>(scan_to_map_map_config_);
       if (scan_to_map_features_ == ScanToMapFeatures::LEGO)
@@ -678,6 +690,7 @@ VineSLAMLocalization::~VineSLAMLocalization()
   if (map_ && config_.enable_mapping_)
   {
     saveMapFiles();
+    exportKeyframeMap();
   }
   else if (!config_.enable_mapping_)
   {
@@ -761,6 +774,7 @@ void VineSLAMLocalization::initializeRosInterface()
     if (scan_to_map_publish_map_)
     {
       scan_to_map_map_publisher_ = this->create_publisher<sensor_msgs::msg::PointCloud2>("vineslam/scan_to_map/map", rclcpp::QoS(1).transient_local());
+      scan_to_map_released_publisher_ = this->create_publisher<sensor_msgs::msg::PointCloud2>("vineslam/scan_to_map/map_released", rclcpp::QoS(10));
     }
   }
   if (backend_shadow_)
@@ -1477,6 +1491,7 @@ void VineSLAMLocalization::odomCallback(const nav_msgs::msg::Odometry::SharedPtr
     std::vector<vineslam_core::vertex_t> nodes_to_delete;
     map_->deactivateNodes(particle_filter_->getEstimatedPose(), nodes_to_delete);
     releaseNodesInBackground(nodes_to_delete);
+    manageKeyframeResidency(particle_filter_->getEstimatedPose());
 
     // Update and publish timing statistics
     auto end_time = std::chrono::high_resolution_clock::now();
@@ -1768,40 +1783,50 @@ bool VineSLAMLocalization::maybeCreateKeyframe(const rclcpp::Time& timestamp, bo
   vineslam_core::Keyframe keyframe;
   keyframe.stamp_ = timestamp.seconds();
   keyframe.pose_ = pose;
-  keyframe.corners_ = latest_corners_;
-  keyframe.planars_ = latest_planars_;
-  keyframe.ground_ = latest_ground_plane_.points_;
   keyframe.cluster_mass_ = cluster_mass;
+  // The node holding the keyframe's scan: the topological node containing its pose (v3 S5)
+  constexpr uint32_t OUTSIDE_MAP = 0xFFFFFFFFu;  // never released
+  float node_x = pose.x_, node_y = pose.y_;
+  keyframe.node_ = OUTSIDE_MAP;
+  vineslam_core::vertex_t vertex;
+  if (map_ && map_->getNode(vineslam_core::Point(pose.x_, pose.y_, pose.z_), vertex))
+  {
+    keyframe.node_ = map_->map_[vertex].index_;
+    node_x = map_->map_[vertex].center_.x_;
+    node_y = map_->map_[vertex].center_.y_;
+  }
+  else
+  {
+    RCLCPP_WARN_THROTTLE(this->get_logger(), *this->get_clock(), 5000, "Keyframe at (%.1f, %.1f) outside the topological map: its scan stays in memory", pose.x_, pose.y_);
+  }
   const vineslam_core::Pose spread = particle_filter_->getStats().pose_uncertainty_;
   keyframe.spread_xy_ = std::hypot(spread.x_, spread.y_);
   keyframe.spread_yaw_ = spread.Y_;
-  keyframes_.add(std::move(keyframe));
+  const uint32_t node = keyframe.node_;
+  const size_t id = keyframes_.add(std::move(keyframe));
   keyframe_selector_->accepted(pose);
-  if (scan_to_map_map_)
+  if (!keyframe_clouds_)
   {
-    std::vector<Eigen::Vector3f> corners, surfaces;
-    scanToMapClouds(corners, surfaces);
-    const Eigen::Isometry3f T = toIsometry(pose);
-    if (scan_to_map_global_corners_)
-    {
-      std::vector<Eigen::Vector3f> c, s;
-      for (const auto& p : corners)
-      {
-        c.push_back(T * p);
-      }
-      for (const auto& p : surfaces)
-      {
-        s.push_back(T * p);
-      }
-      scan_to_map_global_corners_->add(c);
-      scan_to_map_global_surfaces_->add(s);
-      if (keyframes_.size() % 10 == 1)
-      {
-        publishScanToMapMap(timestamp);
-      }
-    }
-    scan_to_map_map_->addKeyframe(T, std::move(corners), std::move(surfaces));
-    scan_to_map_map_dirty_ = true;
+    std::experimental::filesystem::create_directories(core_params_.grid_map_files_folder_);
+    keyframe_clouds_ = std::make_unique<vineslam_core::KeyframeCloudStore>(core_params_.grid_map_files_folder_);
+  }
+  vineslam_core::KeyframeClouds clouds;
+  clouds.id_ = id;
+  if (scan_to_map_)
+  {
+    scanToMapClouds(clouds.lego_corners_, clouds.lego_surfaces_);
+  }
+  clouds.corners_ = latest_corners_;
+  clouds.planars_ = latest_planars_;
+  clouds.ground_ = latest_ground_plane_.points_;
+  if (keyframe_clouds_->isOnFile(node) && !keyframe_clouds_->load(node))
+  {
+    waitForNodeWrites();  // released moments ago and still being written
+    keyframe_clouds_->load(node);
+  }
+  if (!keyframe_clouds_->add(node, node_x, node_y, std::move(clouds)))
+  {
+    RCLCPP_ERROR(this->get_logger(), "Keyframe %zu: the scans of node %u could not be loaded from file, scan not stored", id, node);
   }
   if (backend_shadow_)
   {
@@ -1870,7 +1895,17 @@ void VineSLAMLocalization::addKeyframeToGraph(const rclcpp::Time& timestamp)
     ++backend_corrections_;
     backend_last_correction_xy_ = std::hypot(dx, dy);
     backend_last_correction_yaw_ = dyaw;
+  }  // The maps use the optimised keyframe poses (v3 S5): the local map is rebuilt with them
+  if (backend_feedback_)
+  {
+    const std::vector<vineslam_core::Pose> estimates = pose_graph_->estimates();
+    for (size_t k = 0; k < estimates.size() && k < keyframes_.size(); ++k)
+    {
+      keyframes_.setMapPose(k, estimates[k]);
+    }
+    scan_to_map_map_dirty_ = true;
   }
+
   publishGraph(timestamp);
 #else
   (void)timestamp;
@@ -2422,9 +2457,11 @@ void VineSLAMLocalization::scanToMapClouds(std::vector<Eigen::Vector3f>& corners
 
 void VineSLAMLocalization::publishScanToMapMap(const rclcpp::Time& timestamp)
 {
-  std::vector<Eigen::Vector3f> points = scan_to_map_global_surfaces_->points();
-  const std::vector<Eigen::Vector3f> corners = scan_to_map_global_corners_->points();
-  points.insert(points.end(), corners.begin(), corners.end());
+  publishCloud(scan_to_map_map_publisher_, scan_to_map_map_->points(), timestamp);
+}
+
+void VineSLAMLocalization::publishCloud(const rclcpp::Publisher<sensor_msgs::msg::PointCloud2>::SharedPtr& publisher, const std::vector<Eigen::Vector3f>& points, const rclcpp::Time& timestamp)
+{
   sensor_msgs::msg::PointCloud2 msg;
   msg.header.stamp = timestamp;
   msg.header.frame_id = core_params_.world_frame_id_;
@@ -2445,23 +2482,181 @@ void VineSLAMLocalization::publishScanToMapMap(const rclcpp::Time& timestamp)
     ++y;
     ++z;
   }
-  scan_to_map_map_publisher_->publish(msg);
+  publisher->publish(msg);
+}
+
+void VineSLAMLocalization::manageKeyframeResidency(const vineslam_core::Pose& robot_pose)
+{
+  if (!keyframe_clouds_)
+  {
+    return;
+  }
+  // Same rule as TopologicalMap::deactivateNodes(): nodes whose centre is beyond 50 m are released
+  constexpr float RELEASE_DISTANCE = 50.0f;
+  std::vector<uint32_t> to_release;
+  for (const auto& kv : keyframe_clouds_->nodes())
+  {
+    if (kv.first == 0xFFFFFFFFu)
+    {
+      continue;  // keyframes outside the topological map stay in memory
+    }
+    const float d = std::hypot(kv.second.x() - robot_pose.x_, kv.second.y() - robot_pose.y_);
+    if (keyframe_clouds_->isResident(kv.first) && d > RELEASE_DISTANCE)
+    {
+      to_release.push_back(kv.first);
+    }
+    else if (keyframe_clouds_->isOnFile(kv.first) && d <= RELEASE_DISTANCE)
+    {
+      keyframe_clouds_->load(kv.first);  // retried at the next update while its write is pending
+    }
+  }
+  for (uint32_t node : to_release)
+  {
+    auto detached = std::make_shared<vineslam_core::KeyframeCloudStore::Detached>(keyframe_clouds_->detach(node));
+    if (scan_to_map_released_publisher_)
+    {
+      publishReleasedNode(*detached);
+    }
+    vineslam_core::KeyframeCloudStore* store = keyframe_clouds_.get();
+    node_write_tasks_.push_back(std::async(std::launch::async, [store, detached]() { store->writeAndRelease(*detached); }));
+  }
+}
+
+void VineSLAMLocalization::publishReleasedNode(const vineslam_core::KeyframeCloudStore::Detached& detached)
+{
+  std::vector<Eigen::Vector3f> corners, surfaces;
+  for (const auto& c : detached.clouds_)
+  {
+    const Eigen::Isometry3f T = toIsometry(keyframes_.at(c.id_).map_pose_);
+    for (const auto& p : c.lego_corners_)
+    {
+      corners.push_back(T * p);
+    }
+    for (const auto& p : c.lego_surfaces_)
+    {
+      surfaces.push_back(T * p);
+    }
+  }
+  std::vector<Eigen::Vector3f> points = vineslam_core::voxelCentroids(surfaces, scan_to_map_map_config_.surface_leaf_);
+  const std::vector<Eigen::Vector3f> c = vineslam_core::voxelCentroids(corners, scan_to_map_map_config_.corner_leaf_);
+  points.insert(points.end(), c.begin(), c.end());
+  publishCloud(scan_to_map_released_publisher_, points, this->now());
+}
+
+void VineSLAMLocalization::exportKeyframeMap()
+{
+  if (!keyframe_clouds_)
+  {
+    return;
+  }
+  // Keyframe scans of the resident nodes to file, so that every node's file is complete
+  for (const auto& kv : keyframe_clouds_->nodes())
+  {
+    if (keyframe_clouds_->isResident(kv.first))
+    {
+      std::vector<vineslam_core::KeyframeClouds> clouds;
+      for (const auto& c : *keyframe_clouds_->node(kv.first))
+      {
+        clouds.push_back(c.second);
+      }
+      vineslam_core::KeyframeCloudStore::writeFile(keyframe_clouds_->path(kv.first), clouds);
+    }
+  }
+  if (!scan_to_map_)
+  {
+    return;
+  }
+  // LeGO-LOAM-like map: every keyframe's clouds at its final pose, voxel filtered per node, one
+  // node in memory at a time
+  const std::string path = core_params_.map_output_folder_ + "map_keyframes_lego.ply";
+  const std::string body_path = path + ".body";
+  std::ofstream body(body_path);
+  size_t count = 0;
+  for (const auto& kv : keyframe_clouds_->nodes())
+  {
+    std::vector<vineslam_core::KeyframeClouds> clouds;
+    if (!vineslam_core::KeyframeCloudStore::readFile(keyframe_clouds_->path(kv.first), clouds))
+    {
+      RCLCPP_ERROR(this->get_logger(), "Cannot read %s: node left out of the exported map", keyframe_clouds_->path(kv.first).c_str());
+      continue;
+    }
+    std::vector<Eigen::Vector3f> corners, surfaces;
+    for (const auto& c : clouds)
+    {
+      const Eigen::Isometry3f T = toIsometry(keyframes_.at(c.id_).map_pose_);
+      for (const auto& p : c.lego_corners_)
+      {
+        corners.push_back(T * p);
+      }
+      for (const auto& p : c.lego_surfaces_)
+      {
+        surfaces.push_back(T * p);
+      }
+    }
+    std::vector<Eigen::Vector3f> points = vineslam_core::voxelCentroids(surfaces, scan_to_map_map_config_.surface_leaf_);
+    const std::vector<Eigen::Vector3f> c = vineslam_core::voxelCentroids(corners, scan_to_map_map_config_.corner_leaf_);
+    points.insert(points.end(), c.begin(), c.end());
+    for (const auto& p : points)
+    {
+      body << p.x() << " " << p.y() << " " << p.z() << "\n";
+    }
+    count += points.size();
+  }
+  body.close();
+  std::ofstream out(path);
+  out << "ply\nformat ascii 1.0\nelement vertex " << count << "\nproperty float x\nproperty float y\nproperty float z\nend_header\n";
+  std::ifstream in(body_path);
+  out << in.rdbuf();
+  in.close();
+  std::experimental::filesystem::remove(body_path);
+  RCLCPP_INFO(this->get_logger(), "Keyframe map (%zu keyframes, %zu nodes) written to %s: %zu points", keyframes_.size(), keyframe_clouds_->nodes().size(), path.c_str(), count);
 }
 
 void VineSLAMLocalization::runScanToMap(const rclcpp::Time& timestamp)
 {
-  if (scan_to_map_map_->keyframes() == 0)
+  float cluster_mass = 0.0f;
+  const vineslam_core::Pose start = keyframe_clusters_->dominantClusterPose(particle_filter_->getParticlesRef(), cluster_mass);
+  // Local map (v3 S5): the latest keyframes or those around the robot, whose scans are resident
+  std::vector<size_t> ids;
+  if (scan_to_map_local_map_ == LocalMapSelection::RADIUS)
+  {
+    ids = vineslam_core::selectNearbyKeyframes(keyframes_.all(), start.x_, start.y_, static_cast<float>(scan_to_map_local_radius_), static_cast<float>(scan_to_map_keyframe_voxel_));
+  }
+  else
+  {
+    for (size_t k = keyframes_.size() > scan_to_map_map_config_.keyframes_ ? keyframes_.size() - scan_to_map_map_config_.keyframes_ : 0; k < keyframes_.size(); ++k)
+    {
+      ids.push_back(k);
+    }
+  }
+  std::vector<vineslam_core::KeyframeLocalMap::Source> sources;
+  std::vector<size_t> used;
+  for (size_t k : ids)
+  {
+    const vineslam_core::Keyframe& kf = keyframes_.at(k);
+    const vineslam_core::KeyframeClouds* c = keyframe_clouds_ ? keyframe_clouds_->find(kf.node_, k) : nullptr;
+    if (c)
+    {
+      sources.push_back({ toIsometry(kf.map_pose_), &c->lego_corners_, &c->lego_surfaces_ });
+      used.push_back(k);
+    }
+  }
+  if (used.empty())
   {
     ++scan_to_map_no_map_;
     return;
   }
-  if (scan_to_map_map_dirty_)
+  if (used != scan_to_map_local_ids_ || scan_to_map_map_dirty_)
   {
-    scan_to_map_map_->build();
+    scan_to_map_map_->build(sources);
+    scan_to_map_local_ids_ = used;
     scan_to_map_map_dirty_ = false;
+    if (scan_to_map_publish_map_ && timestamp.seconds() - scan_to_map_last_map_publish_ > 2.0)
+    {
+      publishCloud(scan_to_map_map_publisher_, scan_to_map_map_->points(), timestamp);
+      scan_to_map_last_map_publish_ = timestamp.seconds();
+    }
   }
-  float cluster_mass = 0.0f;
-  const vineslam_core::Pose start = keyframe_clusters_->dominantClusterPose(particle_filter_->getParticlesRef(), cluster_mass);
   std::vector<Eigen::Vector3f> corners, surfaces;
   scanToMapClouds(corners, surfaces);
   last_scan_to_map_ = scan_to_map_->optimize(corners, surfaces, toIsometry(start), scan_to_map_map_->corners(), scan_to_map_map_->surfaces());
@@ -2522,6 +2717,13 @@ std::string VineSLAMLocalization::generateStatsJson() const
   json << "\"spread_yaw\":" << std::setprecision(7) << pf_stats.pose_uncertainty_.Y_ << std::setprecision(3) << ",";
   json << "\"success_rate\":" << (processed_updates_ > 0 ? (double)successful_updates_ / processed_updates_ : 0.0) << ",";
   json << "\"last_processing_time_ms\":" << last_processing_time_ << ",";
+  {
+    // Resident memory of the process (memory must not grow with time, v3 S5)
+    std::ifstream statm("/proc/self/statm");
+    long pages_total = 0, pages_resident = 0;
+    statm >> pages_total >> pages_resident;
+    json << "\"rss_mb\":" << static_cast<double>(pages_resident) * static_cast<double>(sysconf(_SC_PAGESIZE)) / (1024.0 * 1024.0) << ",";
+  }
   json << "\"pose_uncertainty\":{";
   json << "\"x\":" << pf_stats.pose_uncertainty_.x_ << ",";
   json << "\"y\":" << pf_stats.pose_uncertainty_.y_ << ",";
@@ -2590,7 +2792,16 @@ std::string VineSLAMLocalization::generateStatsJson() const
   if (keyframe_selector_)
   {
     const vineslam_core::Pose pose = particle_filter_->getEstimatedPose();
-    json << ",\"keyframes\":{\"count\":" << keyframes_.size() << ",\"postponed\":" << keyframes_postponed_ << std::setprecision(4) << ",\"distance_since_last\":" << keyframe_selector_->distanceSinceLast(pose)
+    size_t on_file = 0;
+    if (keyframe_clouds_)
+    {
+      for (const auto& kv : keyframe_clouds_->nodes())
+      {
+        on_file += keyframe_clouds_->isOnFile(kv.first) ? 1 : 0;
+      }
+    }
+    json << ",\"keyframes\":{\"count\":" << keyframes_.size() << ",\"resident_scans\":" << (keyframe_clouds_ ? keyframe_clouds_->residentKeyframes() : 0) << ",\"nodes\":" << (keyframe_clouds_ ? keyframe_clouds_->nodes().size() : 0)
+         << ",\"nodes_on_file\":" << on_file << ",\"postponed\":" << keyframes_postponed_ << std::setprecision(4) << ",\"distance_since_last\":" << keyframe_selector_->distanceSinceLast(pose)
          << ",\"rotation_since_last\":" << keyframe_selector_->rotationSinceLast(pose) << std::setprecision(3) << "}";
   }
 #ifdef VINESLAM_WITH_GTSAM

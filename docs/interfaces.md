@@ -136,7 +136,8 @@ Multi-sensor particle filter localization with topological mapping.
 | `/vineslam/localization/correspondences` | [visualization_msgs/MarkerArray](https://docs.ros2.org/humble/api/visualization_msgs/msg/MarkerArray.html) | Feature correspondences visualization |
 | `/vineslam/keyframes` | [geometry_msgs/PoseArray](https://docs.ros2.org/humble/api/geometry_msgs/msg/PoseArray.html) | Only with `mapping.keyframes.enabled`: poses of all keyframes, republished when one is created (transient local) |
 | `/vineslam/scan_to_map/pose` | [geometry_msgs/PoseStamped](https://docs.ros2.org/humble/api/geometry_msgs/msg/PoseStamped.html) | Only with `scan_to_map.mode` `diagnostics`: pose optimised by the LeGO-LOAM scan-to-map step from the dominant particle cluster (not used by the filter) |
-| `/vineslam/scan_to_map/map` | [sensor_msgs/PointCloud2](https://docs.ros2.org/humble/api/sensor_msgs/msg/PointCloud2.html) | Only with `scan_to_map.publish_map`: LeGO-LOAM-like global map of the keyframe clouds (transient local) |
+| `/vineslam/scan_to_map/map` | [sensor_msgs/PointCloud2](https://docs.ros2.org/humble/api/sensor_msgs/msg/PointCloud2.html) | Only with `scan_to_map.publish_map`: the optimiser's local map (transient local) |
+| `/vineslam/scan_to_map/map_released` | [sensor_msgs/PointCloud2](https://docs.ros2.org/humble/api/sensor_msgs/msg/PointCloud2.html) | Only with `scan_to_map.publish_map`: keyframe clouds of each topological node when it is released (once per release) |
 | `/vineslam/graph/markers` | [visualization_msgs/MarkerArray](https://docs.ros2.org/humble/api/visualization_msgs/msg/MarkerArray.html) | Only with `mapping.backend` `shadow` or `pose_graph`: graph nodes (coloured by the correction to the PF pose), PF edges, corrections, GNSS fixes, links and 2σ discs (transient local) |
 | `/vineslam/graph/path` | [nav_msgs/Path](https://docs.ros2.org/humble/api/nav_msgs/msg/Path.html) | Only with `mapping.backend` `shadow` or `pose_graph`: optimised keyframe poses (transient local) |
 | `/vineslam/graph/pf_path` | [nav_msgs/Path](https://docs.ros2.org/humble/api/nav_msgs/msg/Path.html) | Only with `mapping.backend` `shadow` or `pose_graph`: PF keyframe poses (transient local) |
@@ -186,7 +187,10 @@ Multi-sensor particle filter localization with topological mapping.
 | `scan_to_map.gain` | double | `1.0` | `"apply"`: fraction of the correction applied (1 = LeGO-LOAM: the estimate is the optimised pose) |
 | `scan_to_map.max_correction_xy` | double | `0.5` | `"apply"`: larger x/y corrections are rejected [m] |
 | `scan_to_map.max_correction_angle` | double | `0.0524` | `"apply"`: larger roll, pitch or yaw corrections are rejected [rad] |
-| `scan_to_map.publish_map` | bool | `false` | Global map of the keyframe clouds (voxel centroids, corners 0.2 m / surfaces 0.4 m, at the poses of their keyframes) on `/vineslam/scan_to_map/map` every 10 keyframes |
+| `scan_to_map.publish_map` | bool | `false` | Publish the optimiser's local map on `/vineslam/scan_to_map/map` (at most every 2 s, when rebuilt) and every released topological node's keyframe clouds once on `/vineslam/scan_to_map/map_released` (RViz keeps them with a long decay time; nothing accumulates in the node) |
+| `scan_to_map.local_map` | string | `"recent"` | v3 S5: local map of the optimiser: `"recent"` (the latest `scan_to_map.keyframes`, LeGO-LOAM with loop closure) or `"radius"` (keyframes within `scan_to_map.local_radius`, one per `scan_to_map.keyframe_voxel` of their positions, LeGO-LOAM without loop closure) |
+| `scan_to_map.local_radius` | double | `40.0` | `"radius"`: [m]; below the 50 m within which the topological nodes (and their keyframe scans) are resident |
+| `scan_to_map.keyframe_voxel` | double | `1.0` | `"radius"`: voxel of the keyframe positions, the latest keyframe of each is used [m] |
 | `scan_to_map.port_compat` | bool | `true` | Reproduce the LeGO-LOAM-SR port used as the benchmark reference (corner line direction, degeneracy test); `false`: original LeGO-LOAM |
 | `scan_to_map.keyframes` | int | `50` | Latest keyframes in the local map of the optimisation |
 | `scan_to_map.features` | string | `"vineslam"` | Scan features of the optimisation and its keyframes: `"vineslam"` (corners, planars + ground of the filter) or `"lego"` (v3 S4: LeGO-LOAM's less-sharp edges, less flat with ground and outliers, from the extractor with `features.lego_sets`; requires `lidar.sync_features`) |
@@ -282,7 +286,7 @@ Multi-sensor particle filter localization with topological mapping.
 | Parameter | Type | Default | Description |
 |-----------|------|---------|-------------|
 | `mapping.enable_mapping` | bool | `false` | Enable **map building**, or perform **Localization-only** with a previously built map |
-| `mapping.keyframes.enabled` | bool | `false` | Create and store keyframes (pose + scan) after LiDAR updates, published on `/vineslam/keyframes`; `keyframes` object in `/vineslam/localization/stats` (Fase 2 F2.1) |
+| `mapping.keyframes.enabled` | bool | `false` | Create and store keyframes (pose + scan) after LiDAR updates, published on `/vineslam/keyframes`; `keyframes` object in `/vineslam/localization/stats` (Fase 2 F2.1). Keyframe scans are kept with the topological node containing their pose (v3 S5): written to `keyframes_<node>.bin` and freed when the node is released (50 m), read back when the robot returns; at shutdown the LeGO-LOAM-like map of every keyframe at its final pose is exported to `output_map/map_keyframes_lego.ply` (with `scan_to_map`). `resident_scans`, `nodes`, `nodes_on_file` under `keyframes` and `rss_mb` in `/vineslam/localization/stats` |
 | `mapping.keyframes.min_distance` | double | `1.0` | Translation since the last keyframe that creates a new one [m] |
 | `mapping.keyframes.min_rotation` | double | `0.1745` | Yaw change since the last keyframe that creates a new one [rad] |
 | `mapping.keyframes.min_cluster_mass` | double | `0.9` | Keyframes only while the particle filter is unimodal (dominant cluster weight fraction); otherwise postponed |

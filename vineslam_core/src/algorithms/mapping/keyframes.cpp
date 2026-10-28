@@ -5,7 +5,10 @@
 
 #include <vineslam_core/algorithms/mapping/keyframes.h>
 
+#include <algorithm>
 #include <cmath>
+#include <cstdint>
+#include <unordered_map>
 #include <utility>
 
 namespace vineslam_core
@@ -49,9 +52,37 @@ void KeyframeSelector::accepted(const Pose& pose)
   has_last_ = true;
 }
 
+std::vector<size_t> selectNearbyKeyframes(const std::vector<Keyframe>& keyframes, float x, float y, float radius, float voxel)
+{
+  std::unordered_map<int64_t, size_t> latest;
+  std::vector<size_t> ids;
+  for (const auto& k : keyframes)
+  {
+    const Pose& p = k.map_pose_;
+    if (std::hypot(p.x_ - x, p.y_ - y) > radius)
+    {
+      continue;
+    }
+    if (voxel <= 0.0f)
+    {
+      ids.push_back(k.id_);
+      continue;
+    }
+    auto cell = [&](float v) { return static_cast<int64_t>(std::floor(v / voxel)) & 0x1FFFFF; };
+    latest[(cell(p.x_) << 42) | (cell(p.y_) << 21) | cell(p.z_)] = k.id_;  // keyframes in id order: the latest wins
+  }
+  for (const auto& kv : latest)
+  {
+    ids.push_back(kv.second);
+  }
+  std::sort(ids.begin(), ids.end());
+  return ids;
+}
+
 size_t KeyframeStore::add(Keyframe keyframe)
 {
   keyframe.id_ = keyframes_.size();
+  keyframe.map_pose_ = keyframe.pose_;  // until a pose graph corrects it
   keyframes_.push_back(std::move(keyframe));
   return keyframes_.back().id_;
 }

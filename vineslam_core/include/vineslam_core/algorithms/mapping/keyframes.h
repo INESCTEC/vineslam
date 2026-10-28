@@ -5,6 +5,10 @@
  * A keyframe is a robot pose with the LiDAR scan used at that pose (features in the robot frame).
  * With the map built only from keyframe scans, the map is a function of the keyframes: once a
  * pose graph corrects their poses (F2.2/F2.3) it can be rebuilt from them.
+ *
+ * The store keeps only the keyframes' metadata (poses, node); their scans live with the
+ * topological map node that contains them (KeyframeCloudStore, v3 S5), so that they are written
+ * to file and released with that node and the memory does not grow with time.
  */
 
 #pragma once
@@ -19,15 +23,14 @@
 namespace vineslam_core
 {
 
-/** @brief One keyframe: pose and scan */
+/** @brief One keyframe: pose and the node holding its scan */
 struct Keyframe
 {
   size_t id_ = 0;
-  double stamp_ = 0.0;  ///< Time of the update that created it [s]
-  Pose pose_;           ///< Particle filter estimate after that update (map frame)
-  std::vector<Corner> corners_;
-  std::vector<Planar> planars_;
-  std::vector<Point> ground_;
+  double stamp_ = 0.0;         ///< Time of the update that created it [s]
+  Pose pose_;                  ///< Particle filter estimate after that update (map frame)
+  Pose map_pose_;              ///< Current pose for the maps: pose_ until a pose graph corrects it
+  uint32_t node_ = 0;          ///< Topological map node holding its scan (KeyframeCloudStore)
   float cluster_mass_ = 1.0f;  ///< Weight fraction of the dominant particle cluster
   float spread_xy_ = 0.0f;     ///< Particle spread in x/y [m]
   float spread_yaw_ = 0.0f;    ///< Particle spread in yaw [rad]
@@ -88,7 +91,7 @@ private:
 class KeyframeStore
 {
 public:
-  /** @brief Stores the keyframe, assigning the next id; returns it */
+  /** @brief Stores the keyframe, assigning the next id (map_pose_ = pose_); returns it */
   size_t add(Keyframe keyframe);
 
   size_t size() const
@@ -111,6 +114,12 @@ public:
     return keyframes_.back();
   }
 
+  /** @brief Updates the pose used by the maps (pose graph correction) */
+  void setMapPose(size_t id, const Pose& pose)
+  {
+    keyframes_.at(id).map_pose_ = pose;
+  }
+
   const std::vector<Keyframe>& all() const
   {
     return keyframes_;
@@ -119,5 +128,15 @@ public:
 private:
   std::vector<Keyframe> keyframes_;
 };
+
+/**
+ * @brief Keyframes near a position, one per voxel of their positions (the latest in each), as
+ *        LeGO-LOAM's surrounding key poses (radius search, then a 1 m voxel filter)
+ * @param keyframes All keyframes (map_pose_ is used)
+ * @param radius Horizontal distance to (x, y) [m]
+ * @param voxel Voxel of the keyframe positions [m]; <= 0 keeps every keyframe within the radius
+ * @return Ids, ascending
+ */
+std::vector<size_t> selectNearbyKeyframes(const std::vector<Keyframe>& keyframes, float x, float y, float radius, float voxel);
 
 }  // namespace vineslam_core
