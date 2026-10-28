@@ -20,8 +20,7 @@ TEST(KeyframeSelector, FirstKeyframeAndMotionThresholds)
 
   EXPECT_EQ(selector.decide(Pose(5.9f, 5.0f, 0.0f), 1.0f), KeyframeDecision::NOT_MOVED);
   EXPECT_EQ(selector.decide(Pose(6.0f, 5.0f, 0.0f), 1.0f), KeyframeDecision::CREATE);
-  EXPECT_EQ(selector.decide(Pose(5.0f, 5.0f, 9.0f * DEG), 1.0f), KeyframeDecision::NOT_MOVED);
-  EXPECT_EQ(selector.decide(Pose(5.0f, 5.0f, -10.5f * DEG), 1.0f), KeyframeDecision::CREATE);
+  EXPECT_EQ(selector.decide(Pose(5.0f, 5.0f, 170.0f * DEG), 1.0f), KeyframeDecision::NOT_MOVED) << "rotation alone does not trigger";
   EXPECT_NEAR(selector.distanceSinceLast(Pose(5.0f, 8.0f, 0.0f)), 3.0f, 1e-6f);
 }
 
@@ -65,35 +64,6 @@ TEST(KeyframeStore, SequentialIdsAndMapPoses)
   store.setMapPose(1, Pose(1.5f, 0.2f, 0.0f));
   EXPECT_FLOAT_EQ(store.at(1).map_pose_.x_, 1.5f);
   EXPECT_FLOAT_EQ(store.at(1).pose_.x_, 1.0f) << "the PF pose (graph edges) is kept";
-}
-
-TEST(SelectNearbyKeyframes, RadiusAndOneKeyframePerVoxel)
-{
-  KeyframeStore store;
-  // A row driven out and back: 0.3 m spacing along x, back 2.5 m to the side
-  for (int i = 0; i < 100; ++i)
-  {
-    Keyframe k;
-    k.pose_ = Pose(0.3f * static_cast<float>(i), 0.0f, 0.0f);
-    store.add(k);
-  }
-  for (int i = 0; i < 100; ++i)
-  {
-    Keyframe k;
-    k.pose_ = Pose(30.0f - 0.3f * static_cast<float>(i), 2.5f, 0.0f);
-    store.add(k);
-  }
-  const std::vector<size_t> all = selectNearbyKeyframes(store.all(), 0.0f, 0.0f, 10.0f, 0.0f);
-  for (size_t id : all)
-  {
-    EXPECT_LE(std::hypot(store.at(id).map_pose_.x_, store.at(id).map_pose_.y_), 10.0f);
-  }
-  EXPECT_GT(all.size(), 60u) << "both passes within the radius";
-  const std::vector<size_t> voxel = selectNearbyKeyframes(store.all(), 0.0f, 0.0f, 10.0f, 1.0f);
-  EXPECT_LT(voxel.size(), all.size() / 2) << "~1 keyframe per metre per pass";
-  EXPECT_TRUE(std::is_sorted(voxel.begin(), voxel.end()));
-  // The latest keyframe of each voxel: the first one (x = 0, y = 0) shares its voxel with id 1..3
-  EXPECT_EQ(std::count(voxel.begin(), voxel.end(), 0u), 0);
 }
 
 }  // namespace

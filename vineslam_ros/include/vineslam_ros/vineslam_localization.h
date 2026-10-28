@@ -205,17 +205,8 @@ private:
   double scan_to_map_last_global_publish_ = -1.0;                                             ///< [s]
   float scan_to_map_global_ms_ = 0.0f;                                                        ///< Time of the last global map rebuild
   double scan_to_map_last_map_publish_ = -1.0;                                                ///< [s]
-  /** @brief scan_to_map.local_map: which keyframes make the optimiser's local map (v3 S5) */
-  enum class LocalMapSelection
-  {
-    RECENT,  ///< The latest scan_to_map.keyframes (LeGO-LOAM with loop closure)
-    RADIUS,  ///< Within scan_to_map.local_radius, one per scan_to_map.keyframe_voxel (LeGO-LOAM without loop closure)
-  };
-  LocalMapSelection scan_to_map_local_map_ = LocalMapSelection::RECENT;
-  static constexpr double SCAN_TO_MAP_LOCAL_RADIUS = 40.0;              ///< [m] (inside the 50 m of the resident topological nodes)
-  static constexpr double SCAN_TO_MAP_KEYFRAME_VOXEL = 1.0;             ///< [m]
-  std::vector<size_t> scan_to_map_local_ids_;                           ///< Keyframes of the last local map build
-  std::unique_ptr<vineslam_core::KeyframeCloudStore> keyframe_clouds_;  ///< Keyframe scans per topological node, released with the nodes
+  std::vector<size_t> scan_to_map_local_ids_;                                                 ///< Keyframes of the last local map build
+  std::unique_ptr<vineslam_core::KeyframeCloudStore> keyframe_clouds_;                        ///< Keyframe scans per topological node, released with the nodes
 
   // Loop closures (v3 S7): LeGO-LOAM's detection and ICP registration, plus a degeneracy test
   bool loop_enabled_ = false;                                ///< loop.enabled (needs mapping.backend pose_graph and scan_to_map)
@@ -234,10 +225,8 @@ private:
   double loop_last_correction_ = 0.0;  ///< Translation of the last accepted loop's correction of the newest keyframe [m]
   float loop_last_fitness_ = 0.0f;
   std::deque<std::pair<size_t, size_t>> loop_rejected_pairs_;  ///< Latest rejected attempts (for RViz)
-  bool rebuild_on_export_ = false;
-  bool rebuild_after_loop_ = false;      ///< mapping.rebuild_after_loop
-  float last_active_rebuild_ms_ = 0.0f;  ///< mapping.rebuild_on_export: rebuild the topological map from the keyframes at their final poses
-  bool backend_use_gnss_ = true;         ///< mapping.backend.use_gnss: GNSS factors in the pose graph
+  float last_active_rebuild_ms_ = 0.0f;                        ///< mapping.rebuild_on_export: rebuild the topological map from the keyframes at their final poses
+  bool backend_use_gnss_ = true;                               ///< mapping.backend.use_gnss: GNSS factors in the pose graph
 
   /** @brief Tries a loop closure between the newest keyframe and an old one nearby; adds the factor if accepted */
   bool tryLoopClosure(const rclcpp::Time& timestamp);
@@ -263,7 +252,6 @@ private:
 
   // Keyframes (Fase 2 F2.1): mapping.keyframes.* / mapping.map_from_keyframes
   bool keyframes_enabled_ = false;                         ///< Create and store keyframes (no effect on the map by itself)
-  bool map_from_keyframes_ = false;                        ///< Only keyframe scans are inserted into the map
   vineslam_core::KeyframeSelectorConfig keyframe_config_;  ///< Creation thresholds
   std::unique_ptr<vineslam_core::KeyframeSelector> keyframe_selector_;
   vineslam_core::KeyframeStore keyframes_;                                           ///< Keyframes of the session

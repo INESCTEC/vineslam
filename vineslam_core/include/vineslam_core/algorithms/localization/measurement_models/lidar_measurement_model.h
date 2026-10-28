@@ -44,7 +44,7 @@ struct LiDARMeasurementModelConfig
   // Likelihood selection
   LiDARLikelihood likelihood_ = LiDARLikelihood::V2;  ///< V2 keeps the parameters above; POINT_TO_PLANE uses the ones below
   RobustCostConfig robust_cost_;                      ///< POINT_TO_PLANE: noise, kernel and corner use
-  float effective_features_ = 50.0f;                  ///< POINT_TO_PLANE: tempering, the matched features count as this many independent ones
+  float effective_features_ = 10.0f;                  ///< POINT_TO_PLANE: tempering, the matched features count as this many independent ones
 
   // Plane/line correspondences built once per update at the mean predicted pose (POINT_TO_PLANE, Fase 1 F1.2)
   CorrespondenceBuilderConfig correspondences_;  ///< Neighbourhood and primitive fit parameters

@@ -40,7 +40,6 @@ struct Keyframe
 struct KeyframeSelectorConfig
 {
   float min_distance_ = 1.0f;      ///< Translation since the last keyframe that triggers a new one [m]
-  float min_rotation_ = 0.1745f;   ///< Yaw change since the last keyframe that triggers a new one [rad] (10 deg)
   float min_cluster_mass_ = 0.9f;  ///< Particle filter must be unimodal: dominant cluster weight fraction at least this
 };
 
@@ -48,7 +47,7 @@ struct KeyframeSelectorConfig
 enum class KeyframeDecision : uint8_t
 {
   CREATE = 0,
-  NOT_MOVED = 1,  ///< Below min_distance_ and min_rotation_
+  NOT_MOVED = 1,  ///< Below min_distance_ (rotation alone does not trigger a keyframe: longer loop-closure history)
   POSTPONED = 2,  ///< Moved enough, but the particle filter is not unimodal: try again at the next update
 };
 
@@ -128,15 +127,5 @@ public:
 private:
   std::vector<Keyframe> keyframes_;
 };
-
-/**
- * @brief Keyframes near a position, one per voxel of their positions (the latest in each), as
- *        LeGO-LOAM's surrounding key poses (radius search, then a 1 m voxel filter)
- * @param keyframes All keyframes (map_pose_ is used)
- * @param radius Horizontal distance to (x, y) [m]
- * @param voxel Voxel of the keyframe positions [m]; <= 0 keeps every keyframe within the radius
- * @return Ids, ascending
- */
-std::vector<size_t> selectNearbyKeyframes(const std::vector<Keyframe>& keyframes, float x, float y, float radius, float voxel);
 
 }  // namespace vineslam_core

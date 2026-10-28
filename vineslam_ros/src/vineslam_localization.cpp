@@ -66,6 +66,7 @@ VineSLAMLocalization::VineSLAMLocalization(const rclcpp::NodeOptions& node_optio
 void VineSLAMLocalization::loadParameters()
 {
   loadFrameParameters();
+  loadMapParameters();
   loadParticleFilterParameters();
   loadGnssParameters();
   loadImuParameters();
@@ -73,7 +74,6 @@ void VineSLAMLocalization::loadParameters()
   loadKeyframeParameters();
   loadScanToMapParameters();
   loadBackendParameters();
-  loadMapParameters();
   warnRemovedParameters();
   logParameters();
 }
@@ -123,7 +123,8 @@ void VineSLAMLocalization::warnRemovedParameters()
                                                     "loop.sigma_rotation",
                                                     "loop.sigma_translation",
                                                     "loop.max_correction_base",
-                                                    "loop.max_correction_ratio" };
+                                                    "loop.max_correction_ratio",
+                                                    "lidar.point_to_plane.effective_features" };
   // Superseded modes and diagnostics-only options (v3 cleanup)
   static const std::vector<std::string> superseded = { "refinement.mode",
                                                        "refinement.iterations",
@@ -150,7 +151,14 @@ void VineSLAMLocalization::warnRemovedParameters()
                                                        "ground.min_correspondences",
                                                        "ground.max_correction_z",
                                                        "ground.max_correction_tilt",
-                                                       "ground.max_normal_angle" };
+                                                       "ground.max_normal_angle",
+                                                       "mapping.keyframes.enabled",
+                                                       "mapping.keyframes.min_rotation",
+                                                       "mapping.map_from_keyframes",
+                                                       "scan_to_map.keyframes",
+                                                       "scan_to_map.local_map",
+                                                       "mapping.rebuild_after_loop",
+                                                       "mapping.rebuild_on_export" };
   const auto& overrides = this->get_node_parameters_interface()->get_parameter_overrides();
   for (const auto& name : removed)
   {
@@ -319,7 +327,6 @@ void VineSLAMLocalization::loadLidarParameters()
     RCLCPP_ERROR(this->get_logger(), "Unknown lidar.measurement_model '%s' (expected 'v2' or 'point_to_plane'), using 'v2'", lidar_likelihood.c_str());
     lidar_likelihood = "v2";
   }
-  declareAndGet("lidar.point_to_plane.effective_features", lidar_config_.effective_features_);
   if (lidar_config_.likelihood_ == vineslam_core::LiDARLikelihood::POINT_TO_PLANE)
   {
     RCLCPP_INFO(this->get_logger(), "lidar.measurement_model: point_to_plane (sigma %.3f m, Cauchy scale %.1f sigma, effective features %.0f)", lidar_config_.robust_cost_.sigma_sensor_, lidar_config_.robust_cost_.kernel_scale_,
@@ -333,25 +340,18 @@ void VineSLAMLocalization::loadLidarParameters()
 
 void VineSLAMLocalization::loadKeyframeParameters()
 {
-  // Keyframes (Fase 2 F2.1)
-  double keyframe_min_distance = keyframe_config_.min_distance_, keyframe_min_rotation = keyframe_config_.min_rotation_;
-  declareAndGet("mapping.keyframes.enabled", keyframes_enabled_);
+  // Keyframes (Fase 2 F2.1), with mapping only: the map is made of their scans and they are the
+  // nodes of the pose graph and of the scan-to-map local map. Created by distance only (a rotation
+  // trigger shortens the loop-closure history)
+  keyframes_enabled_ = config_.enable_mapping_;
+  double keyframe_min_distance = keyframe_config_.min_distance_;
   declareAndGet("mapping.keyframes.min_distance", keyframe_min_distance);
-  declareAndGet("mapping.keyframes.min_rotation", keyframe_min_rotation);
-  declareAndGet("mapping.map_from_keyframes", map_from_keyframes_);
   keyframe_config_.min_distance_ = static_cast<float>(keyframe_min_distance);
-  keyframe_config_.min_rotation_ = static_cast<float>(keyframe_min_rotation);
-  if (map_from_keyframes_ && !keyframes_enabled_)
-  {
-    RCLCPP_ERROR(this->get_logger(), "mapping.map_from_keyframes requires mapping.keyframes.enabled: mapping every scan");
-    map_from_keyframes_ = false;
-  }
   if (keyframes_enabled_)
   {
     keyframe_selector_ = std::make_unique<vineslam_core::KeyframeSelector>(keyframe_config_);
     keyframe_clusters_ = std::make_unique<vineslam_core::PoseRefiner>();
-    RCLCPP_INFO(this->get_logger(), "mapping.keyframes: every %.2f m or %.3f rad, PF dominant cluster >= %.2f; map from keyframes: %s", keyframe_config_.min_distance_, keyframe_config_.min_rotation_, keyframe_config_.min_cluster_mass_,
-                map_from_keyframes_ ? "true" : "false");
+    RCLCPP_INFO(this->get_logger(), "mapping.keyframes: every %.2f m, PF dominant cluster >= %.2f; only their scans are mapped", keyframe_config_.min_distance_, keyframe_config_.min_cluster_mass_);
   }
 }
 
@@ -360,25 +360,12 @@ void VineSLAMLocalization::loadScanToMapParameters()
   // LeGO-LOAM scan-to-map optimisation (v3 S1): off (v2), diagnostics only or applied to the estimate (S3)
   std::string scan_to_map_mode = "off";
   declareAndGet("scan_to_map.mode", scan_to_map_mode);
-  int scan_to_map_keyframes = static_cast<int>(scan_to_map_map_config_.keyframes_);
-  declareAndGet("scan_to_map.keyframes", scan_to_map_keyframes);
-  scan_to_map_map_config_.keyframes_ = static_cast<size_t>(std::max(1, scan_to_map_keyframes));
   declareAndGet("scan_to_map.publish_map", scan_to_map_publish_map_);
-  std::string local_map = "recent";
-  declareAndGet("scan_to_map.local_map", local_map);
-  if (local_map == "radius")
-  {
-    scan_to_map_local_map_ = LocalMapSelection::RADIUS;
-  }
-  else if (local_map != "recent")
-  {
-    RCLCPP_ERROR(this->get_logger(), "Unknown scan_to_map.local_map '%s' (expected 'recent' or 'radius'), using 'recent'", local_map.c_str());
-  }
   if (scan_to_map_mode == "apply")
   {
     if (!keyframes_enabled_)
     {
-      RCLCPP_ERROR(this->get_logger(), "scan_to_map.mode requires mapping.keyframes.enabled (its map is made of the keyframes): scan_to_map off");
+      RCLCPP_ERROR(this->get_logger(), "scan_to_map.mode requires mapping.enable_mapping (its map is made of the keyframes): scan_to_map off");
     }
     else if (!sync_features_)
     {
@@ -419,8 +406,6 @@ void VineSLAMLocalization::loadBackendParameters()
   declareAndGet("mapping.backend.gnss_sigma_z", backend_gnss_sigma_z_);
   declareAndGet("mapping.backend.gnss_sigma_xy_min", backend_gnss_sigma_xy_min_);
   declareAndGet("mapping.backend.gnss_min_status", backend_gnss_min_status_);
-  declareAndGet("mapping.rebuild_after_loop", rebuild_after_loop_);
-  declareAndGet("mapping.rebuild_on_export", rebuild_on_export_);
   declareAndGet("mapping.backend.use_gnss", backend_use_gnss_);
   loadLoopParameters();
   if (backend == "pose_graph")
@@ -428,7 +413,7 @@ void VineSLAMLocalization::loadBackendParameters()
 #ifdef VINESLAM_WITH_GTSAM
     if (!keyframes_enabled_)
     {
-      RCLCPP_ERROR(this->get_logger(), "mapping.backend pose_graph requires mapping.keyframes.enabled: back-end disabled");
+      RCLCPP_ERROR(this->get_logger(), "mapping.backend pose_graph requires mapping.enable_mapping (its nodes are the keyframes): back-end disabled");
     }
     else
     {
@@ -531,8 +516,9 @@ VineSLAMLocalization::~VineSLAMLocalization()
 
   if (map_ && config_.enable_mapping_)
   {
-    if (rebuild_on_export_)
+    if (backend_enabled_)
     {
+      // The keyframes moved with the pose graph: the map is rebuilt from them at their final poses
       rebuildTopologicalMapFromKeyframes();
     }
     saveMapFiles();
@@ -1761,7 +1747,7 @@ void VineSLAMLocalization::addKeyframeToGraph(const rclcpp::Time& timestamp)
       keyframes_.setMapPose(k, estimates[k]);
     }
     scan_to_map_map_dirty_ = true;
-    if (loop_closed && rebuild_after_loop_ && loop_last_correction_ > 0.1)  // local loops move it by centimetres
+    if (loop_closed && loop_last_correction_ > 0.1)  // local loops move it by centimetres
     {
       rebuildActiveTopologicalNodes();  // the filter's map around the robot at the corrected poses
     }
@@ -2204,7 +2190,7 @@ void VineSLAMLocalization::performLocalizationUpdate(vineslam_core::Pose current
     const bool new_keyframe = keyframe_selector_ && lidar_in_update && maybeCreateKeyframe(timestamp, false);
     // Perform mapping if enabled (with lidar.sync_features, each scan once, with the pose of its update;
     // with mapping.map_from_keyframes, keyframe scans only)
-    if (config_.enable_mapping_ && has_lidar_features_ && (!sync_features_ || new_scan) && (!map_from_keyframes_ || new_keyframe))
+    if (config_.enable_mapping_ && has_lidar_features_ && (!sync_features_ || new_scan) && new_keyframe)
     {
       performMapping();
     }
@@ -2719,18 +2705,11 @@ void VineSLAMLocalization::runScanToMap(const rclcpp::Time& timestamp)
 {
   float cluster_mass = 0.0f;
   const vineslam_core::Pose start = keyframe_clusters_->dominantClusterPose(particle_filter_->getParticlesRef(), cluster_mass);
-  // Local map (v3 S5): the latest keyframes or those around the robot, whose scans are resident
+  // Local map: the latest keyframes whose scans are resident (loop closures correct the older ones)
   std::vector<size_t> ids;
-  if (scan_to_map_local_map_ == LocalMapSelection::RADIUS)
+  for (size_t k = keyframes_.size() > scan_to_map_map_config_.keyframes_ ? keyframes_.size() - scan_to_map_map_config_.keyframes_ : 0; k < keyframes_.size(); ++k)
   {
-    ids = vineslam_core::selectNearbyKeyframes(keyframes_.all(), start.x_, start.y_, static_cast<float>(SCAN_TO_MAP_LOCAL_RADIUS), static_cast<float>(SCAN_TO_MAP_KEYFRAME_VOXEL));
-  }
-  else
-  {
-    for (size_t k = keyframes_.size() > scan_to_map_map_config_.keyframes_ ? keyframes_.size() - scan_to_map_map_config_.keyframes_ : 0; k < keyframes_.size(); ++k)
-    {
-      ids.push_back(k);
-    }
+    ids.push_back(k);
   }
   std::vector<vineslam_core::KeyframeLocalMap::Source> sources;
   std::vector<size_t> used;
