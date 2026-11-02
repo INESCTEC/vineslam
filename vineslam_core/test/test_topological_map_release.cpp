@@ -92,6 +92,42 @@ TEST_F(TopologicalMapRelease, RoundTripThroughFile)
   EXPECT_NEAR(corners[0].pos_.y_, 5.0f, 1e-3f);
 }
 
+TEST_F(TopologicalMapRelease, KeyframeMapIsLoadedAndReleasedWithTheNode)
+{
+  // The node's grid map and keyframe map on file, as the SLAM leaves them
+  auto detached = map_->detachNodes({ node_a_ }, true);
+  map_->writeAndReleaseNodes(detached);
+  NodeKeyframeMap written;
+  written.node_ = 0;
+  written.corners_ = { Eigen::Vector3f(5.0f, 5.0f, 0.5f) };
+  written.surfaces_ = { Eigen::Vector3f(4.0f, 6.0f, 0.0f), Eigen::Vector3f(6.0f, 4.0f, 0.0f) };
+  written.write(NodeKeyframeMap::path(folder_, 0));
+
+  // Not loaded unless asked (SLAM)
+  ASSERT_TRUE(map_->allocateNodeMapFromFile(node_a_));
+  EXPECT_EQ(map_->map_[node_a_].keyframe_map_, nullptr);
+  auto again = map_->detachNodes({ node_a_ }, false);
+  map_->writeAndReleaseNodes(again);
+
+  // Localization: loaded with the grid map, released with it
+  map_->setLoadKeyframeMaps(true);
+  const uint64_t v0 = map_->keyframeMapsVersion();
+  ASSERT_TRUE(map_->allocateNodeMapFromFile(node_a_));
+  ASSERT_NE(map_->map_[node_a_].keyframe_map_, nullptr);
+  EXPECT_GT(map_->keyframeMapsVersion(), v0);
+  auto resident = map_->residentKeyframeMaps();
+  ASSERT_EQ(resident.size(), 1u);
+  EXPECT_EQ(resident[0]->surfaces_.size(), 2u);
+
+  const uint64_t v1 = map_->keyframeMapsVersion();
+  auto released = map_->detachNodes({ node_a_ }, false);
+  map_->writeAndReleaseNodes(released);
+  EXPECT_EQ(map_->map_[node_a_].keyframe_map_, nullptr);
+  EXPECT_GT(map_->keyframeMapsVersion(), v1);
+  EXPECT_TRUE(map_->residentKeyframeMaps().empty());
+  EXPECT_EQ(resident[0]->corners_.size(), 1u) << "a map still in use (e.g. by a local map build) stays valid";
+}
+
 TEST_F(TopologicalMapRelease, NodesWithoutMapAreSkipped)
 {
   map_->deallocateNodes({ node_a_ }, false);

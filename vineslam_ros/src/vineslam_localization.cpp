@@ -617,7 +617,8 @@ void VineSLAMLocalization::loadTopologicalMap()
     }
     else
     {
-      // Load topological map
+      // Load topological map; each node's keyframe map is loaded and released with its grid map
+      map_->setLoadKeyframeMaps(true);
       vineslam_core::TopologicalMapParser topological_map_parser(core_params_);
       if (!topological_map_parser.parseFile(map_.get()))
       {
@@ -2079,6 +2080,7 @@ void VineSLAMLocalization::performLocalizationUpdate(vineslam_core::Pose current
     if (!config_.enable_mapping_)
     {
       map_->allocateNodes(estimated_pose, latest_planars_);
+      updatePriorLocalMap();
     }
     // Add to particle filter
     if (lidar_model_->hasValidData())
@@ -2401,6 +2403,38 @@ void VineSLAMLocalization::publishGlobalMap(const rclcpp::Time& timestamp)
   publishCloud(scan_to_map_global_publisher_, map, timestamp);
   scan_to_map_last_global_publish_ = timestamp.seconds();
   scan_to_map_global_ms_ = std::chrono::duration<float, std::milli>(std::chrono::steady_clock::now() - t0).count();
+}
+
+void VineSLAMLocalization::updatePriorLocalMap()
+{
+  if (prior_local_map_build_.valid() && prior_local_map_build_.wait_for(std::chrono::seconds(0)) == std::future_status::ready)
+  {
+    auto built = prior_local_map_build_.get();
+    prior_local_map_ = std::move(built.first);
+    prior_local_map_build_ms_ = built.second;
+  }
+  if (prior_local_map_build_.valid() || (prior_local_map_requested_ && map_->keyframeMapsVersion() == prior_local_map_version_))
+  {
+    return;  // a build is running, or the resident maps did not change
+  }
+  prior_local_map_version_ = map_->keyframeMapsVersion();
+  prior_local_map_requested_ = true;
+  // The maps are shared: nodes released during the build keep theirs alive until it ends
+  std::vector<std::shared_ptr<const vineslam_core::NodeKeyframeMap>> maps = map_->residentKeyframeMaps();
+  prior_local_map_nodes_ = maps.size();
+  const vineslam_core::KeyframeLocalMapConfig config = scan_to_map_map_config_;
+  prior_local_map_build_ = std::async(std::launch::async, [maps = std::move(maps), config]() {
+    const auto t0 = std::chrono::steady_clock::now();
+    std::vector<vineslam_core::KeyframeLocalMap::Source> sources;
+    sources.reserve(maps.size());
+    for (const auto& m : maps)
+    {
+      sources.push_back({ Eigen::Isometry3f::Identity(), &m->corners_, &m->surfaces_, nullptr });  // map frame already
+    }
+    auto local_map = std::make_unique<vineslam_core::KeyframeLocalMap>(config);
+    local_map->build(sources);
+    return std::make_pair(std::move(local_map), std::chrono::duration<float, std::milli>(std::chrono::steady_clock::now() - t0).count());
+  });
 }
 
 void VineSLAMLocalization::alignKeyframesToEnu()
@@ -2860,6 +2894,10 @@ std::string VineSLAMLocalization::generateStatsJson() const
     json << ",\"keyframes\":{\"count\":" << keyframes_.size() << ",\"resident_scans\":" << (keyframe_clouds_ ? keyframe_clouds_->residentKeyframes() : 0) << ",\"nodes\":" << (keyframe_clouds_ ? keyframe_clouds_->nodes().size() : 0)
          << ",\"nodes_on_file\":" << on_file << ",\"postponed\":" << keyframes_postponed_ << std::setprecision(4) << ",\"distance_since_last\":" << keyframe_selector_->distanceSinceLast(pose)
          << ",\"rotation_since_last\":" << keyframe_selector_->rotationSinceLast(pose) << std::setprecision(3) << "}";
+  }
+  if (prior_local_map_)
+  {
+    json << ",\"prior_local_map\":{\"nodes\":" << prior_local_map_nodes_ << ",\"corners\":" << prior_local_map_->corners().size() << ",\"surfaces\":" << prior_local_map_->surfaces().size() << ",\"build_ms\":" << prior_local_map_build_ms_ << "}";
   }
 #ifdef VINESLAM_WITH_GTSAM
   if (pose_graph_ && pose_graph_->size() > 0)

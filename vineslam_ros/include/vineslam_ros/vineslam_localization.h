@@ -233,13 +233,23 @@ private:
   std::unique_ptr<vineslam_core::ScanToMapOptimizer> scan_to_map_;                              ///< Created when the mode is not OFF
   std::unique_ptr<vineslam_core::KeyframeLocalMap> scan_to_map_map_;                            ///< Corner and surface clouds of the latest keyframes
   bool scan_to_map_map_dirty_ = false;                                                          ///< A keyframe was added since the last build
-  vineslam_core::ScanToMapResult last_scan_to_map_;                                             ///< Last optimisation
-  vineslam_core::Pose last_scan_to_map_correction_;                                             ///< Its optimised pose minus the start (map frame position, angles)
-  size_t scan_to_map_count_ = 0;                                                                ///< Optimisations run
-  size_t scan_to_map_degenerate_ = 0;                                                           ///< ... with degenerate directions
-  size_t scan_to_map_no_map_ = 0;                                                               ///< LiDAR updates without a local map yet
-  double scan_to_map_sum_dyaw_ = 0.0, scan_to_map_sum_dz_ = 0.0;                                ///< Sums of the corrections (systematic bias)
-  rclcpp::Publisher<geometry_msgs::msg::PoseStamped>::SharedPtr scan_to_map_pose_publisher_;    ///< /vineslam/scan_to_map/pose
+  // Localization only: the local map of the optimiser is the keyframe maps of the topological
+  // nodes in memory (loaded and released with them), rebuilt in the background when they change
+  std::unique_ptr<vineslam_core::KeyframeLocalMap> prior_local_map_;                                       ///< Last completed build
+  std::future<std::pair<std::unique_ptr<vineslam_core::KeyframeLocalMap>, float>> prior_local_map_build_;  ///< Build in progress (map, duration [ms])
+  uint64_t prior_local_map_version_ = 0;                                                                   ///< TopologicalMap::keyframeMapsVersion() of the map being built / built
+  bool prior_local_map_requested_ = false;                                                                 ///< A build was started at least once
+  size_t prior_local_map_nodes_ = 0;                                                                       ///< Node keyframe maps in the last build
+  float prior_local_map_build_ms_ = 0.0f;                                                                  ///< Duration of the last build
+  /** @brief Starts a rebuild of prior_local_map_ when the resident node keyframe maps changed, takes a finished one */
+  void updatePriorLocalMap();
+  vineslam_core::ScanToMapResult last_scan_to_map_;                                           ///< Last optimisation
+  vineslam_core::Pose last_scan_to_map_correction_;                                           ///< Its optimised pose minus the start (map frame position, angles)
+  size_t scan_to_map_count_ = 0;                                                              ///< Optimisations run
+  size_t scan_to_map_degenerate_ = 0;                                                         ///< ... with degenerate directions
+  size_t scan_to_map_no_map_ = 0;                                                             ///< LiDAR updates without a local map yet
+  double scan_to_map_sum_dyaw_ = 0.0, scan_to_map_sum_dz_ = 0.0;                              ///< Sums of the corrections (systematic bias)
+  rclcpp::Publisher<geometry_msgs::msg::PoseStamped>::SharedPtr scan_to_map_pose_publisher_;  ///< /vineslam/scan_to_map/pose
 
   // Keyframes (Fase 2 F2.1): mapping.keyframes.* / mapping.map_from_keyframes
   bool keyframes_enabled_ = false;                         ///< Create and store keyframes (no effect on the map by itself)

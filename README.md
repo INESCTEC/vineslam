@@ -225,8 +225,10 @@ ros2 launch vineslam_ros the vineyard dataset B set-up         # vineyard, Robos
 ros2 launch vineslam_ros the dataset set-up          # indoor/outdoor, Robosense 32, no IMU, no GNSS
 ```
 Common arguments: `bag:=<path>`, `rate:=2.0`, `map_folder:=<folder>`, `rviz:=false`,
-`play:=false` (play the bag yourself) and `experiment:=<a.yaml>,...` (overrides from
-[`config/rosbags/experiments/`](./vineslam_ros/config/rosbags/experiments/README.md)). They are also good
+`play:=false` (play the bag yourself), `experiment:=<a.yaml>,...` (overrides from
+[`config/rosbags/experiments/`](./vineslam_ros/config/rosbags/experiments/README.md)) and
+`localize_in:=<map folder>` (localization only in a map built before, from the pose in its
+`vineslam_fixed_pose.txt`, instead of SLAM). They are also good
 examples of the parameters, topics and transforms a new robot needs.
 
 ### Standalone nodes

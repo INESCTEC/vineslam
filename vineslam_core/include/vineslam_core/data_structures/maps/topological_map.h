@@ -18,6 +18,7 @@
 #include <vineslam_core/utils/geodetic.h>
 #include <vineslam_core/algorithms/localization/map_interface.h>
 #include <vineslam_core/params.h>
+#include <vineslam_core/algorithms/mapping/node_keyframe_map.h>
 
 #include <boost/graph/adjacency_list.hpp>
 #include <boost/graph/graph_traits.hpp>
@@ -87,6 +88,10 @@ struct Node
 
   /// @brief Pointer to occupancy grid map for this node
   OccupancyMap* grid_map_{ nullptr };
+
+  /// @brief Keyframe map of the node (scan-to-map optimisation), resident with grid_map_ when
+  /// TopologicalMap::setLoadKeyframeMaps(true) and the SLAM wrote one for the node
+  std::shared_ptr<const NodeKeyframeMap> keyframe_map_;
 };
 
 /**
@@ -249,6 +254,25 @@ public:
    * @return True if node found
    */
   bool getNode(const Point& point, vertex_t& node);
+
+  /**
+   * @brief Load each node's keyframe map (NodeKeyframeMap file) with its grid map from file, and
+   *        release it with the grid map (localization: the map around the robot for the scan-to-map
+   *        optimisation). Off by default (the SLAM writes these files only at export)
+   */
+  void setLoadKeyframeMaps(bool load)
+  {
+    load_keyframe_maps_ = load;
+  }
+
+  /** @brief Changes whenever a node keyframe map is loaded or released */
+  uint64_t keyframeMapsVersion() const
+  {
+    return keyframe_maps_version_;
+  }
+
+  /** @brief Keyframe maps of the nodes in memory (shared: valid after the nodes are released) */
+  std::vector<std::shared_ptr<const NodeKeyframeMap>> residentKeyframeMaps() const;
 
   /**
    * @brief Index of the node containing a point (look-up table), active or not
@@ -526,6 +550,9 @@ public:
 private:
   /// @brief SLAM parameters configuration
   Parameters params_;
+
+  bool load_keyframe_maps_ = false;
+  uint64_t keyframe_maps_version_ = 0;
 
   /// @brief OpenCV image for spatial lookup table
   cv::Mat look_up_table_img_;

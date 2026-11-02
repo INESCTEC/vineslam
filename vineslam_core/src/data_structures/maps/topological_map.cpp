@@ -461,6 +461,11 @@ std::vector<TopologicalMap::DetachedNodeMap> TopologicalMap::detachNodes(const s
     const uint32_t index = map_[node].index_;
     detached.push_back({ index, std::unique_ptr<OccupancyMap>(map_[node].grid_map_), save_to_file });
     map_[node].grid_map_ = nullptr;
+    if (map_[node].keyframe_map_)
+    {
+      map_[node].keyframe_map_.reset();  // released with the grid map
+      ++keyframe_maps_version_;
+    }
 
     if (save_to_file)
     {
@@ -576,7 +581,32 @@ bool TopologicalMap::allocateNodeMapFromFile(const vertex_t& node)
   // If everything went ok, we can initialize the node on the localization and mapping interface structure
   // localization_mapping_interface_->allocateNode(map_[node].index_, map_[node].grid_map_->getCorners(), map_[node].grid_map_->getPlanars(), map_[node].center_.x_, map_[node].center_.y_, map_[node].rectangle_orientation_, map_[node].grid_map_);
 
+  // Keyframe map of the node, resident with its grid map (a node without one, e.g. not seen by any
+  // keyframe, has none)
+  if (load_keyframe_maps_)
+  {
+    auto keyframe_map = std::make_shared<NodeKeyframeMap>();
+    if (keyframe_map->read(NodeKeyframeMap::path(params_.grid_map_files_folder_, map_[node].index_)))
+    {
+      map_[node].keyframe_map_ = std::move(keyframe_map);
+      ++keyframe_maps_version_;
+    }
+  }
+
   return true;
+}
+
+std::vector<std::shared_ptr<const NodeKeyframeMap>> TopologicalMap::residentKeyframeMaps() const
+{
+  std::vector<std::shared_ptr<const NodeKeyframeMap>> maps;
+  for (const auto& v : graph_vertexes_)
+  {
+    if (map_[v].keyframe_map_)
+    {
+      maps.push_back(map_[v].keyframe_map_);
+    }
+  }
+  return maps;
 }
 
 bool TopologicalMap::getNodeDeprecated(const Point& point, vertex_t& node)
