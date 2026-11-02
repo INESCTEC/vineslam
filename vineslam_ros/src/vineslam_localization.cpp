@@ -275,7 +275,7 @@ void VineSLAMLocalization::loadGnssParameters()
   declareAndGet("gnss.init_heading_from_track", gnss_init_from_track_);
   declareAndGet("gnss.init_track_distance", gnss_init_track_distance_);
   declareAndGet("gnss.init_track_max_deviation", gnss_init_track_max_deviation_);
-  RCLCPP_INFO(this->get_logger(), "gnss.init_heading_from_track: %s (%.1f m)", gnss_init_from_track_ ? "true" : "false", gnss_init_track_distance_);
+  RCLCPP_INFO(this->get_logger(), "gnss.init_heading_from_track: %s (%.1f m; without the pose graph)", gnss_init_from_track_ ? "true" : "false", gnss_init_track_distance_);
   declareAndGet("gnss.heading_offset", gnss_config_.heading_offset_);
 
   geodetic_converter_ = std::make_unique<vineslam_core::Geodetic>(gnss_config_.datum_latitude_, gnss_config_.datum_longitude_, gnss_config_.datum_altitude_);
@@ -355,6 +355,7 @@ void VineSLAMLocalization::loadBackendParameters()
   declareAndGet("mapping.pose_graph.gnss_sigma_z", backend_gnss_sigma_z_);
   declareAndGet("mapping.pose_graph.gnss_sigma_xy_min", backend_gnss_sigma_xy_min_);
   declareAndGet("mapping.pose_graph.gnss_min_status", backend_gnss_min_status_);
+  graph_config.gnss_alignment_ = gnss_config_.use_gnss_;
   loadLoopParameters();
   if (pose_graph && keyframes_enabled_)
   {
@@ -373,6 +374,12 @@ void VineSLAMLocalization::loadBackendParameters()
   // The GNSS weights the particles only without pose graph (localization only, or SLAM without it);
   // with it the GNSS enters the graph, and in the filter as well it would be counted twice
   gnss_use_in_filter_ = !backend_enabled_;
+  gnss_alignment_ = backend_enabled_ && gnss_config_.use_gnss_;
+  if (gnss_alignment_)
+  {
+    RCLCPP_INFO(this->get_logger(), "GNSS with the pose graph: mapping starts at the first odometry; the graph estimates the map -> ENU transform from the fixes%s, the map is exported in ENU",
+                gnss_config_.use_heading_ ? " and the dual-antenna heading" : "");
+  }
 }
 
 void VineSLAMLocalization::loadLoopParameters()
@@ -458,6 +465,10 @@ VineSLAMLocalization::~VineSLAMLocalization()
   {
     if (backend_enabled_)
     {
+      if (gnss_alignment_)
+      {
+        alignKeyframesToEnu();
+      }
       // The keyframes moved with the pose graph: the map is rebuilt from them at their final poses
       rebuildTopologicalMapFromKeyframes();
     }
@@ -1082,8 +1093,8 @@ void VineSLAMLocalization::gpsCallback(const sensor_msgs::msg::NavSatFix::Shared
     double e, n, d;
     geodetic_converter_->geodetic2ned(msg->latitude, msg->longitude, msg->altitude, n, e, d);
 
-    // Establish GNSS origin on first valid message
-    if (!has_gnss_origin_)
+    // Establish GNSS origin on first valid message (the map frame is ENU without the pose graph)
+    if (!has_gnss_origin_ && !gnss_alignment_)
     {
       double yaw = heading_data_;
       if (gnss_init_from_track_)
@@ -1142,8 +1153,7 @@ void VineSLAMLocalization::gpsCallback(const sensor_msgs::msg::NavSatFix::Shared
       return;
     }
 
-    // Last fix for the pose graph (the map frame is the ENU frame of the datum when the PF was
-    // initialised from GNSS)
+    // Last fix for the pose graph (ENU of the datum)
     last_gnss_fix_.stamp_ = rclcpp::Time(msg->header.stamp).seconds();
     last_gnss_fix_.position_ = Eigen::Vector3d(e, n, -d);
     last_gnss_fix_.status_ = msg->status.status;
@@ -1177,12 +1187,25 @@ void VineSLAMLocalization::gpsCallback(const sensor_msgs::msg::NavSatFix::Shared
     gnss_model_->setMeasurement(gnss_measurement);
     has_new_gnss_data_ = true;
 
-    // Publish GNSS pose for visualization
-    geometry_msgs::msg::PoseStamped gnss_pose;
-    gnss_pose.pose = poseToGeometryMsg(gps_position_enu);
-    gnss_pose.header.stamp = this->now();
-    gnss_pose.header.frame_id = core_params_.world_frame_id_;
-    gps_publisher_->publish(gnss_pose);
+    // Publish GNSS pose for visualization, in the map frame
+    vineslam_core::Pose gps_position_map = gps_position_enu;
+    bool in_map_frame = true;
+#ifdef VINESLAM_WITH_GTSAM
+    if (gnss_alignment_)
+    {
+      vineslam_core::Pose map_to_enu;
+      in_map_frame = pose_graph_->alignment(map_to_enu);  // nothing to show before the alignment
+      gps_position_map = fromIsometry(toIsometry(map_to_enu).inverse() * toIsometry(gps_position_enu));
+    }
+#endif
+    if (in_map_frame)
+    {
+      geometry_msgs::msg::PoseStamped gnss_pose;
+      gnss_pose.pose = poseToGeometryMsg(gps_position_map);
+      gnss_pose.header.stamp = this->now();
+      gnss_pose.header.frame_id = core_params_.world_frame_id_;
+      gps_publisher_->publish(gnss_pose);
+    }
 
     has_new_gnss_heading_data_ = false;
   }
@@ -1203,6 +1226,7 @@ void VineSLAMLocalization::gpsHeadingCallback(const geometry_msgs::msg::Vector3S
 
   has_new_gnss_heading_data_ = true;
   heading_data_ = msg->vector.z * M_PI / 180.0 + offset;
+  last_heading_stamp_ = rclcpp::Time(msg->header.stamp).seconds();
 }
 
 void VineSLAMLocalization::odomCallback(const nav_msgs::msg::Odometry::SharedPtr msg)
@@ -1220,8 +1244,8 @@ void VineSLAMLocalization::odomCallback(const nav_msgs::msg::Odometry::SharedPtr
 
     RCLCPP_INFO(this->get_logger(), "Odometry origin set: x=%.2f, y=%.2f, yaw=%.2f", init_odom_pose_.x_, init_odom_pose_.y_, init_odom_pose_.Y_);
 
-    // If not using GNSS, initialize at odometry origin
-    if (!gnss_config_.use_gnss_ && config_.enable_mapping_)
+    // Without GNSS, or with the GNSS in the pose graph (map frame = start frame), start at the odometry origin
+    if ((!gnss_config_.use_gnss_ || gnss_alignment_) && config_.enable_mapping_)
     {
       initializeParticleFilterAtOrigin();
     }
@@ -1570,6 +1594,10 @@ void VineSLAMLocalization::addKeyframeToGraph(const rclcpp::Time& timestamp)
   {
     pose_graph_->addGnss(keyframe.id_, last_gnss_fix_.position_, std::max(last_gnss_fix_.sigma_xy_, backend_gnss_sigma_xy_min_), backend_gnss_sigma_z_);
   }
+  if (gnss_alignment_ && gnss_config_.use_heading_ && last_heading_stamp_ > 0.0 && std::abs(last_heading_stamp_ - timestamp.seconds()) <= BACKEND_GNSS_MAX_AGE)
+  {
+    pose_graph_->addHeading(keyframe.id_, heading_data_);
+  }
   const bool loop_closed = loop_enabled_ && scan_to_map_ && tryLoopClosure(timestamp);
   pose_graph_->update();
   if (loop_closed)
@@ -1817,8 +1845,22 @@ void VineSLAMLocalization::publishGraph(const rclcpp::Time& timestamp)
   array.markers.push_back(edges);
   array.markers.push_back(corrections);
 
-  // GNSS: measurement points, lines to the node, 2-sigma discs
-  const auto& gnss = pose_graph_->gnssFactors();
+  // GNSS: measurement points, lines to the node, 2-sigma discs (in the map frame: with the
+  // alignment, once it is estimated)
+  std::vector<vineslam_core::GnssFactorInfo> gnss = pose_graph_->gnssFactors();
+  vineslam_core::Pose map_to_enu;
+  if (!pose_graph_->alignment(map_to_enu))
+  {
+    gnss.clear();
+  }
+  else if (gnss_alignment_)
+  {
+    const Eigen::Isometry3d enu_to_map = toIsometry(map_to_enu).inverse().cast<double>();
+    for (auto& f : gnss)
+    {
+      f.position_ = enu_to_map * f.position_;
+    }
+  }
   if (!gnss.empty())
   {
     auto fixes = marker("gnss", visualization_msgs::msg::Marker::SPHERE_LIST, 0.12);
@@ -2349,6 +2391,26 @@ void VineSLAMLocalization::publishGlobalMap(const rclcpp::Time& timestamp)
   scan_to_map_global_ms_ = std::chrono::duration<float, std::milli>(std::chrono::steady_clock::now() - t0).count();
 }
 
+void VineSLAMLocalization::alignKeyframesToEnu()
+{
+#ifdef VINESLAM_WITH_GTSAM
+  vineslam_core::Pose map_to_enu;
+  if (!pose_graph_->alignment(map_to_enu))
+  {
+    RCLCPP_WARN(this->get_logger(), "GNSS alignment never estimated (fixes spread over less than %.0f m, no heading): the map is exported in the start frame, not in ENU", vineslam_core::PoseGraphConfig{}.alignment_min_track_);
+    return;
+  }
+  const Eigen::Isometry3f T = toIsometry(map_to_enu);
+  const std::vector<vineslam_core::Pose> estimates = pose_graph_->estimates();
+  for (size_t k = 0; k < estimates.size() && k < keyframes_.size(); ++k)
+  {
+    keyframes_.setMapPose(k, fromIsometry(T * toIsometry(estimates[k])));
+  }
+  RCLCPP_INFO(this->get_logger(), "Map exported in ENU: map -> ENU transform x %.2f y %.2f z %.2f m, yaw %.2f deg (roll %.2f, pitch %.2f deg)", map_to_enu.x_, map_to_enu.y_, map_to_enu.z_, map_to_enu.Y_ * 180.0 / M_PI, map_to_enu.R_ * 180.0 / M_PI,
+              map_to_enu.P_ * 180.0 / M_PI);
+#endif
+}
+
 void VineSLAMLocalization::rebuildTopologicalMapFromKeyframes()
 {
   if (!keyframe_clouds_ || keyframes_.empty() || !feature_mapper_)
@@ -2746,7 +2808,17 @@ std::string VineSLAMLocalization::generateStatsJson() const
          << ",\"last_fitness\":" << loop_last_fitness_ << ",\"last_correction\":" << loop_last_correction_ << "}"
          << ",\"update_ms\":" << g.last_update_ms_ << ",\"corrections\":" << backend_corrections_ << ",\"corrections_limited\":" << backend_corrections_limited_ << ",\"last_correction_xy\":" << backend_last_correction_xy_
          << ",\"last_correction_yaw\":" << backend_last_correction_yaw_ << ",\"last_dx\":" << last.x_ - pf.x_ << ",\"last_dy\":" << last.y_ - pf.y_ << ",\"last_dz\":" << last.z_ - pf.z_
-         << ",\"last_dyaw\":" << std::remainder(last.Y_ - pf.Y_, 2.0 * M_PI) << std::setprecision(3) << "}";
+         << ",\"last_dyaw\":" << std::remainder(last.Y_ - pf.Y_, 2.0 * M_PI);
+    vineslam_core::Pose map_to_enu;
+    if (gnss_alignment_)
+    {
+      json << ",\"headings\":" << g.heading_factors_ << ",\"aligned\":" << (pose_graph_->alignment(map_to_enu) ? "true" : "false");
+      if (g.aligned_ && pose_graph_->alignment(map_to_enu))
+      {
+        json << ",\"alignment\":{\"x\":" << map_to_enu.x_ << ",\"y\":" << map_to_enu.y_ << ",\"z\":" << map_to_enu.z_ << ",\"yaw\":" << map_to_enu.Y_ << "}";
+      }
+    }
+    json << std::setprecision(3) << "}";
   }
 #endif
   if (scan_to_map_)

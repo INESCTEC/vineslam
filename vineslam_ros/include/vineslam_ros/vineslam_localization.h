@@ -287,10 +287,15 @@ private:
   /** @brief Scan features as the optimiser uses them: corners (voxel corner leaf), planars + ground (voxel surface leaf) */
   void scanToMapClouds(std::vector<Eigen::Vector3f>& corners, std::vector<Eigen::Vector3f>& surfaces, std::vector<Eigen::Vector3f>& outliers) const;
 
-  // Pose graph back-end (Fase 2 F2.2): mapping.backend ("none" | "pose_graph")
-  // GNSS use (gnss.use_in_filter, gnss.init_heading_from_track)
-  bool gnss_use_in_filter_ = true;         ///< GNSS measurement model in the particle weights (false: only initialisation and the graph)
-  bool gnss_init_from_track_ = false;      ///< Initial yaw from the GNSS track instead of the heading topic
+  // GNSS use: in the particle weights without the pose graph, in the graph with it
+  bool gnss_use_in_filter_ = true;  ///< GNSS measurement model in the particle weights (false: the graph)
+  /// With the pose graph: SLAM starts at the first odometry in the robot's start frame and the graph
+  /// estimates the map -> ENU transform from all the fixes (and dual-antenna headings); the map is
+  /// exported in ENU. Without it the map frame is ENU from the start (initial yaw from the track or
+  /// the heading topic)
+  bool gnss_alignment_ = false;
+  double last_heading_stamp_ = -1.0;       ///< Stamp of the latest gps/heading message [s]
+  bool gnss_init_from_track_ = false;      ///< Without the pose graph: initial yaw from the GNSS track instead of the heading topic
   double gnss_init_track_distance_ = 3.0;  ///< Straight distance used for the track heading [m]
   bool track_ref_set_ = false;             ///< First fix of the current straight stretch stored
   Eigen::Vector3d track_ref_enu_ = Eigen::Vector3d::Zero();
@@ -307,7 +312,7 @@ private:
   struct GnssFix
   {
     double stamp_ = -1.0;                                 ///< [s]
-    Eigen::Vector3d position_ = Eigen::Vector3d::Zero();  ///< Map frame (ENU from the datum) [m]
+    Eigen::Vector3d position_ = Eigen::Vector3d::Zero();  ///< ENU from the datum [m]
     double sigma_xy_ = 0.0;                               ///< From the message covariance, or the parameter
     int status_ = -1;
   } last_gnss_fix_;
@@ -328,6 +333,9 @@ private:
 
   /** @brief Graph markers and paths for RViz */
   void publishGraph(const rclcpp::Time& timestamp);
+
+  /** @brief With gnss_alignment_, before the export: keyframe map poses in ENU (map -> ENU transform of the graph) */
+  void alignKeyframesToEnu();
   std::unique_ptr<vineslam_core::Geodetic> geodetic_converter_;  ///< Geodetic coordinate converter
 
   // ============================================================================

@@ -7,7 +7,10 @@
  *  - particle filter edges between consecutive keyframes (relative pose of the PF estimates), with
  *    a diagonal noise growing with the distance travelled;
  *  - attitude: gravity direction in the body frame from the IMU (roll/pitch only);
- *  - GNSS: antenna position in the map frame (ENU), with lever arm and Huber kernel;
+ *  - GNSS: antenna position, with lever arm and Huber kernel. Either the map frame is the ENU frame
+ *    of the datum, or (PoseGraphConfig::gnss_alignment_) the map frame is the robot's start frame
+ *    and one more variable, the map -> ENU transform, is estimated from all the fixes;
+ *  - heading: dual-antenna yaw in ENU (only with the alignment);
  *  - loop closures: relative pose between two keyframes from a scan registration (v3 S7).
  *
  * Only built with GTSAM (CMake option VINESLAM_WITH_GTSAM). The header has no GTSAM types, so
@@ -47,6 +50,11 @@ struct PoseGraphConfig
   // GNSS factors
   float gnss_huber_k_ = 1.345f;                               ///< Huber threshold in units of sigma
   Eigen::Vector3f gnss_lever_arm_ = Eigen::Vector3f::Zero();  ///< Antenna position in the body frame [m]
+  // Map -> ENU alignment (the map frame is the start frame; the fixes and headings are in ENU)
+  bool gnss_alignment_ = false;
+  float alignment_min_track_ = 10.0f;     ///< Horizontal spread of the fixes before the alignment is estimated without heading [m]
+  float alignment_sigma_tilt_ = 0.0001f;  ///< Prior on the alignment roll/pitch [rad]: both frames have z up (gravity), only yaw and translation are free
+  float heading_sigma_ = 0.035f;          ///< Dual-antenna heading [rad] (2 deg)
 };
 
 /** @brief Counters of PoseGraph */
@@ -57,6 +65,8 @@ struct PoseGraphStats
   size_t attitude_factors_ = 0;
   size_t gnss_factors_ = 0;
   size_t loop_factors_ = 0;
+  size_t heading_factors_ = 0;
+  bool aligned_ = false;  ///< gnss_alignment_: the map -> ENU transform is in the graph
   float last_update_ms_ = 0.0f;
   float error_ = 0.0f;  ///< Total (whitened, robust) error of the graph after the last update
 };
@@ -65,7 +75,7 @@ struct PoseGraphStats
 struct GnssFactorInfo
 {
   size_t keyframe_ = 0;
-  Eigen::Vector3d position_ = Eigen::Vector3d::Zero();  ///< Antenna position, map frame [m]
+  Eigen::Vector3d position_ = Eigen::Vector3d::Zero();  ///< Antenna position, ENU [m] (the map frame without the alignment)
   double sigma_xy_ = 0.0;
   double sigma_z_ = 0.0;
 };
@@ -99,10 +109,19 @@ public:
   void addAttitude(size_t id, float roll, float pitch);
 
   /**
-   * @brief GNSS factor on keyframe id: antenna position in the map frame
+   * @brief GNSS factor on keyframe id: antenna position in ENU (the map frame without the alignment)
    * @param sigma_z Vertical sigma [m]; e.g. a very large value when the receiver gives no altitude
+   *
+   * With the alignment the factors wait until it can be initialised: fixes spread over
+   * alignment_min_track_, or one fix and a heading; they then all enter the graph.
    */
   void addGnss(size_t id, const Eigen::Vector3d& position, double sigma_xy, double sigma_z);
+
+  /** @brief Dual-antenna heading of keyframe id (yaw in ENU [rad]); only with the alignment */
+  void addHeading(size_t id, double yaw_enu);
+
+  /** @brief Map -> ENU transform (identity without the alignment); false until it is estimated */
+  bool alignment(Pose& map_to_enu) const;
 
   /**
    * @brief Loop closure: pose of keyframe `to` relative to keyframe `from` (T_from^-1 T_to)

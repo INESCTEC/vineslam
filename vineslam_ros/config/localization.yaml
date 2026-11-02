@@ -65,7 +65,7 @@ vineslam_localization:
     imu.gyro_bias: true               # gyroscope bias learned while stopped, removed from attitude and yaw
 
     # ---- GNSS (optional) ----
-    # With the pose graph (SLAM) the GNSS enters the graph; otherwise it weights the particles
+    # Localization only: the GNSS weights the particles (the SLAM map is in ENU of the datum)
     gnss.use_gnss: false
     gnss.datum_latitude: 0.0          # as the map was built
     gnss.datum_longitude: 0.0

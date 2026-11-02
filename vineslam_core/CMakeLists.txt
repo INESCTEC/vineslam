@@ -261,6 +261,11 @@ if(BUILD_TESTING)
     test/test_dense_feature_sets.cpp
   )
   target_link_libraries(test_dense_feature_sets ${PROJECT_NAME})
+  ament_add_gtest(test_constant_memory
+    test/test_constant_memory.cpp
+    TIMEOUT 300
+  )
+  target_link_libraries(test_constant_memory ${PROJECT_NAME})
   ament_add_gtest(test_keyframe_cloud_store
     test/test_keyframe_cloud_store.cpp
   )

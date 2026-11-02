@@ -68,14 +68,17 @@ vineslam_localization:
     imu.gyro_bias: true               # gyroscope bias learned while stopped, removed from attitude and yaw
 
     # ---- GNSS (optional) ----
-    # With the pose graph (SLAM) the GNSS enters the graph; otherwise it weights the particles
+    # With the pose graph (SLAM) mapping starts right away in the start frame, the GNSS enters the
+    # graph, which estimates the map -> ENU transform from all the fixes (and the dual-antenna
+    # heading), and the map is exported in ENU. Without it the GNSS weights the particles and the
+    # filter waits for the initial yaw (track or heading topic)
     gnss.use_gnss: false
     gnss.datum_latitude: 0.0          # map origin, when the GNSS is used
     gnss.datum_longitude: 0.0
     gnss.datum_altitude: 0.0
     gnss.use_heading: false           # dual-antenna heading on gps/heading
-    gnss.init_heading_from_track: true
-    gnss.init_track_distance: 3.0     # straight GNSS track that gives the initial yaw [m]
+    gnss.init_heading_from_track: true # without the pose graph: initial yaw from a straight GNSS track
+    gnss.init_track_distance: 3.0     # length of that track [m]
 
     # ---- Keyframes, scan-to-map, pose graph and loop closures ----
     mapping.keyframes.min_distance: 0.3

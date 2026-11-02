@@ -2,6 +2,8 @@
 
 #include <vineslam_core/backend/pose_graph.h>
 
+#include <Eigen/Core>
+
 #include <cmath>
 #include <stdexcept>
 #include <vector>
@@ -175,6 +177,124 @@ TEST(PoseGraph, LoopClosurePullsADriftingChainBack)
   ASSERT_EQ(graph.loopFactors().size(), 1u);
   EXPECT_EQ(graph.getStats().loop_factors_, 1u);
   EXPECT_THROW(graph.addLoop(0, 1000, relative, 1e-4), std::invalid_argument);
+}
+
+// Map frame = start frame; ENU = map rotated by yaw0 and shifted by t0 (datum far from the start)
+Eigen::Vector3d toEnu(const Pose& p, double yaw0, const Eigen::Vector3d& t0)
+{
+  return Eigen::Vector3d(std::cos(yaw0) * p.x_ - std::sin(yaw0) * p.y_, std::sin(yaw0) * p.x_ + std::cos(yaw0) * p.y_, p.z_) + t0;
+}
+
+TEST(PoseGraph, GnssAlignmentFromTheFixes)
+{
+  PoseGraphConfig config;
+  config.gnss_alignment_ = true;
+  PoseGraph graph(config);
+  const double yaw0 = 30.0 * M_PI / 180.0;
+  const Eigen::Vector3d t0(120.0, -45.0, 3.0);
+  const std::vector<Pose> path = truePath(60);
+  Pose a;
+  for (size_t i = 0; i < path.size(); ++i)
+  {
+    graph.addKeyframe(i, path[i]);
+    // Fixes with a +-3 cm alternating error
+    const Eigen::Vector3d noise(i % 2 ? 0.03 : -0.03, i % 3 ? 0.03 : -0.03, 0.0);
+    graph.addGnss(i, toEnu(path[i], yaw0, t0) + noise, 0.05, 0.1);
+    graph.update();
+    if (i < 19)  // 9.5 m of track: below alignment_min_track_ (10 m)
+    {
+      EXPECT_FALSE(graph.alignment(a)) << "keyframe " << i;
+    }
+  }
+  ASSERT_TRUE(graph.alignment(a));
+  EXPECT_TRUE(graph.getStats().aligned_);
+  EXPECT_NEAR(a.Y_, yaw0, 0.1 * DEG);
+  EXPECT_NEAR(a.x_, t0.x(), 0.03);
+  EXPECT_NEAR(a.y_, t0.y(), 0.03);
+  EXPECT_NEAR(a.z_, t0.z(), 0.05);
+  // The keyframes stay in the map (start) frame
+  for (size_t i = 0; i < path.size(); ++i)
+  {
+    const Pose e = graph.estimate(i);
+    EXPECT_NEAR(e.x_, path[i].x_, 0.05f);
+    EXPECT_NEAR(e.y_, path[i].y_, 0.05f);
+    EXPECT_NEAR(e.Y_, path[i].Y_, 0.2f * DEG);
+  }
+  EXPECT_EQ(graph.getStats().gnss_factors_, path.size());
+}
+
+TEST(PoseGraph, GnssAlignmentCorrectsADriftingYaw)
+{
+  // The PF yaw drifts 0.1 deg per keyframe (6 deg at the end): the fixes pull the chain back in ENU
+  PoseGraphConfig config;
+  config.gnss_alignment_ = true;
+  PoseGraph graph(config);
+  const double yaw0 = -100.0 * M_PI / 180.0;
+  const Eigen::Vector3d t0(-20.0, 60.0, 0.0);
+  const std::vector<Pose> truth = truePath(60);
+  float x = 0.0f, y = 0.0f, yaw = 0.0f;
+  for (size_t i = 0; i < truth.size(); ++i)
+  {
+    graph.addKeyframe(i, Pose(x, y, 0.0f, 0.0f, 0.0f, yaw));
+    graph.addGnss(i, toEnu(truth[i], yaw0, t0), 0.05, 0.1);
+    graph.update();
+    x += 0.5f * std::cos(yaw);
+    y += 0.5f * std::sin(yaw);
+    yaw += 1.1f * DEG;
+  }
+  Pose a;
+  ASSERT_TRUE(graph.alignment(a));
+  // The map frame is free to turn against ENU (only the start keyframe's prior holds it), so the
+  // chain is partly bent back and partly turned: what matters is the keyframes in ENU (the
+  // exported map). Without GNSS the last one is ~1.6 m off
+  EXPECT_NEAR(a.Y_, yaw0, 2.0 * DEG);
+  for (size_t i : { size_t(20), size_t(40), truth.size() - 1 })
+  {
+    const Pose e = graph.estimate(i);
+    const Eigen::Vector3d enu(std::cos(a.Y_) * e.x_ - std::sin(a.Y_) * e.y_ + a.x_, std::sin(a.Y_) * e.x_ + std::cos(a.Y_) * e.y_ + a.y_, 0.0);
+    EXPECT_LT((enu - toEnu(truth[i], yaw0, t0)).head<2>().norm(), 0.1) << "keyframe " << i;
+  }
+}
+
+TEST(PoseGraph, GnssAlignmentFromTheDualAntennaHeading)
+{
+  PoseGraphConfig config;
+  config.gnss_alignment_ = true;
+  PoseGraph graph(config);
+  const double yaw0 = 75.0 * M_PI / 180.0;
+  const Eigen::Vector3d t0(10.0, 20.0, 1.0);
+  const std::vector<Pose> path = truePath(5);
+  graph.addKeyframe(0, path[0]);
+  graph.addGnss(0, toEnu(path[0], yaw0, t0), 0.05, 0.1);
+  graph.addHeading(0, yaw0 + path[0].Y_);
+  graph.update();
+  Pose a;
+  ASSERT_TRUE(graph.alignment(a)) << "a fix and a heading are enough";
+  EXPECT_NEAR(a.Y_, yaw0, 0.1 * DEG);
+  EXPECT_NEAR(a.x_, t0.x(), 0.01);
+  EXPECT_NEAR(a.y_, t0.y(), 0.01);
+  for (size_t i = 1; i < path.size(); ++i)
+  {
+    graph.addKeyframe(i, path[i]);
+    graph.addGnss(i, toEnu(path[i], yaw0, t0), 0.05, 0.1);
+    graph.addHeading(i, yaw0 + path[i].Y_);
+    graph.update();
+  }
+  ASSERT_TRUE(graph.alignment(a));
+  EXPECT_NEAR(a.Y_, yaw0, 0.1 * DEG);
+  EXPECT_EQ(graph.getStats().heading_factors_, path.size());
+}
+
+TEST(PoseGraph, WithoutAlignmentTheMapFrameIsEnu)
+{
+  PoseGraph graph;
+  Pose a(1.0f, 2.0f, 3.0f, 0.1f, 0.2f, 0.3f);
+  EXPECT_TRUE(graph.alignment(a));
+  EXPECT_FLOAT_EQ(a.x_, 0.0f);
+  EXPECT_FLOAT_EQ(a.Y_, 0.0f);
+  graph.addKeyframe(0, Pose(0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f));
+  graph.addHeading(0, 1.0);  // ignored
+  EXPECT_EQ(graph.getStats().heading_factors_, 0u);
 }
 
 TEST(PoseGraph, KeyframeIdsMustBeConsecutive)
