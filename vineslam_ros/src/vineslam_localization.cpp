@@ -330,7 +330,7 @@ void VineSLAMLocalization::loadScanToMapParameters()
   {
     scan_to_map_ = std::make_unique<vineslam_core::ScanToMapOptimizer>(scan_to_map_config_);
     scan_to_map_map_ = std::make_unique<vineslam_core::KeyframeLocalMap>(scan_to_map_map_config_);
-    scan_assembler_.requireLegoSets(true);
+    scan_assembler_.requireDenseSets(true);
     RCLCPP_INFO(this->get_logger(), "scan_to_map: against the latest %zu keyframes; the particles follow the optimised pose, corrections above %.2f m / %.4f rad rejected", scan_to_map_map_config_.keyframes_, SCAN_TO_MAP_MAX_CORRECTION_XY,
                 SCAN_TO_MAP_MAX_CORRECTION_ANGLE);
   }
@@ -524,7 +524,7 @@ void VineSLAMLocalization::initializeRosInterface()
   {
     less_sharp_subscriber_ = this->create_subscription<sensor_msgs::msg::PointCloud2>("vineslam/features/corners_less_sharp", config_.queue_size_, std::bind(&VineSLAMLocalization::lessSharpCallback, this, std::placeholders::_1));
     outliers_subscriber_ = this->create_subscription<sensor_msgs::msg::PointCloud2>("vineslam/features/outliers", config_.queue_size_, std::bind(&VineSLAMLocalization::outliersCallback, this, std::placeholders::_1));
-    less_flat_lego_subscriber_ = this->create_subscription<sensor_msgs::msg::PointCloud2>("vineslam/features/less_flat_lego", config_.queue_size_, std::bind(&VineSLAMLocalization::lessFlatLegoCallback, this, std::placeholders::_1));
+    less_flat_ground_subscriber_ = this->create_subscription<sensor_msgs::msg::PointCloud2>("vineslam/features/less_flat_ground", config_.queue_size_, std::bind(&VineSLAMLocalization::lessFlatGroundCallback, this, std::placeholders::_1));
   }
   ground_plane_subscriber_ = this->create_subscription<sensor_msgs::msg::PointCloud2>("vineslam/features/ground_plane", config_.queue_size_, std::bind(&VineSLAMLocalization::groundPlaneCallback, this, std::placeholders::_1));
   imu_subscriber_ = this->create_subscription<sensor_msgs::msg::Imu>("imu/data", config_.queue_size_, std::bind(&VineSLAMLocalization::imuCallback, this, std::placeholders::_1));
@@ -1308,12 +1308,12 @@ void VineSLAMLocalization::outliersCallback(const sensor_msgs::msg::PointCloud2:
   scan_assembler_.addOutliers(rclcpp::Time(msg->header.stamp).nanoseconds(), std::move(outliers.points_));
 }
 
-void VineSLAMLocalization::lessFlatLegoCallback(const sensor_msgs::msg::PointCloud2::SharedPtr msg)
+void VineSLAMLocalization::lessFlatGroundCallback(const sensor_msgs::msg::PointCloud2::SharedPtr msg)
 {
   std::vector<vineslam_core::Planar> less_flat;
   if (!pointCloudToPlanars(msg, less_flat))
   {
-    RCLCPP_WARN(this->get_logger(), "Failed to convert less_flat_lego point cloud");
+    RCLCPP_WARN(this->get_logger(), "Failed to convert less_flat_ground point cloud");
     return;
   }
   scan_assembler_.addLessFlat(rclcpp::Time(msg->header.stamp).nanoseconds(), std::move(less_flat));
@@ -1511,7 +1511,7 @@ bool VineSLAMLocalization::maybeCreateKeyframe(const rclcpp::Time& timestamp, bo
   clouds.id_ = id;
   if (scan_to_map_)
   {
-    scanToMapClouds(clouds.lego_corners_, clouds.lego_surfaces_, clouds.lego_outliers_);
+    scanToMapClouds(clouds.dense_corners_, clouds.dense_surfaces_, clouds.dense_outliers_);
   }
   clouds.corners_ = latest_corners_;
   clouds.planars_ = latest_planars_;
@@ -1574,7 +1574,7 @@ void VineSLAMLocalization::addKeyframeToGraph(const rclcpp::Time& timestamp)
   pose_graph_->update();
   if (loop_closed)
   {
-    for (int k = 0; k < 4; ++k)  // LeGO-LOAM: a few more iterations after a loop closure
+    for (int k = 0; k < 4; ++k)  // A few more iterations after a loop closure
     {
       pose_graph_->update();
     }
@@ -1589,7 +1589,7 @@ void VineSLAMLocalization::addKeyframeToGraph(const rclcpp::Time& timestamp)
     const vineslam_core::Pose& pf = keyframe.pose_;
     double dx = optimised.x_ - pf.x_, dy = optimised.y_ - pf.y_, dz = optimised.z_ - pf.z_;
     double dyaw = std::remainder(optimised.Y_ - pf.Y_, 2.0 * M_PI);
-    // After a loop closure the whole correction is applied at once (LeGO-LOAM jumps to the corrected pose)
+    // After a loop closure the whole correction is applied at once (jump to the corrected pose)
     const double f = loop_closed ? 1.0 : std::min({ 1.0, BACKEND_MAX_CORRECTION_XY / std::max(1e-9, std::hypot(dx, dy)), BACKEND_MAX_CORRECTION_YAW / std::max(1e-9, std::abs(dyaw)) });
     if (loop_closed)
     {
@@ -1649,7 +1649,7 @@ bool VineSLAMLocalization::tryLoopClosure(const rclcpp::Time& timestamp)
   {
     return false;
   }
-  // Candidate (LeGO-LOAM): the closest keyframe within the search radius, old enough
+  // Candidate: the closest keyframe within the search radius, old enough
   size_t candidate = latest.id_;
   double best = LOOP_SEARCH_RADIUS;
   for (const auto& k : keyframes_.all())
@@ -1672,7 +1672,7 @@ bool VineSLAMLocalization::tryLoopClosure(const rclcpp::Time& timestamp)
   loop_last_attempt_ = timestamp.seconds();
   ++loop_attempts_;
 
-  // History submap (LeGO-LOAM): corners and surfaces (no outliers) of the candidate +- the history
+  // History submap: corners and surfaces (no outliers) of the candidate +- the history
   // keyframes at their current poses, voxel 0.4 m; the newest keyframe's corners and surfaces
   std::vector<Eigen::Vector3f> history;
   const size_t first = candidate > static_cast<size_t>(LOOP_HISTORY_KEYFRAMES) ? candidate - static_cast<size_t>(LOOP_HISTORY_KEYFRAMES) : 0;
@@ -1687,20 +1687,20 @@ bool VineSLAMLocalization::tryLoopClosure(const rclcpp::Time& timestamp)
       continue;
     }
     const Eigen::Isometry3f T = toIsometry(kf.map_pose_);
-    for (const auto& p : c->lego_corners_)
+    for (const auto& p : c->dense_corners_)
     {
       history.push_back(T * p);
     }
-    for (const auto& p : c->lego_surfaces_)
+    for (const auto& p : c->dense_surfaces_)
     {
       history.push_back(T * p);
     }
-    sources.push_back({ T, &c->lego_corners_, &c->lego_surfaces_, nullptr });
+    sources.push_back({ T, &c->dense_corners_, &c->dense_surfaces_, nullptr });
   }
   vineslam_core::KdTree3 target;
   target.build(vineslam_core::voxelCentroids(history, 0.4f));
-  std::vector<Eigen::Vector3f> source = scan->lego_corners_;
-  source.insert(source.end(), scan->lego_surfaces_.begin(), scan->lego_surfaces_.end());
+  std::vector<Eigen::Vector3f> source = scan->dense_corners_;
+  source.insert(source.end(), scan->dense_surfaces_.begin(), scan->dense_surfaces_.end());
   if (target.size() < 100 || source.size() < 100)
   {
     ++loop_failed_;
@@ -1743,7 +1743,7 @@ bool VineSLAMLocalization::tryLoopClosure(const rclcpp::Time& timestamp)
   }
   // Factor: pose of the newest keyframe relative to the candidate
   const Eigen::Isometry3f relative = toIsometry(keyframes_.at(candidate).map_pose_).inverse() * T_corrected;
-  // Noise: fixed sigmas (LeGO-LOAM uses variance = fitness; the fixed sigmas give sharper maps near the closed loops)
+  // Noise: fixed sigmas (rather than variance = fitness: the fixed sigmas give sharper maps near the closed loops)
   pose_graph_->addLoop(candidate, latest.id_, fromIsometry(relative), LOOP_SIGMA_ROTATION, LOOP_SIGMA_TRANSLATION);
   ++loop_accepted_;
   const Eigen::Vector3f shift = T_corrected.translation() - T_latest.translation();
@@ -1966,7 +1966,7 @@ bool VineSLAMLocalization::takeSyncedScan(const vineslam_core::Pose& odom_increm
   latest_planars_ = std::move(scan.planars_);
   latest_ground_plane_ = std::move(scan.ground_);
   latest_less_sharp_ = std::move(scan.less_sharp_);
-  latest_lego_less_flat_ = std::move(scan.less_flat_);
+  latest_less_flat_ground_ = std::move(scan.less_flat_);
   latest_outliers_ = std::move(scan.outliers_);
   has_lidar_features_ = true;
   has_new_lidar_features_ = true;
@@ -2041,8 +2041,7 @@ void VineSLAMLocalization::performLocalizationUpdate(vineslam_core::Pose current
   // Only update map when the PF is updated
   if (updated)
   {
-    // LeGO-LOAM scan-to-map (v3 S1, diagnostics only: the estimate is unchanged), against the
-    // keyframes before this scan's
+    // Scan-to-map optimisation (v3 S1) against the keyframes before this scan's
     if (scan_to_map_ && lidar_in_update)
     {
       runScanToMap(timestamp);
@@ -2225,15 +2224,14 @@ void VineSLAMLocalization::transformIMUNedToEnu(sensor_msgs::msg::Imu& imu_msg)
 void VineSLAMLocalization::scanToMapClouds(std::vector<Eigen::Vector3f>& corners, std::vector<Eigen::Vector3f>& surfaces, std::vector<Eigen::Vector3f>& outliers) const
 {
   const float corner_leaf = scan_to_map_map_config_.corner_leaf_, surface_leaf = scan_to_map_map_config_.surface_leaf_;
-  // LeGO-LOAM: corners = less sharp (0.2 m); surfaces = less flat (0.2 m per scan in featureAssociation,
-  // then 0.4 m); outliers (0.4 m), kept apart as LeGO-LOAM's keyframes (the loop registration uses
-  // corners and surfaces only)
+  // Corners = less sharp (0.2 m); surfaces = less flat (0.2 m per scan, then 0.4 m); outliers
+  // (0.4 m), kept apart (the loop registration uses corners and surfaces only)
   std::vector<Eigen::Vector3f> c, f, o;
   for (const auto& e : latest_less_sharp_)
   {
     c.emplace_back(e.pos_.x_, e.pos_.y_, e.pos_.z_);
   }
-  for (const auto& p : latest_lego_less_flat_)
+  for (const auto& p : latest_less_flat_ground_)
   {
     f.emplace_back(p.pos_.x_, p.pos_.y_, p.pos_.z_);
   }
@@ -2335,7 +2333,7 @@ void VineSLAMLocalization::publishGlobalMap(const rclcpp::Time& timestamp)
     for (const auto* c : clouds)
     {
       const Eigen::Isometry3f T = toIsometry(keyframes_.at(c->id_).map_pose_);
-      for (const auto* cloud : { &c->lego_corners_, &c->lego_surfaces_, &c->lego_outliers_ })
+      for (const auto* cloud : { &c->dense_corners_, &c->dense_surfaces_, &c->dense_outliers_ })
       {
         for (const auto& p : *cloud)
         {
@@ -2512,9 +2510,9 @@ void VineSLAMLocalization::exportKeyframeMap()
   {
     return;
   }
-  // LeGO-LOAM-like map: every keyframe's clouds at its final pose, voxel filtered per node, one
+  // Keyframe map: every keyframe's clouds at its final pose, voxel filtered per node, one
   // node in memory at a time
-  const std::string path = core_params_.map_output_folder_ + "map_keyframes_lego.ply";
+  const std::string path = core_params_.map_output_folder_ + "map_keyframes.ply";
   const std::string body_path = path + ".body";
   std::ofstream body(body_path);
   size_t count = 0;
@@ -2530,15 +2528,15 @@ void VineSLAMLocalization::exportKeyframeMap()
     for (const auto& c : clouds)
     {
       const Eigen::Isometry3f T = toIsometry(keyframes_.at(c.id_).map_pose_);
-      for (const auto& p : c.lego_corners_)
+      for (const auto& p : c.dense_corners_)
       {
         corners.push_back(T * p);
       }
-      for (const auto& p : c.lego_surfaces_)
+      for (const auto& p : c.dense_surfaces_)
       {
         surfaces.push_back(T * p);
       }
-      for (const auto& p : c.lego_outliers_)
+      for (const auto& p : c.dense_outliers_)
       {
         surfaces.push_back(T * p);
       }
@@ -2580,7 +2578,7 @@ void VineSLAMLocalization::runScanToMap(const rclcpp::Time& timestamp)
     const vineslam_core::KeyframeClouds* c = keyframe_clouds_ ? keyframe_clouds_->find(kf.node_, k) : nullptr;
     if (c)
     {
-      sources.push_back({ toIsometry(kf.map_pose_), &c->lego_corners_, &c->lego_surfaces_, &c->lego_outliers_ });
+      sources.push_back({ toIsometry(kf.map_pose_), &c->dense_corners_, &c->dense_surfaces_, &c->dense_outliers_ });
       used.push_back(k);
     }
   }
@@ -2600,7 +2598,7 @@ void VineSLAMLocalization::runScanToMap(const rclcpp::Time& timestamp)
       scan_to_map_last_map_publish_ = timestamp.seconds();
     }
   }
-  // The optimiser's surfaces: less flat + outliers together at 0.4 m (LeGO-LOAM's surfTotalLastDS)
+  // The optimiser's surfaces: less flat + outliers together at 0.4 m
   std::vector<Eigen::Vector3f> corners, surfaces, outliers;
   scanToMapClouds(corners, surfaces, outliers);
   if (!outliers.empty())

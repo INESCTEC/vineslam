@@ -3,7 +3,7 @@
  * @brief Keyframe scans per topological node (see keyframe_cloud_store.h)
  *
  * File format (little endian): "VSKFCLD2", uint32 keyframes; per keyframe: uint64 id, then the
- * lego corners, surfaces and outliers (uint32 n, n x 3 float), the corners and planars (uint32 n, n x
+ * dense corners, surfaces and outliers (uint32 n, n x 3 float), the corners and planars (uint32 n, n x
  * {x, y, z, intensity float, which_plane int32, id int32}) and the ground points (uint32 n,
  * n x {x, y, z, intensity float}).
  */
@@ -233,9 +233,9 @@ void KeyframeCloudStore::writeFile(const std::string& path, const std::vector<Ke
   for (const auto& c : clouds)
   {
     put(out, static_cast<uint64_t>(c.id_));
-    putVectors(out, c.lego_corners_);
-    putVectors(out, c.lego_surfaces_);
-    putVectors(out, c.lego_outliers_);
+    putVectors(out, c.dense_corners_);
+    putVectors(out, c.dense_surfaces_);
+    putVectors(out, c.dense_outliers_);
     putFeatures(out, c.corners_);
     putFeatures(out, c.planars_);
     put(out, static_cast<uint32_t>(c.ground_.size()));
@@ -265,7 +265,7 @@ bool KeyframeCloudStore::readFile(const std::string& path, std::vector<KeyframeC
   {
     uint64_t id = 0;
     uint32_t ng = 0;
-    if (!get(in, id) || !getVectors(in, c.lego_corners_) || !getVectors(in, c.lego_surfaces_) || !getVectors(in, c.lego_outliers_) || !getFeatures(in, c.corners_) || !getFeatures(in, c.planars_) || !get(in, ng))
+    if (!get(in, id) || !getVectors(in, c.dense_corners_) || !getVectors(in, c.dense_surfaces_) || !getVectors(in, c.dense_outliers_) || !getFeatures(in, c.corners_) || !getFeatures(in, c.planars_) || !get(in, ng))
     {
       return false;
     }

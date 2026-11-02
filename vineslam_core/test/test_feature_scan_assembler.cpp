@@ -94,14 +94,14 @@ TEST(FeatureScanAssembler, IgnoresLateAndDuplicateParts)
   EXPECT_EQ(a.getStats().incomplete_, 0u);
 }
 
-TEST(FeatureScanAssembler, LegoSetsWhenRequired)
+TEST(FeatureScanAssembler, DenseSetsWhenRequired)
 {
   FeatureScanAssembler a;
-  a.requireLegoSets(true);
+  a.requireDenseSets(true);
   a.addCorners(100, corners(1));
   a.addPlanars(100, planars(2));
   a.addGround(100, ground(3));
-  EXPECT_FALSE(a.hasNew()) << "the LeGO-LOAM sets are missing";
+  EXPECT_FALSE(a.hasNew()) << "the dense sets are missing";
   a.addLessFlat(100, planars(4));
   a.addLessSharp(100, corners(5));
   EXPECT_FALSE(a.hasNew());

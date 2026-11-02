@@ -271,7 +271,7 @@ void PlaneSegmentor::createSegmentedPointCloud(const RangeImage& range_image, co
       // Skip invalid segments
       if (label_matrix(i, j) == 999999)
       {
-        // LeGO-LOAM: rejected segments above the ground rows, every 5th column, as outliers
+        // Rejected segments above the ground rows, every 5th column, as outliers
         if (config_.outlier_min_row_ >= 0 && i >= config_.outlier_min_row_ && j % 5 == 0)
         {
           outlier_points.push_back(range_image.getPoint(i, j));

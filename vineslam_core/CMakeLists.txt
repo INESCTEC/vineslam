@@ -172,13 +172,6 @@ install(TARGETS ${PROJECT_NAME}
   INCLUDES DESTINATION include
 )
 
-# Benchmark tools (not used by the nodes)
-add_executable(lego_replay tools/lego_replay.cpp)
-target_link_libraries(lego_replay ${PROJECT_NAME})
-install(TARGETS lego_replay
-  RUNTIME DESTINATION lib/${PROJECT_NAME}
-)
-
 # Install headers
 install(DIRECTORY include/
   DESTINATION include/
@@ -264,10 +257,10 @@ if(BUILD_TESTING)
     test/test_scan_to_map.cpp
   )
   target_link_libraries(test_scan_to_map ${PROJECT_NAME})
-  ament_add_gtest(test_lego_feature_sets
-    test/test_lego_feature_sets.cpp
+  ament_add_gtest(test_dense_feature_sets
+    test/test_dense_feature_sets.cpp
   )
-  target_link_libraries(test_lego_feature_sets ${PROJECT_NAME})
+  target_link_libraries(test_dense_feature_sets ${PROJECT_NAME})
   ament_add_gtest(test_keyframe_cloud_store
     test/test_keyframe_cloud_store.cpp
   )

@@ -112,7 +112,7 @@ public:
       { extractor->corners_publisher_, localization->corners_subscriber_, &VineSLAMLocalization::cornersCallback },
       { extractor->planars_less_flat_publisher_, localization->planars_less_flat_subscriber_, &VineSLAMLocalization::planarsLessFlatCallback },
       { extractor->ground_plane_publisher_, localization->ground_plane_subscriber_, &VineSLAMLocalization::groundPlaneCallback },
-      { extractor->less_flat_lego_publisher_, localization->less_flat_lego_subscriber_, &VineSLAMLocalization::lessFlatLegoCallback },
+      { extractor->less_flat_ground_publisher_, localization->less_flat_ground_subscriber_, &VineSLAMLocalization::lessFlatGroundCallback },
       { extractor->corners_less_sharp_publisher_, localization->less_sharp_subscriber_, &VineSLAMLocalization::lessSharpCallback },
       { extractor->outliers_publisher_, localization->outliers_subscriber_, &VineSLAMLocalization::outliersCallback },
     };

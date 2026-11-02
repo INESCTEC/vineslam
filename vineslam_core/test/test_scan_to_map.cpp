@@ -226,7 +226,7 @@ TEST(Icp, RecoversMetresOfDrift)
   const Eigen::Isometry3f err = offset.inverse() * r.transform_;
   EXPECT_LT(err.translation().norm(), 0.05f);
   EXPECT_LT(Eigen::AngleAxisf(err.linear()).angle(), 0.3f * DEG);
-  EXPECT_LT(r.fitness_, 0.01f) << "LeGO-LOAM accepts below 0.3";
+  EXPECT_LT(r.fitness_, 0.01f) << "loops are accepted below 0.3";
   EXPECT_GT(icpFitness(source, target, Eigen::Isometry3f::Identity()), 0.05f) << "before the alignment";
 }
 

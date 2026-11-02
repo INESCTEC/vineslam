@@ -23,7 +23,7 @@ void FeatureExtractionResult::reset()
   planar_features_.clear();
   planar_less_flat_.clear();
   corner_less_sharp_.clear();
-  lego_less_flat_.clear();
+  less_flat_ground_.clear();
   corner_count_ = 0;
   planar_count_ = 0;
   planar_less_flat_count_ = 0;
@@ -170,11 +170,11 @@ void FeatureExtractor::extractFeaturesFromScanLines(const std::vector<SegmentedP
         if (cloudPlanarLabel[l] <= 0 && cloudCornerLabel[l] >= 0)
         {
           Planar planar(segmented_points[l].position_, segmented_points[l].plane_label_, less_flat_id);
-          if (config_.lego_less_flat_)
+          if (config_.less_flat_ground_)
           {
-            result.lego_less_flat_.push_back(planar);
+            result.less_flat_ground_.push_back(planar);
           }
-          if (!config_.lego_less_flat_ || !cloud_info.is_ground_[l])
+          if (!config_.less_flat_ground_ || !cloud_info.is_ground_[l])
           {
             planar_points_less_flat.push_back(planar);
           }
@@ -192,7 +192,7 @@ void FeatureExtractor::extractEdgeFeatures(const std::vector<SegmentedPoint>& se
                                            std::vector<int>& cloudCornerLabel, int sp, int ep, std::vector<Corner>& corner_features, std::vector<Corner>& less_sharp, int& corner_id)
 {
   int picked_counter = 0;
-  // LeGO-LOAM: the first edges are sharp (and less sharp), the next ones up to the limit less sharp only
+  // The first edges are sharp (and less sharp), the next ones up to the limit less sharp only
   const int limit = std::max(config_.edge_features_per_region_, config_.less_sharp_per_region_);
 
   // Extract from highest smoothness (end of sorted array)
@@ -327,7 +327,7 @@ void FeatureExtractor::transformFeatures(FeatureExtractionResult& result, const 
     corner.pos_ = corner.pos_ * transform;
   }
 
-  for (auto& planar : result.lego_less_flat_)
+  for (auto& planar : result.less_flat_ground_)
   {
     planar.pos_ = planar.pos_ * transform;
   }

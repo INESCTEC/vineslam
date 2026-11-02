@@ -1,6 +1,6 @@
 /**
  * @file kd_tree.h
- * @brief Static 3D kd-tree with exact k-nearest-neighbour search (LeGO-LOAM-like local map)
+ * @brief Static 3D kd-tree with exact k-nearest-neighbour search (keyframe local map)
  */
 
 #pragma once

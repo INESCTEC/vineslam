@@ -10,7 +10,7 @@
  *
  * The optimised degrees of freedom are configurable (PoseRefinerConfig::dofs_): with z, roll and
  * pitch against the ground planes only (min_normal_z_) it is the ground observation of step G1,
- * the complement of the x/y/yaw refinement (as the two steps of LeGO-LOAM).
+ * the complement of the x/y/yaw refinement.
  *
  * Directions the scan does not constrain (typically translation along a vine row, where all walls
  * are parallel to it) are detected from the eigenvalues of the Gauss-Newton Hessian and left at

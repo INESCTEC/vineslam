@@ -1,9 +1,9 @@
 /**
  * @file icp.h
- * @brief Point-to-point ICP for loop closure registration (v3 S7), as LeGO-LOAM's pcl::IterativeClosestPoint
+ * @brief Point-to-point ICP for loop closure registration (v3 S7)
  *
- * LeGO-LOAM registers the latest keyframe against the submap of the loop candidate with PCL's
- * point-to-point ICP (max correspondence distance 100 m, 100 iterations) and accepts the loop if
+ * The latest keyframe is registered against the submap of the loop candidate with point-to-point
+ * ICP (max correspondence distance 100 m, 100 iterations, as PCL's) and the loop is accepted if
  * the fitness score (mean squared distance of the source points to their nearest target point)
  * is below 0.3. The large correspondence distance lets it absorb metres of drift, where the
  * scan-to-map optimiser (neighbours within 1 m) would not converge.
@@ -21,7 +21,7 @@
 namespace vineslam_core
 {
 
-/** @brief Configuration of icpPointToPoint() (LeGO-LOAM values) */
+/** @brief Configuration of icpPointToPoint() (validated values) */
 struct IcpConfig
 {
   float max_correspondence_ = 100.0f;  ///< Pairs farther than this are ignored [m]

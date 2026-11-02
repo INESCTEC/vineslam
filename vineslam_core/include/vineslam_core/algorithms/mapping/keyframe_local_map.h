@@ -1,6 +1,6 @@
 /**
  * @file keyframe_local_map.h
- * @brief Local map made of the clouds of the latest keyframes, as LeGO-LOAM's scan-to-map step
+ * @brief Local map made of the clouds of the latest keyframes, for the scan-to-map step
  *
  * Every keyframe keeps its corner and surface clouds (robot frame, already voxel filtered). The
  * local map is the clouds of the latest keyframes at their current poses, voxel filtered again
@@ -27,7 +27,7 @@ namespace vineslam_core
  */
 std::vector<Eigen::Vector3f> voxelCentroids(const std::vector<Eigen::Vector3f>& points, float leaf);
 
-/** @brief Configuration of KeyframeLocalMap (LeGO-LOAM values) */
+/** @brief Configuration of KeyframeLocalMap (validated values) */
 struct KeyframeLocalMapConfig
 {
   size_t keyframes_ = 50;      ///< Latest keyframes in the local map
@@ -56,7 +56,7 @@ public:
     Eigen::Isometry3f pose_;
     const std::vector<Eigen::Vector3f>* corners_;
     const std::vector<Eigen::Vector3f>* surfaces_;
-    const std::vector<Eigen::Vector3f>* outliers_ = nullptr;  ///< Added to the surfaces (LeGO-LOAM), may be null
+    const std::vector<Eigen::Vector3f>* outliers_ = nullptr;  ///< Added to the surfaces, may be null
   };
 
   /** @brief Rebuilds the map from the given keyframes instead of the internal window */

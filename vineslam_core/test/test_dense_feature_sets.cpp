@@ -50,74 +50,74 @@ std::vector<Point> syntheticScan()
   return cloud;
 }
 
-TEST(LegoFeatureSets, OffByDefault)
+TEST(DenseFeatureSets, OffByDefault)
 {
   auto processor = createLidarProcessor("Velodyne");
   ASSERT_TRUE(processor);
   std::vector<Corner> corners;
   std::vector<Planar> planars, less_flat;
   SemiPlane ground;
-  LegoFeatureSets lego;
-  ASSERT_TRUE(processor->extractFeatures(syntheticScan(), {}, corners, planars, less_flat, ground, &lego));
-  EXPECT_TRUE(lego.less_sharp_.empty());
-  EXPECT_TRUE(lego.outliers_.empty());
+  DenseFeatureSets dense;
+  ASSERT_TRUE(processor->extractFeatures(syntheticScan(), {}, corners, planars, less_flat, ground, &dense));
+  EXPECT_TRUE(dense.less_sharp_.empty());
+  EXPECT_TRUE(dense.outliers_.empty());
 }
 
-TEST(LegoFeatureSets, LessSharpAndOutliers)
+TEST(DenseFeatureSets, LessSharpAndOutliers)
 {
   const std::vector<Point> scan = syntheticScan();
   auto v2 = createLidarProcessor("Velodyne");
-  auto with_lego = createLidarProcessor("Velodyne");
-  with_lego->setLegoSets(true);
+  auto with_dense = createLidarProcessor("Velodyne");
+  with_dense->setDenseSets(true);
   std::vector<Corner> corners_v2, corners;
   std::vector<Planar> planars, less_flat;
   SemiPlane ground;
-  LegoFeatureSets none, lego;
+  DenseFeatureSets none, dense;
   ASSERT_TRUE(v2->extractFeatures(scan, {}, corners_v2, planars, less_flat, ground, &none));
-  ASSERT_TRUE(with_lego->extractFeatures(scan, {}, corners, planars, less_flat, ground, &lego));
+  ASSERT_TRUE(with_dense->extractFeatures(scan, {}, corners, planars, less_flat, ground, &dense));
 
   // Less sharp: at most 20 per sub-region (16 rings x 6), a superset of the corners
   EXPECT_EQ(corners.size(), corners_v2.size()) << "the sharp edges are picked first, as in v2";
-  EXPECT_GT(lego.less_sharp_.size(), corners.size());
-  EXPECT_LE(lego.less_sharp_.size(), 20u * 6u * 16u);
+  EXPECT_GT(dense.less_sharp_.size(), corners.size());
+  EXPECT_LE(dense.less_sharp_.size(), 20u * 6u * 16u);
   for (const auto& c : corners)
   {
     bool found = false;
-    for (const auto& l : lego.less_sharp_)
+    for (const auto& l : dense.less_sharp_)
     {
       found |= l.id_ == c.id_ && l.pos_.x_ == c.pos_.x_ && l.pos_.y_ == c.pos_.y_ && l.pos_.z_ == c.pos_.z_;
     }
     EXPECT_TRUE(found) << "corner " << c.id_ << " not in the less sharp";
   }
-  // LeGO-LOAM less flat: ground included (every 5th column of the ground rows); the filter's
+  // Dense less flat: ground included (every 5th column of the ground rows); the filter's
   // less flat without the ground-mask points
-  size_t ground_in_lego = 0, ground_in_filter = 0;
-  for (const auto& p : lego.less_flat_)
+  size_t ground_in_dense = 0, ground_in_filter = 0;
+  for (const auto& p : dense.less_flat_)
   {
-    ground_in_lego += p.pos_.z_ < -0.9f ? 1 : 0;
+    ground_in_dense += p.pos_.z_ < -0.9f ? 1 : 0;
   }
   for (const auto& p : less_flat)
   {
     ground_in_filter += p.pos_.z_ < -0.9f ? 1 : 0;
   }
   // (the walls hide most of the ground here; low points outside the ground mask stay in both)
-  EXPECT_GT(ground_in_lego, 100u);
-  EXPECT_GT(ground_in_lego, 2 * ground_in_filter) << "the ground mask points are in the LeGO-LOAM less flat only";
-  EXPECT_GT(lego.less_flat_.size(), less_flat.size());
+  EXPECT_GT(ground_in_dense, 100u);
+  EXPECT_GT(ground_in_dense, 2 * ground_in_filter) << "the ground mask points are in the dense less flat only";
+  EXPECT_GT(dense.less_flat_.size(), less_flat.size());
 
-  // Outliers: rejected segments above the ground rows (LeGO-LOAM: rows > groundScanInd = 7, i.e.
+  // Outliers: rejected segments above the ground rows (rows > 7, i.e.
   // elevation >= +1 deg on the VLP-16), every 5th column; mostly the clutter patch
-  ASSERT_FALSE(lego.outliers_.empty());
-  EXPECT_LT(lego.outliers_.size(), 8u * 1800u / 5u);
+  ASSERT_FALSE(dense.outliers_.empty());
+  EXPECT_LT(dense.outliers_.size(), 8u * 1800u / 5u);
   size_t in_patch = 0;
-  for (const auto& p : lego.outliers_)
+  for (const auto& p : dense.outliers_)
   {
     const float az = std::atan2(p.y_, p.x_);
     const float el = std::atan2(p.z_, std::hypot(p.x_, p.y_));
     EXPECT_GT(el, 0.5f * DEG) << "outlier in a ground row";
     in_patch += (az > 1.15f && az < 1.95f) ? 1 : 0;
   }
-  EXPECT_GT(in_patch, lego.outliers_.size() / 2);
+  EXPECT_GT(in_patch, dense.outliers_.size() / 2);
 }
 
 }  // namespace

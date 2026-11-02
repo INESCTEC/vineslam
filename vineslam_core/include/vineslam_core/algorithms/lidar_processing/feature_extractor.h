@@ -29,14 +29,14 @@ struct FeatureExtractorConfig
   /// @brief Number of edge features to pick per sub-region
   int edge_features_per_region_ = 2;
 
-  /// @brief LeGO-LOAM "less sharp" edges per sub-region, including the sharp ones (0 = none, v2;
-  /// LeGO-LOAM: 20). They are also marked as corners: their neighbourhoods are not picked as
-  /// planars and they are not less flat, as in LeGO-LOAM
+  /// @brief "Less sharp" edges per sub-region, including the sharp ones (0 = none, v2; dense sets:
+  /// 20). They are also marked as corners: their neighbourhoods are not picked as planars and they
+  /// are not less flat
   int less_sharp_per_region_ = 0;
 
-  /// @brief Also output LeGO-LOAM's less flat (ground included) in FeatureExtractionResult::lego_less_flat_,
+  /// @brief Also output the less flat with the ground included in FeatureExtractionResult::less_flat_ground_,
   /// and leave the ground points out of planar_less_flat_ (the filter has its own ground points)
-  bool lego_less_flat_ = false;
+  bool less_flat_ground_ = false;
 
   /// @brief Number of planar features to pick per sub-region
   int planar_features_per_region_ = 6;
@@ -132,11 +132,11 @@ struct FeatureExtractionResult
   /// @brief Extracted "less flat" features (neither corner nor explicitly planar)
   std::vector<Planar> planar_less_flat_;
 
-  /// @brief LeGO-LOAM "less sharp" edges (FeatureExtractorConfig::less_sharp_per_region_), including the corner features
+  /// @brief "Less sharp" edges (FeatureExtractorConfig::less_sharp_per_region_), including the corner features
   std::vector<Corner> corner_less_sharp_;
 
-  /// @brief LeGO-LOAM "less flat": every point that is not an edge, ground included (FeatureExtractorConfig::lego_less_flat_)
-  std::vector<Planar> lego_less_flat_;
+  /// @brief "Less flat" with the ground: every point that is not an edge, ground included (FeatureExtractorConfig::less_flat_ground_)
+  std::vector<Planar> less_flat_ground_;
 
   /// @brief Number of corner features extracted
   size_t corner_count_ = 0;

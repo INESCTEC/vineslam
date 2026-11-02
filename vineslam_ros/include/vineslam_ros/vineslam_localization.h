@@ -201,16 +201,16 @@ private:
   std::vector<size_t> scan_to_map_local_ids_;                                                 ///< Keyframes of the last local map build
   std::unique_ptr<vineslam_core::KeyframeCloudStore> keyframe_clouds_;                        ///< Keyframe scans per topological node, released with the nodes
 
-  // Loop closures (v3 S7): LeGO-LOAM's detection and ICP registration, plus a degeneracy test
+  // Loop closures (v3 S7): nearest-keyframe detection and ICP registration, plus a degeneracy test
   bool loop_enabled_ = false;                                ///< loop.enabled (needs mapping.backend pose_graph and scan_to_map)
   static constexpr double LOOP_SEARCH_RADIUS = 7.0;          ///< Candidate keyframes within this distance [m]
   static constexpr double LOOP_MIN_TIME_GAP = 30.0;          ///< And at least this older [s]
   static constexpr int LOOP_HISTORY_KEYFRAMES = 25;          ///< Submap = candidate +- this many keyframes
-  static constexpr double LOOP_MAX_FITNESS = 0.3;            ///< ICP fitness score acceptance [m^2] (LeGO-LOAM)
+  static constexpr double LOOP_MAX_FITNESS = 0.3;            ///< ICP fitness score acceptance [m^2]
   static constexpr double LOOP_MAX_CORRECTION_BASE = 0.5;    ///< Plausible correction of the newest keyframe [m] ...
   static constexpr double LOOP_MAX_CORRECTION_RATIO = 0.02;  ///< ... plus this fraction of the path since the candidate
   size_t loop_rejected_implausible_ = 0;
-  static constexpr double LOOP_SIGMA_ROTATION = 0.02;    ///< Loop factor noise, rotation [rad] (LeGO-LOAM: sqrt(fitness), less sharp maps near the closed loops)
+  static constexpr double LOOP_SIGMA_ROTATION = 0.02;    ///< Loop factor noise, rotation [rad] (fixed: a fitness-based sigma gives less sharp maps near the closed loops)
   static constexpr double LOOP_SIGMA_TRANSLATION = 0.1;  ///< Loop factor noise, translation [m]
   static constexpr double LOOP_MIN_INTERVAL = 1.0;       ///< Between attempts [s]
   double loop_last_attempt_ = -1.0;
@@ -222,24 +222,24 @@ private:
 
   /** @brief Tries a loop closure between the newest keyframe and an old one nearby; adds the factor if accepted */
   bool tryLoopClosure(const rclcpp::Time& timestamp);
-  std::vector<vineslam_core::Corner> latest_less_sharp_;  ///< LeGO-LOAM sets of the latest scan
-  std::vector<vineslam_core::Planar> latest_lego_less_flat_;
+  std::vector<vineslam_core::Corner> latest_less_sharp_;  ///< Dense sets of the latest scan
+  std::vector<vineslam_core::Planar> latest_less_flat_ground_;
   std::vector<vineslam_core::Point> latest_outliers_;
-  rclcpp::Subscription<sensor_msgs::msg::PointCloud2>::SharedPtr less_sharp_subscriber_;      ///< vineslam/features/corners_less_sharp
-  rclcpp::Subscription<sensor_msgs::msg::PointCloud2>::SharedPtr outliers_subscriber_;        ///< vineslam/features/outliers
-  rclcpp::Subscription<sensor_msgs::msg::PointCloud2>::SharedPtr less_flat_lego_subscriber_;  ///< vineslam/features/less_flat_lego
-  vineslam_core::ScanToMapConfig scan_to_map_config_;                                         ///< scan_to_map.* (LeGO-LOAM values)
-  vineslam_core::KeyframeLocalMapConfig scan_to_map_map_config_;                              ///< scan_to_map.keyframes, voxel sizes
-  std::unique_ptr<vineslam_core::ScanToMapOptimizer> scan_to_map_;                            ///< Created when the mode is not OFF
-  std::unique_ptr<vineslam_core::KeyframeLocalMap> scan_to_map_map_;                          ///< Corner and surface clouds of the latest keyframes
-  bool scan_to_map_map_dirty_ = false;                                                        ///< A keyframe was added since the last build
-  vineslam_core::ScanToMapResult last_scan_to_map_;                                           ///< Last optimisation
-  vineslam_core::Pose last_scan_to_map_correction_;                                           ///< Its optimised pose minus the start (map frame position, angles)
-  size_t scan_to_map_count_ = 0;                                                              ///< Optimisations run
-  size_t scan_to_map_degenerate_ = 0;                                                         ///< ... with degenerate directions
-  size_t scan_to_map_no_map_ = 0;                                                             ///< LiDAR updates without a local map yet
-  double scan_to_map_sum_dyaw_ = 0.0, scan_to_map_sum_dz_ = 0.0;                              ///< Sums of the corrections (systematic bias)
-  rclcpp::Publisher<geometry_msgs::msg::PoseStamped>::SharedPtr scan_to_map_pose_publisher_;  ///< /vineslam/scan_to_map/pose
+  rclcpp::Subscription<sensor_msgs::msg::PointCloud2>::SharedPtr less_sharp_subscriber_;        ///< vineslam/features/corners_less_sharp
+  rclcpp::Subscription<sensor_msgs::msg::PointCloud2>::SharedPtr outliers_subscriber_;          ///< vineslam/features/outliers
+  rclcpp::Subscription<sensor_msgs::msg::PointCloud2>::SharedPtr less_flat_ground_subscriber_;  ///< vineslam/features/less_flat_ground
+  vineslam_core::ScanToMapConfig scan_to_map_config_;                                           ///< scan_to_map.* (validated values)
+  vineslam_core::KeyframeLocalMapConfig scan_to_map_map_config_;                                ///< scan_to_map.keyframes, voxel sizes
+  std::unique_ptr<vineslam_core::ScanToMapOptimizer> scan_to_map_;                              ///< Created when the mode is not OFF
+  std::unique_ptr<vineslam_core::KeyframeLocalMap> scan_to_map_map_;                            ///< Corner and surface clouds of the latest keyframes
+  bool scan_to_map_map_dirty_ = false;                                                          ///< A keyframe was added since the last build
+  vineslam_core::ScanToMapResult last_scan_to_map_;                                             ///< Last optimisation
+  vineslam_core::Pose last_scan_to_map_correction_;                                             ///< Its optimised pose minus the start (map frame position, angles)
+  size_t scan_to_map_count_ = 0;                                                                ///< Optimisations run
+  size_t scan_to_map_degenerate_ = 0;                                                           ///< ... with degenerate directions
+  size_t scan_to_map_no_map_ = 0;                                                               ///< LiDAR updates without a local map yet
+  double scan_to_map_sum_dyaw_ = 0.0, scan_to_map_sum_dz_ = 0.0;                                ///< Sums of the corrections (systematic bias)
+  rclcpp::Publisher<geometry_msgs::msg::PoseStamped>::SharedPtr scan_to_map_pose_publisher_;    ///< /vineslam/scan_to_map/pose
 
   // Keyframes (Fase 2 F2.1): mapping.keyframes.* / mapping.map_from_keyframes
   bool keyframes_enabled_ = false;                         ///< Create and store keyframes (no effect on the map by itself)
@@ -265,7 +265,7 @@ private:
    *        one at a time, so only the published message holds the whole map
    */
   void publishGlobalMap(const rclcpp::Time& timestamp);
-  /** @brief Writes the resident keyframe scans and the LeGO-LOAM-like map of every keyframe at its final pose (PLY) */
+  /** @brief Writes the resident keyframe scans and the keyframe map (clouds of every keyframe at its final pose, PLY) */
   /**
    * @brief Rebuilds the topological map from the keyframes at their final (pose graph) poses (v3 S7b)
    *
@@ -665,7 +665,7 @@ private:
   void planarsLessFlatCallback(const sensor_msgs::msg::PointCloud2::SharedPtr msg);
   void lessSharpCallback(const sensor_msgs::msg::PointCloud2::SharedPtr msg);
   void outliersCallback(const sensor_msgs::msg::PointCloud2::SharedPtr msg);
-  void lessFlatLegoCallback(const sensor_msgs::msg::PointCloud2::SharedPtr msg);
+  void lessFlatGroundCallback(const sensor_msgs::msg::PointCloud2::SharedPtr msg);
 
   /**
    * @brief Ground plane callback

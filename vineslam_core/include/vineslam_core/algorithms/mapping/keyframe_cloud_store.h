@@ -35,10 +35,10 @@ namespace vineslam_core
 struct KeyframeClouds
 {
   size_t id_ = 0;
-  std::vector<Eigen::Vector3f> lego_corners_;   ///< Scan-to-map corners (voxel filtered)
-  std::vector<Eigen::Vector3f> lego_surfaces_;  ///< Scan-to-map surfaces: less flat (voxel filtered)
-  std::vector<Eigen::Vector3f> lego_outliers_;  ///< Scan-to-map outliers (voxel filtered): in the local map, not in loop registration (LeGO-LOAM)
-  std::vector<Corner> corners_;                 ///< Particle filter features, to rebuild the topological map
+  std::vector<Eigen::Vector3f> dense_corners_;   ///< Scan-to-map corners (voxel filtered)
+  std::vector<Eigen::Vector3f> dense_surfaces_;  ///< Scan-to-map surfaces: less flat (voxel filtered)
+  std::vector<Eigen::Vector3f> dense_outliers_;  ///< Scan-to-map outliers (voxel filtered): in the local map, not in loop registration
+  std::vector<Corner> corners_;                  ///< Particle filter features, to rebuild the topological map
   std::vector<Planar> planars_;
   std::vector<Point> ground_;
 };

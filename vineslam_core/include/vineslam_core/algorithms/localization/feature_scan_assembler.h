@@ -27,7 +27,7 @@ struct FeatureScan
   std::vector<Corner> corners_;
   std::vector<Planar> planars_;
   SemiPlane ground_;
-  // LeGO-LOAM sets (only with FeatureScanAssembler::requireLegoSets())
+  // Dense sets (only with FeatureScanAssembler::requireDenseSets())
   std::vector<Planar> less_flat_;
   std::vector<Corner> less_sharp_;
   std::vector<Point> outliers_;
@@ -57,10 +57,10 @@ public:
   void addLessSharp(int64_t stamp_ns, std::vector<Corner> less_sharp);
   void addOutliers(int64_t stamp_ns, std::vector<Point> outliers);
 
-  /** @brief A scan is complete only with the LeGO-LOAM sets too (less flat, less sharp, outliers) */
-  void requireLegoSets(bool require)
+  /** @brief A scan is complete only with the dense sets too (less flat, less sharp, outliers) */
+  void requireDenseSets(bool require)
   {
-    required_ = require ? ALL_LEGO : ALL;
+    required_ = require ? ALL_DENSE : ALL;
   }
 
   /** @brief Whether a complete scan is waiting to be taken */
@@ -96,7 +96,7 @@ private:
     LESS_SHARP = 16,
     OUTLIERS = 32,
     ALL = CORNERS | PLANARS | GROUND,
-    ALL_LEGO = ALL | LESS_FLAT | LESS_SHARP | OUTLIERS,
+    ALL_DENSE = ALL | LESS_FLAT | LESS_SHARP | OUTLIERS,
   };
 
   /** @brief Prepares building_ for a part with this stamp; false if the part must be ignored */

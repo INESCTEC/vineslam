@@ -40,7 +40,7 @@ struct PlaneSegmentorConfig
   /// @brief Whether to use vertical planes extraction
   bool extract_vertical_planes_ = true;
 
-  /// @brief LeGO-LOAM outlier cloud: points of the rejected segments in image rows >= this one
+  /// @brief Outlier cloud: points of the rejected segments in image rows >= this one
   /// (above the ground rows), every 5th column; -1 = not collected (v2)
   int outlier_min_row_ = -1;
 
@@ -144,7 +144,7 @@ struct SegmentationResult
   /// @brief Extracted vertical planes
   std::vector<SemiPlane> vertical_planes_;
 
-  /// @brief Points of the rejected segments (PlaneSegmentorConfig::outlier_min_row_), LeGO-LOAM's outlier cloud
+  /// @brief Points of the rejected segments (PlaneSegmentorConfig::outlier_min_row_): the outlier cloud
   std::vector<Point> outlier_points_;
 
   /// @brief Organized cloud information for feature extraction

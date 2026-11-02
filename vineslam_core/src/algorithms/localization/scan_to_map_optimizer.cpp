@@ -1,6 +1,6 @@
 /**
  * @file scan_to_map_optimizer.cpp
- * @brief LeGO-LOAM scan-to-map optimisation (see scan_to_map_optimizer.h)
+ * @brief Scan-to-map optimisation (see scan_to_map_optimizer.h)
  *
  * Ported from LeGO-LOAM mapOptimization.cpp (cornerOptimization, surfOptimization,
  * LMOptimization, scan2MapOptimization), Copyright (c) 2018, Tixiao Shan, BSD-3-Clause.
@@ -163,7 +163,7 @@ ScanToMapResult ScanToMapOptimizer::optimize(const std::vector<Eigen::Vector3f>&
     result.iterations_ = it + 1;
     if (rows.size() < config_.min_correspondences_)
     {
-      continue;  // LeGO-LOAM: no update at this iteration
+      continue;  // no update at this iteration
     }
     // Rows: d r / d(w, v) for R <- exp(w) R, t <- t + v: [ (R p) x g, g ]
     Eigen::Matrix<float, 6, 6> AtA = Eigen::Matrix<float, 6, 6>::Zero();

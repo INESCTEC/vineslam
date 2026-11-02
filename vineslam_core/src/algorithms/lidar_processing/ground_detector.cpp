@@ -29,10 +29,10 @@ bool GroundDetector::detectGroundPlane(const RangeImage& range_image, GroundDete
   result.reset(range_image.range_mat_.rows(), range_image.range_mat_.cols());
 
   // Extract ground points
-  std::vector<Point> ground_indices, lego_mask_indices;
+  std::vector<Point> ground_indices, ground_mask_indices;
   if (config_.use_flat_ground_detection_)
   {
-    extractFlatGroundPoints(range_image, result.raw_ground_points_, ground_indices, lego_mask_indices);
+    extractFlatGroundPoints(range_image, result.raw_ground_points_, ground_indices, ground_mask_indices);
   }
   else
   {
@@ -74,8 +74,8 @@ bool GroundDetector::detectGroundPlane(const RangeImage& range_image, GroundDete
     return false;
   }
 
-  // Mark ground points in mask (LeGO-LOAM mask: every ground pair, not only the kept points)
-  markGroundPoints(config_.lego_mask_angle_threshold_ > 0.0f && config_.use_flat_ground_detection_ ? lego_mask_indices : ground_indices, result.ground_mask_);
+  // Mark ground points in mask (ground mask: every ground pair, not only the kept points)
+  markGroundPoints(config_.ground_mask_angle_threshold_ > 0.0f && config_.use_flat_ground_detection_ ? ground_mask_indices : ground_indices, result.ground_mask_);
 
   result.ground_point_count_ = result.filtered_ground_points_.size();
   result.is_valid_ = true;
@@ -120,9 +120,9 @@ void GroundDetector::updateConfig(const GroundDetectorConfig& config)
   config_ = config;
 }
 
-void GroundDetector::extractFlatGroundPoints(const RangeImage& range_image, std::vector<Point>& ground_points, std::vector<Point>& ground_indices, std::vector<Point>& lego_mask_indices)
+void GroundDetector::extractFlatGroundPoints(const RangeImage& range_image, std::vector<Point>& ground_points, std::vector<Point>& ground_indices, std::vector<Point>& ground_mask_indices)
 {
-  lego_mask_indices.clear();
+  ground_mask_indices.clear();
   const auto& range_mat = range_image.range_mat_;
   int rows = range_mat.rows();
   int cols = range_mat.cols();
@@ -144,10 +144,10 @@ void GroundDetector::extractFlatGroundPoints(const RangeImage& range_image, std:
       Point lower_pt = range_image.getPoint(i, j);
       Point upper_pt = range_image.getPoint(i + 1, j);
       float vertical_angle = calculateVerticalAngle(lower_pt, upper_pt);
-      if (config_.lego_mask_angle_threshold_ > 0.0f && std::abs(vertical_angle) <= config_.lego_mask_angle_threshold_)
+      if (config_.ground_mask_angle_threshold_ > 0.0f && std::abs(vertical_angle) <= config_.ground_mask_angle_threshold_)
       {
-        lego_mask_indices.emplace_back(static_cast<float>(i), static_cast<float>(j), 0.0f);
-        lego_mask_indices.emplace_back(static_cast<float>(i + 1), static_cast<float>(j), 0.0f);
+        ground_mask_indices.emplace_back(static_cast<float>(i), static_cast<float>(j), 0.0f);
+        ground_mask_indices.emplace_back(static_cast<float>(i + 1), static_cast<float>(j), 0.0f);
       }
 
       // Check flat ground criteria with height threshold

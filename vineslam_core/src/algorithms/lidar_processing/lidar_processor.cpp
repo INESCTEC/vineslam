@@ -131,7 +131,7 @@ void LidarProcessor::setRingGeometry(const RingGeometry& geometry, int horizonta
   config_.range_config_.ring_to_row_ = geometry.ring_to_row_;
   config_.ground_config_.ground_scan_idx_ = geometry.ground_rows_;
   initializeComponents();
-  applyLegoSets();  // the outlier rows follow the ground rows
+  applyDenseSets();  // the outlier rows follow the ground rows
   plane_segmentor_->setAngularResolution(config_.range_config_.ang_res_x_, geometry.ang_res_y_);
 }
 
@@ -208,7 +208,7 @@ bool LidarProcessor::extractFeatures(const std::vector<Point>& input_cloud, std:
 }
 
 bool LidarProcessor::extractFeatures(const std::vector<Point>& input_cloud, const std::vector<int>& rings, std::vector<Corner>& corner_features, std::vector<Planar>& planar_features, std::vector<Planar>& planar_features_less_flat,
-                                     SemiPlane& ground_plane, LegoFeatureSets* lego)
+                                     SemiPlane& ground_plane, DenseFeatureSets* dense)
 {
   LidarProcessingResult result;
 
@@ -223,30 +223,30 @@ bool LidarProcessor::extractFeatures(const std::vector<Point>& input_cloud, cons
   planar_features = result.feature_result_.planar_features_;
   planar_features_less_flat = result.feature_result_.planar_less_flat_;
   ground_plane = result.ground_result_.ground_plane_;
-  if (lego)
+  if (dense)
   {
-    lego->less_sharp_ = result.feature_result_.corner_less_sharp_;
-    lego->outliers_ = result.segmentation_result_.outlier_points_;
-    lego->less_flat_ = result.feature_result_.lego_less_flat_;
+    dense->less_sharp_ = result.feature_result_.corner_less_sharp_;
+    dense->outliers_ = result.segmentation_result_.outlier_points_;
+    dense->less_flat_ = result.feature_result_.less_flat_ground_;
   }
 
   return true;
 }
 
-void LidarProcessor::setLegoSets(bool enable)
+void LidarProcessor::setDenseSets(bool enable)
 {
-  lego_sets_ = enable;
-  applyLegoSets();
+  dense_sets_ = enable;
+  applyDenseSets();
 }
 
-void LidarProcessor::applyLegoSets()
+void LidarProcessor::applyDenseSets()
 {
-  // LeGO-LOAM: 20 less-sharp edges per sub-region; outliers above the ground rows (groundScanInd)
-  config_.feature_config_.less_sharp_per_region_ = lego_sets_ ? 20 : 0;
-  config_.feature_config_.lego_less_flat_ = lego_sets_;
-  config_.ground_config_.lego_mask_angle_threshold_ = lego_sets_ ? 10.0f * constants::DEGREE_TO_RAD : 0.0f;
+  // Dense sets: 20 less-sharp edges per sub-region; outliers above the ground rows (groundScanInd)
+  config_.feature_config_.less_sharp_per_region_ = dense_sets_ ? 20 : 0;
+  config_.feature_config_.less_flat_ground_ = dense_sets_;
+  config_.ground_config_.ground_mask_angle_threshold_ = dense_sets_ ? 10.0f * constants::DEGREE_TO_RAD : 0.0f;
   ground_detector_->updateConfig(config_.ground_config_);
-  config_.segmentation_config_.outlier_min_row_ = lego_sets_ ? config_.ground_config_.ground_scan_idx_ + 1 : -1;
+  config_.segmentation_config_.outlier_min_row_ = dense_sets_ ? config_.ground_config_.ground_scan_idx_ + 1 : -1;
   feature_extractor_->updateConfig(config_.feature_config_);
   plane_segmentor_->updateConfig(config_.segmentation_config_);
 }

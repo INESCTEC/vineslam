@@ -33,10 +33,10 @@ protected:
     for (int i = 0; i < n; ++i)
     {
       const float v = static_cast<float>(id) + 0.1f * static_cast<float>(i);
-      c.lego_corners_.emplace_back(v, 0.0f, 1.0f);
-      c.lego_surfaces_.emplace_back(v, 1.0f, 0.0f);
-      c.lego_surfaces_.emplace_back(v, 2.0f, 0.0f);
-      c.lego_outliers_.emplace_back(v, 6.0f, 2.0f);
+      c.dense_corners_.emplace_back(v, 0.0f, 1.0f);
+      c.dense_surfaces_.emplace_back(v, 1.0f, 0.0f);
+      c.dense_surfaces_.emplace_back(v, 2.0f, 0.0f);
+      c.dense_outliers_.emplace_back(v, 6.0f, 2.0f);
       c.corners_.emplace_back(Point(v, 3.0f, 0.5f, 7.0f), 4, i);
       c.planars_.emplace_back(Point(v, 4.0f, 0.5f, 8.0f), 5, i);
       c.ground_.emplace_back(v, 5.0f, -1.0f, 9.0f);
@@ -73,11 +73,11 @@ TEST_F(KeyframeCloudStoreTest, ReleaseWritesAndFreesThenLoadRestores)
   const KeyframeClouds* c = store.find(3, 0);
   ASSERT_NE(c, nullptr);
   const KeyframeClouds ref = clouds(0, 4);
-  ASSERT_EQ(c->lego_surfaces_.size(), ref.lego_surfaces_.size());
-  EXPECT_FLOAT_EQ(c->lego_surfaces_[3].x(), ref.lego_surfaces_[3].x());
-  EXPECT_FLOAT_EQ(c->lego_corners_[2].z(), 1.0f);
-  ASSERT_EQ(c->lego_outliers_.size(), 4u);
-  EXPECT_FLOAT_EQ(c->lego_outliers_[1].y(), 6.0f);
+  ASSERT_EQ(c->dense_surfaces_.size(), ref.dense_surfaces_.size());
+  EXPECT_FLOAT_EQ(c->dense_surfaces_[3].x(), ref.dense_surfaces_[3].x());
+  EXPECT_FLOAT_EQ(c->dense_corners_[2].z(), 1.0f);
+  ASSERT_EQ(c->dense_outliers_.size(), 4u);
+  EXPECT_FLOAT_EQ(c->dense_outliers_[1].y(), 6.0f);
   ASSERT_EQ(c->planars_.size(), 4u);
   EXPECT_FLOAT_EQ(c->planars_[1].pos_.intensity_, 8.0f);
   EXPECT_EQ(c->planars_[1].which_plane_, 5);

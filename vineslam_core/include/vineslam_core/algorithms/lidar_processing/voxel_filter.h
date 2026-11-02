@@ -4,8 +4,7 @@
  *
  * The less-flat planars of a scan are dense near the robot and sparse far from it (the ring
  * spacing grows with the range). Keeping one point per voxel removes mostly the near points, so
- * the features are both fewer and spread over the ranges, as the LeGO-LOAM down-sampled surface
- * cloud.
+ * the features are both fewer and spread over the ranges.
  */
 
 #pragma once

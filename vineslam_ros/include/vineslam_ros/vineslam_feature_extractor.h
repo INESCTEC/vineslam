@@ -199,10 +199,10 @@ private:
   /// @brief Ground plane points publisher
   rclcpp::Publisher<sensor_msgs::msg::PointCloud2>::SharedPtr ground_plane_publisher_;
 
-  bool lego_sets_ = false;                                                                    ///< features.lego_sets: also publish LeGO-LOAM's less-sharp edges and outliers
+  bool dense_sets_ = false;                                                                   ///< features.dense_sets: also publish the dense sets (less-sharp edges, less flat with the ground, outliers)
   rclcpp::Publisher<sensor_msgs::msg::PointCloud2>::SharedPtr corners_less_sharp_publisher_;  ///< vineslam/features/corners_less_sharp
   rclcpp::Publisher<sensor_msgs::msg::PointCloud2>::SharedPtr outliers_publisher_;            ///< vineslam/features/outliers
-  rclcpp::Publisher<sensor_msgs::msg::PointCloud2>::SharedPtr less_flat_lego_publisher_;      ///< vineslam/features/less_flat_lego
+  rclcpp::Publisher<sensor_msgs::msg::PointCloud2>::SharedPtr less_flat_ground_publisher_;    ///< vineslam/features/less_flat_ground
 
   /// @brief Statistics publisher (JSON format)
   rclcpp::Publisher<std_msgs::msg::String>::SharedPtr stats_publisher_;

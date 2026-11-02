@@ -106,8 +106,7 @@ public:
 
   /**
    * @brief Loop closure: pose of keyframe `to` relative to keyframe `from` (T_from^-1 T_to)
-   * @param variance Variance of every component (rotation [rad^2] and translation [m^2]), as
-   *        LeGO-LOAM, which uses its ICP fitness score
+   * @param variance Variance of every component (rotation [rad^2] and translation [m^2])
    */
   void addLoop(size_t from, size_t to, const Pose& relative, double variance);
 

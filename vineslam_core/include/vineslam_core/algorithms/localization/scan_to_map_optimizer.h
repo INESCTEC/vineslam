@@ -1,22 +1,22 @@
 /**
  * @file scan_to_map_optimizer.h
- * @brief 6-DoF scan-to-map optimisation with the LeGO-LOAM formulation (v3 step S1)
+ * @brief 6-DoF scan-to-map optimisation (v3 step S1)
  *
- * The scan-to-map step of LeGO-LOAM's mapOptimization (T. Shan and B. Englot, IROS 2018; BSD-3
- * code), ported to Eigen with the same cost:
+ * Derived from the scan-to-map step of LeGO-LOAM's mapOptimization (T. Shan and B. Englot, IROS
+ * 2018; Copyright (c) 2018, Tixiao Shan, BSD-3-Clause), ported to Eigen with the same cost:
  *  - corners: the 5 nearest map corners, accepted if the 5th is within 1 m and their covariance has
  *    a dominant direction (largest eigenvalue > 3 x the second); point-to-line distance;
  *  - surfaces: the 5 nearest map surface points (5th within 1 m), plane fitted by least squares,
  *    rejected if any of the 5 is more than 0.2 m from it; point-to-plane distance;
  *  - weight s = 1 - 0.9 |d| (corners), s = 1 - 0.9 |d| / sqrt(|x|) (surfaces, |x| the distance of
- *    the transformed point to the map origin, as in LeGO-LOAM); used if s > 0.1, row and residual
+ *    the transformed point to the map origin); used if s > 0.1, row and residual
  *    both scaled by s;
  *  - Gauss-Newton over 6 DoF, correspondences searched again at every iteration, at most 10
  *    iterations, converged below 0.05 deg and 0.05 cm; degenerate directions (eigenvalues of J^T J
  *    below 100 at the first iteration, Zhang et al. ICRA 2016) kept at the initial guess.
  *
- * The pose is parameterised as R <- exp(w) R, t <- t + v instead of LeGO-LOAM's Euler angles in
- * the LOAM axes: same cost and minimum. Two details follow the validated reference implementation
+ * The pose is parameterised as R <- exp(w) R, t <- t + v instead of Euler angles in
+ * the original's axes: same cost and minimum. Two details follow the validated reference implementation
  * rather than the textbook method (results validated with them, see the v3 parity benchmarks): the
  * line direction is the first row of the eigenvector matrix instead of the eigenvector of the
  * largest eigenvalue, and the degeneracy test starts from the largest eigenvalue, which in
@@ -36,7 +36,7 @@
 namespace vineslam_core
 {
 
-/** @brief Configuration of ScanToMapOptimizer (LeGO-LOAM values) */
+/** @brief Configuration of ScanToMapOptimizer (validated values) */
 struct ScanToMapConfig
 {
   size_t neighbours_ = 5;               ///< Map points per correspondence
@@ -69,7 +69,7 @@ struct ScanToMapResult
 
 /**
  * @class ScanToMapOptimizer
- * @brief LeGO-LOAM scan-to-map Gauss-Newton (see the file comment)
+ * @brief Scan-to-map Gauss-Newton (see the file comment)
  */
 class ScanToMapOptimizer
 {
