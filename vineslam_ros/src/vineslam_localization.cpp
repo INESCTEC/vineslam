@@ -1,5 +1,7 @@
 #include <vineslam_ros/vineslam_localization.h>
 
+#include <vineslam_core/algorithms/mapping/node_keyframe_map.h>
+
 #include <sensor_msgs/point_cloud2_iterator.hpp>
 #include <tf2/exceptions.h>
 #include <tf2_geometry_msgs/tf2_geometry_msgs.hpp>
@@ -2581,6 +2583,22 @@ void VineSLAMLocalization::exportKeyframeMap()
   const std::string body_path = path + ".body";
   std::ofstream body(body_path);
   size_t count = 0;
+  // Keyframe map of every topological node for the localization: the points binned by the node
+  // they fall in at the final poses (not the node of the keyframe during the run: the poses moved,
+  // e.g. to ENU), voxel filtered per node as the local map
+  std::unordered_map<uint32_t, vineslam_core::NodeKeyframeMap> node_maps;
+  size_t outside = 0;
+  auto bin = [&](const Eigen::Vector3f& p, bool corner) {
+    uint32_t node = 0;
+    if (!map_ || !map_->nodeIndexAt(vineslam_core::Point(p.x(), p.y(), p.z()), node))
+    {
+      ++outside;
+      return;
+    }
+    auto& m = node_maps[node];
+    m.node_ = node;
+    (corner ? m.corners_ : m.surfaces_).push_back(p);
+  };
   for (const auto& kv : keyframe_clouds_->nodes())
   {
     std::vector<vineslam_core::KeyframeClouds> clouds;
@@ -2596,14 +2614,17 @@ void VineSLAMLocalization::exportKeyframeMap()
       for (const auto& p : c.dense_corners_)
       {
         corners.push_back(T * p);
+        bin(corners.back(), true);
       }
       for (const auto& p : c.dense_surfaces_)
       {
         surfaces.push_back(T * p);
+        bin(surfaces.back(), false);
       }
       for (const auto& p : c.dense_outliers_)
       {
         surfaces.push_back(T * p);
+        bin(surfaces.back(), false);
       }
     }
     std::vector<Eigen::Vector3f> points = vineslam_core::voxelCentroids(surfaces, scan_to_map_map_config_.surface_leaf_);
@@ -2623,6 +2644,39 @@ void VineSLAMLocalization::exportKeyframeMap()
   in.close();
   std::experimental::filesystem::remove(body_path);
   RCLCPP_INFO(this->get_logger(), "Keyframe map (%zu keyframes, %zu nodes) written to %s: %zu points", keyframes_.size(), keyframe_clouds_->nodes().size(), path.c_str(), count);
+
+  size_t node_points = 0;
+  for (auto& kv : node_maps)
+  {
+    auto& m = kv.second;
+    m.corners_ = vineslam_core::voxelCentroids(m.corners_, scan_to_map_map_config_.corner_leaf_);
+    m.surfaces_ = vineslam_core::voxelCentroids(m.surfaces_, scan_to_map_map_config_.surface_leaf_);
+    node_points += m.corners_.size() + m.surfaces_.size();
+    try
+    {
+      m.write(vineslam_core::NodeKeyframeMap::path(core_params_.grid_map_files_folder_, kv.first));
+    }
+    catch (const std::exception& e)
+    {
+      RCLCPP_ERROR(this->get_logger(), "Keyframe map of node %u not written: %s", kv.first, e.what());
+    }
+  }
+  RCLCPP_INFO(this->get_logger(), "Keyframe map per node for the localization: %zu nodes, %zu points (%zu points outside the topological map left out)", node_maps.size(), node_points, outside);
+  if (outside > 0)
+  {
+    RCLCPP_WARN(this->get_logger(), "%zu keyframe map points fall outside the topological map: enlarge topological_map.dimensions to keep them for the localization", outside);
+  }
+
+  // Keyframe poses (final, map frame) and the node each one falls in
+  std::ofstream poses(core_params_.topological_map_folder_ + "keyframes.txt");
+  poses << "# id stamp x y z roll pitch yaw node (map frame; node -1: outside the topological map)\n" << std::setprecision(10);
+  for (const auto& k : keyframes_.all())
+  {
+    const vineslam_core::Pose& p = k.map_pose_;
+    uint32_t node = 0;
+    const bool inside = map_ && map_->nodeIndexAt(vineslam_core::Point(p.x_, p.y_, p.z_), node);
+    poses << k.id_ << " " << k.stamp_ << " " << p.x_ << " " << p.y_ << " " << p.z_ << " " << p.R_ << " " << p.P_ << " " << p.Y_ << " " << (inside ? static_cast<int64_t>(node) : -1) << "\n";
+  }
 }
 
 void VineSLAMLocalization::runScanToMap(const rclcpp::Time& timestamp)

@@ -634,6 +634,23 @@ bool TopologicalMap::getNodeOrientation(const Point& point, float& angle)
   return true;
 }
 
+bool TopologicalMap::nodeIndexAt(const Point& point, uint32_t& index) const
+{
+  const int i_img = static_cast<int>((point.x_ - look_up_table_min_x_) / look_up_table_res_);
+  const int j_img = static_cast<int>((point.y_ - look_up_table_min_y_) / look_up_table_res_);
+  if (i_img < 0 || i_img >= look_up_table_img_.cols || j_img < 0 || j_img >= look_up_table_img_.rows)
+  {
+    return false;
+  }
+  const uint16_t node_number = look_up_table_img_.at<ushort>(j_img, i_img);
+  if (node_number == 0)
+  {
+    return false;
+  }
+  index = map_[graph_vertexes_[node_number - 1]].index_;
+  return true;
+}
+
 bool TopologicalMap::getNode(const Point& point, vertex_t& node)
 {
   // Get lookup table indexes

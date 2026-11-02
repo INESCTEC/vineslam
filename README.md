@@ -198,7 +198,9 @@ Before the first run, adapt to your robot:
 - **TF**: the LiDAR and IMU mounting are read from TF (`base_frame_id` -> `lidar_frame_id` / `imu_frame_id`).
 
 The map is written to the map folder when the launch is stopped (Ctrl-C; writing it can take up to a
-couple of minutes on large maps). `output_map/map_keyframes.ply` is the keyframe point cloud map.
+couple of minutes on large maps). `output_map/map_keyframes.ply` is the keyframe point cloud map (for
+viewing); `nodes/keyframe_map_<n>.bin` hold the same clouds per topological node, for the scan-to-map
+optimisation in localization, and `keyframes.txt` the final keyframe poses.
 RViz: `rviz2 -d $(ros2 pkg prefix vineslam_ros)/share/vineslam_ros/config/vineslam.rviz`.
 
 ### Localization only: localize in a map built before

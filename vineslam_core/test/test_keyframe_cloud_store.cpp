@@ -2,6 +2,7 @@
 
 #include <vineslam_core/algorithms/mapping/keyframe_cloud_store.h>
 #include <vineslam_core/algorithms/mapping/keyframe_local_map.h>
+#include <vineslam_core/algorithms/mapping/node_keyframe_map.h>
 
 #include <cstdlib>
 #include <filesystem>
@@ -106,6 +107,42 @@ TEST_F(KeyframeCloudStoreTest, CorruptFileIsRejected)
   EXPECT_FALSE(store.load(1));
   std::vector<KeyframeClouds> out;
   EXPECT_FALSE(KeyframeCloudStore::readFile(folder_ + "missing.bin", out));
+}
+
+TEST_F(KeyframeCloudStoreTest, NodeKeyframeMapRoundTripAndTruncatedFile)
+{
+  NodeKeyframeMap m;
+  m.node_ = 42;
+  for (int i = 0; i < 100; ++i)
+  {
+    m.corners_.emplace_back(0.1f * i, -2.5f, 1.25f);
+    m.surfaces_.emplace_back(-0.3f * i, 7.0f, -0.5f);
+    m.surfaces_.emplace_back(0.7f, 0.01f * i, 3.0f);
+  }
+  const std::string path = NodeKeyframeMap::path(folder_, m.node_);
+  EXPECT_EQ(path, folder_ + "keyframe_map_42.bin");
+  m.write(path);
+
+  NodeKeyframeMap r;
+  ASSERT_TRUE(r.read(path));
+  EXPECT_EQ(r.node_, 42u);
+  ASSERT_EQ(r.corners_.size(), m.corners_.size());
+  ASSERT_EQ(r.surfaces_.size(), m.surfaces_.size());
+  for (size_t i = 0; i < m.corners_.size(); ++i)
+  {
+    EXPECT_EQ(r.corners_[i], m.corners_[i]);
+  }
+  for (size_t i = 0; i < m.surfaces_.size(); ++i)
+  {
+    EXPECT_EQ(r.surfaces_[i], m.surfaces_[i]);
+  }
+
+  // Truncated, missing and foreign files are rejected
+  std::filesystem::resize_file(path, std::filesystem::file_size(path) - 5);
+  EXPECT_FALSE(NodeKeyframeMap().read(path));
+  EXPECT_FALSE(NodeKeyframeMap().read(folder_ + "missing.bin"));
+  KeyframeCloudStore::writeFile(folder_ + "other.bin", { clouds(1, 3) });
+  EXPECT_FALSE(NodeKeyframeMap().read(folder_ + "other.bin"));
 }
 
 TEST(KeyframeLocalMapSources, BuildsFromExternalKeyframes)

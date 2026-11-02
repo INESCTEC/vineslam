@@ -251,6 +251,12 @@ public:
   bool getNode(const Point& point, vertex_t& node);
 
   /**
+   * @brief Index of the node containing a point (look-up table), active or not
+   * @return false if the point is outside the topological map
+   */
+  bool nodeIndexAt(const Point& point, uint32_t& index) const;
+
+  /**
    * @brief Orientation of the frame of the node containing a map-frame point
    *
    * The frame used by the forEach*Near() visitors: a rotation about z by this angle (map to

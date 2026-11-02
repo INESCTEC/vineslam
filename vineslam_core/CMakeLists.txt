@@ -55,6 +55,7 @@ set(VINESLAM_CORE_SOURCES
   src/algorithms/mapping/kd_tree.cpp
   src/algorithms/mapping/keyframe_local_map.cpp
   src/algorithms/mapping/keyframe_cloud_store.cpp
+  src/algorithms/mapping/node_keyframe_map.cpp
   src/algorithms/mapping/icp.cpp
   src/algorithms/localization/scan_to_map_optimizer.cpp
   src/algorithms/localization/feature_scan_assembler.cpp
