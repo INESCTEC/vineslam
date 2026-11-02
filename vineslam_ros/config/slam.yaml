@@ -24,7 +24,7 @@ vineslam_feature_extractor:
     robot_dimensions.z: 1.0
 
     # ---- Features ----
-    features.lego_sets: true      # dense feature sets of the scan-to-map optimisation
+    features.dense_sets: true     # dense feature sets of the scan-to-map optimisation
 
 vineslam_localization:
   ros__parameters:
@@ -65,30 +65,20 @@ vineslam_localization:
 
     # ---- IMU ----
     imu.use_gyro: true                # yaw between updates from the gyroscope
-    imu.use_imu: false                # IMU pitch (accelerometer) in the particle weights (off)
-    imu.gyro_bias_estimation: true    # gyroscope bias learned while the robot is stopped
-    imu.gyro_bias_correction: true    # and removed from the motion-model yaw
+    imu.gyro_bias: true               # gyroscope bias learned while stopped, removed from attitude and yaw
 
     # ---- GNSS (optional) ----
+    # With the pose graph (SLAM) the GNSS enters the graph; otherwise it weights the particles
     gnss.use_gnss: false
     gnss.datum_latitude: 0.0          # map origin, when the GNSS is used
     gnss.datum_longitude: 0.0
     gnss.datum_altitude: 0.0
     gnss.use_heading: false           # dual-antenna heading on gps/heading
-    gnss.use_in_filter: false         # GNSS only initialises the filter and enters the pose graph
     gnss.init_heading_from_track: true
     gnss.init_track_distance: 3.0     # straight GNSS track that gives the initial yaw [m]
 
-    # ---- LiDAR measurement model ----
-    lidar.sync_features: true         # one complete scan per update
-    lidar.align_to_update_time: true  # scan moved to the update time with the odometry
-    lidar.planar_source: "less_flat"
-    lidar.measurement_model: "point_to_plane"
-
     # ---- Keyframes, scan-to-map, pose graph and loop closures ----
     mapping.keyframes.min_distance: 0.3
-    scan_to_map.mode: "apply"         # the particles follow the scan-to-map optimisation
     scan_to_map.publish_map: true     # keyframe maps on /vineslam/scan_to_map/* (RViz)
-    mapping.backend: "pose_graph"     # needs a build with GTSAM; "none" otherwise
-    mapping.backend.use_gnss: true    # GNSS factors in the graph (when gnss.use_gnss)
+    mapping.pose_graph.enabled: true  # keyframe pose graph and loop closures (needs a build with GTSAM)
     loop.enabled: true

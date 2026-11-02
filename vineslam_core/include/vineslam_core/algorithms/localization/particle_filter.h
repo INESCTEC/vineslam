@@ -9,7 +9,6 @@
 #include <vineslam_core/algorithms/localization/motion_models/odometry_motion_model_2d.h>
 #include <vineslam_core/algorithms/localization/motion_models/odometry_motion_model_3d.h>
 #include <vineslam_core/algorithms/localization/measurement_models/gnss_measurement_model.h>
-#include <vineslam_core/algorithms/localization/measurement_models/imu_measurement_model.h>
 #include <vineslam_core/algorithms/localization/resampling/low_variance_resampling.h>
 #include <vineslam_core/data_structures/geometry/pose.h>
 

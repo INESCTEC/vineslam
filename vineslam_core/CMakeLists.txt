@@ -47,7 +47,6 @@ set(VINESLAM_CORE_SOURCES
   src/algorithms/localization/motion_models/odometry_motion_model_3d.cpp
   src/algorithms/localization/measurement_models/measurement_model_base.cpp
   src/algorithms/localization/measurement_models/gnss_measurement_model.cpp
-  src/algorithms/localization/measurement_models/imu_measurement_model.cpp
   src/algorithms/localization/measurement_models/lidar_measurement_model.cpp
   src/algorithms/localization/measurement_models/correspondence_builder.cpp
   src/algorithms/localization/pose_refiner.cpp

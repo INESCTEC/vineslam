@@ -104,11 +104,11 @@ Below is a list of versions released for this project. Each version has a link t
 
 ### Optional: GTSAM (SLAM pose graph and loop closures)
 - **GTSAM** (iSAM2) builds the keyframe pose graph and the loop closures of the SLAM mode
-  (`mapping.backend: "pose_graph"`, `loop.enabled`). Tested with GTSAM 4.3.0 built from source
+  (`mapping.pose_graph.enabled`, `loop.enabled`). Tested with GTSAM 4.3.0 built from source
   (installed in `/usr/local`, with TBB).
 - Without GTSAM VineSLAM still builds (CMake prints `vineslam_backend: GTSAM not found`): the
   localization-only mode is unaffected, and SLAM runs without pose graph or loop closures (set
-  `mapping.backend: "none"`). Robots that only localize can build without it
+  `mapping.pose_graph.enabled: false`). Robots that only localize can build without it
   (`-DVINESLAM_WITH_GTSAM=OFF`).
 
 ### Installation

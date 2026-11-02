@@ -19,39 +19,20 @@ namespace vineslam_core
 {
 
 /**
- * @brief How the LiDAR features weight the particles
- */
-enum class LiDARLikelihood
-{
-  V2,              ///< Per-particle nearest map point, sum of Gaussians (v2 behaviour)
-  POINT_TO_PLANE,  ///< Shared plane/line correspondences (F1.2), robust Cauchy cost, tempered (Fase 1, F1.3)
-};
-
-/**
  * @struct LiDARMeasurementModelConfig
  * @brief Configuration parameters for LiDAR measurement model
  */
 struct LiDARMeasurementModelConfig
 {
-  // Feature matching parameters
-  float sigma_corner_matching_ = 0.1f;        ///< Standard deviation for corner matching
-  float sigma_planar_matching_ = 0.1f;        ///< Standard deviation for planar matching
-  float sigma_ground_plane_matching_ = 0.1f;  ///< Standard deviation for ground points matching
-  float simple_weight_factor_ = 20.0f;        ///< Factor for simple weight calculation
-  float max_correspondence_dist_ = 0.5f;      ///< Maximum distance for feature correspondence
-  int search_radius_cells_ = 0;               ///< Map cells searched around each feature: 0 = its own cell only (v2), 1 = 3x3x3 neighbourhood
+  // Point-to-plane likelihood (Fase 1 F1.3): shared plane/line correspondences, robust Cauchy cost, tempered
+  RobustCostConfig robust_cost_;      ///< Noise, kernel and corner use
+  float effective_features_ = 10.0f;  ///< Tempering: the matched features count as this many independent ones
 
-  // Likelihood selection
-  LiDARLikelihood likelihood_ = LiDARLikelihood::V2;  ///< V2 keeps the parameters above; POINT_TO_PLANE uses the ones below
-  RobustCostConfig robust_cost_;                      ///< POINT_TO_PLANE: noise, kernel and corner use
-  float effective_features_ = 10.0f;                  ///< POINT_TO_PLANE: tempering, the matched features count as this many independent ones
-
-  // Plane/line correspondences built once per update at the mean predicted pose (POINT_TO_PLANE, Fase 1 F1.2)
+  // Plane/line correspondences built once per update at the mean predicted pose (Fase 1 F1.2)
   CorrespondenceBuilderConfig correspondences_;  ///< Neighbourhood and primitive fit parameters
 
   // Computation settings
   bool use_lidar_ = true;               ///< Enable LiDAR usage
-  bool use_simple_weights_ = false;     ///< Use simple weight calculation (binary matching)
   bool use_corners_ = use_lidar_;       ///< Enable corner feature matching
   bool use_planars_ = use_lidar_;       ///< Enable planar feature matching
   bool use_ground_plane_ = use_lidar_;  ///< Enable ground plane feature matching
@@ -167,45 +148,6 @@ public:
 
 private:
   // ========================================================================
-  // CPU Implementation Methods
-  // ========================================================================
-
-  /**
-   * @brief Calculate corner-based weight for a single particle (simple version)
-   * @param particle Particle to evaluate
-   * @param weight Output weight
-   */
-  void calculateCornerWeightSimple(const Particle& particle, float& weight);
-
-  /**
-   * @brief Calculate planar-based weight for a single particle (simple version)
-   * @param particle Particle to evaluate
-   * @param weight Output weight
-   */
-  void calculatePlanarWeightSimple(const Particle& particle, float& weight);
-
-  /**
-   * @brief Calculate corner-based weight with distance-based matching
-   * @param particle Particle to evaluate
-   * @param weight Output weight
-   */
-  void calculateCornerWeightDistance(const Particle& particle, float& weight);
-
-  /**
-   * @brief Calculate planar-based weight with distance-based matching
-   * @param particle Particle to evaluate
-   * @param weight Output weight
-   */
-  void calculatePlanarWeightDistance(const Particle& particle, float& weight);
-
-  /**
-   * @brief Calculate ground-plane-based weight with (... TODO documentate)
-   * @param particle Particle to evaluate
-   * @param weight Output weight
-   */
-  void calculateGroundPointsWeight(const Particle& particle, float& weight);
-
-  // ========================================================================
   // Member Variables
   // ========================================================================
 
@@ -217,11 +159,6 @@ private:
   std::vector<Planar> current_planars_;       ///< Current planar features
   std::vector<Point> current_ground_points_;  ///< Current ground plane features
   bool has_features_;                         ///< Flag indicating if features are available
-
-  // Computed normalizers (for non-simple weight calculation)
-  float normalizer_corner_;        ///< Normalizer for corner weights
-  float normalizer_planar_;        ///< Normalizer for planar weights
-  float normalizer_ground_plane_;  ///< Normalizer for ground plane weights
 
   size_t measurement_count_ = 0;  ///> Measurement counter
 

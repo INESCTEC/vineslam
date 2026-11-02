@@ -110,7 +110,6 @@ public:
     };
     std::vector<FeatureLink> links = {
       { extractor->corners_publisher_, localization->corners_subscriber_, &VineSLAMLocalization::cornersCallback },
-      { extractor->planars_publisher_, localization->planars_subscriber_, &VineSLAMLocalization::planarsCallback },
       { extractor->planars_less_flat_publisher_, localization->planars_less_flat_subscriber_, &VineSLAMLocalization::planarsLessFlatCallback },
       { extractor->ground_plane_publisher_, localization->ground_plane_subscriber_, &VineSLAMLocalization::groundPlaneCallback },
       { extractor->less_flat_lego_publisher_, localization->less_flat_lego_subscriber_, &VineSLAMLocalization::lessFlatLegoCallback },

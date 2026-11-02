@@ -180,7 +180,6 @@ protected:
   LiDARMeasurementModelConfig p2pConfig() const
   {
     LiDARMeasurementModelConfig config;
-    config.likelihood_ = LiDARLikelihood::POINT_TO_PLANE;
     config.use_corners_ = false;
     return config;
   }

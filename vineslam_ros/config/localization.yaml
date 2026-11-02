@@ -62,20 +62,12 @@ vineslam_localization:
 
     # ---- IMU ----
     imu.use_gyro: true
-    imu.use_imu: false
-    imu.gyro_bias_estimation: true
-    imu.gyro_bias_correction: true
+    imu.gyro_bias: true               # gyroscope bias learned while stopped, removed from attitude and yaw
 
     # ---- GNSS (optional) ----
+    # With the pose graph (SLAM) the GNSS enters the graph; otherwise it weights the particles
     gnss.use_gnss: false
     gnss.datum_latitude: 0.0          # as the map was built
     gnss.datum_longitude: 0.0
     gnss.datum_altitude: 0.0
     gnss.use_heading: false
-    gnss.use_in_filter: false
-
-    # ---- LiDAR measurement model (as the map was built) ----
-    lidar.sync_features: true
-    lidar.align_to_update_time: true
-    lidar.planar_source: "less_flat"
-    lidar.measurement_model: "point_to_plane"

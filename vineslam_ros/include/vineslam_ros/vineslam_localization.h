@@ -55,7 +55,6 @@
 #include <vineslam_core/algorithms/localization/attitude_estimator.h>
 #include <vineslam_core/algorithms/localization/particle_filter.h>
 #include <vineslam_core/algorithms/localization/measurement_models/gnss_measurement_model.h>
-#include <vineslam_core/algorithms/localization/measurement_models/imu_measurement_model.h>
 #include <vineslam_core/algorithms/localization/measurement_models/lidar_measurement_model.h>
 #include <vineslam_core/algorithms/localization/map_interface.h>
 #include <vineslam_core/algorithms/localization/pose_refiner.h>
@@ -177,7 +176,7 @@ private:
   VineSLAMLocalizationConfig config_;                        ///< Node configuration parameters
   vineslam_core::ParticleFilterConfig pf_config_;            ///< Particle filter configuration
   vineslam_core::GNSSMeasurementConfig gnss_config_;         ///< GNSS measurement model configuration
-  vineslam_core::IMUMeasurementConfig imu_config_;           ///< IMU measurement model configuration
+  bool use_gyro_ = true;                                     ///< imu.use_gyro: yaw between updates from the gyroscope
   vineslam_core::LiDARMeasurementModelConfig lidar_config_;  ///< LiDAR measurement model configuration
   vineslam_core::FeatureMapperConfig mapper_config_;         ///< Feature Mapper configuration
 
@@ -187,15 +186,9 @@ private:
 
   std::unique_ptr<vineslam_core::ParticleFilter> particle_filter_;     ///< Main particle filter instance
   std::shared_ptr<vineslam_core::GNSSMeasurementModel> gnss_model_;    ///< GNSS measurement model
-  std::shared_ptr<vineslam_core::IMUMeasurementModel> imu_model_;      ///< IMU measurement model
   std::shared_ptr<vineslam_core::LiDARMeasurementModel> lidar_model_;  ///< LiDAR measurement model
 
-  /** @brief scan_to_map.mode: LeGO-LOAM scan-to-map optimisation against the latest keyframes (v3 S1) */
-  enum class ScanToMapMode
-  {
-    OFF,    ///< Not run (v2)
-    APPLY,  ///< Run after every LiDAR update from the dominant particle cluster; the particles are moved rigidly to the optimised pose (v3 S3)
-  };
+  /** @brief Scan-to-map optimisation against the latest keyframes, with mapping (v3 S1/S3) */
   static constexpr double SCAN_TO_MAP_MAX_CORRECTION_XY = 0.5;        ///< Larger corrections are rejected [m]
   static constexpr double SCAN_TO_MAP_MAX_CORRECTION_ANGLE = 0.0524;  ///< Larger roll / pitch / yaw corrections are rejected [rad]
   size_t scan_to_map_applied_ = 0, scan_to_map_rejected_ = 0;
@@ -226,11 +219,9 @@ private:
   float loop_last_fitness_ = 0.0f;
   std::deque<std::pair<size_t, size_t>> loop_rejected_pairs_;  ///< Latest rejected attempts (for RViz)
   float last_active_rebuild_ms_ = 0.0f;                        ///< mapping.rebuild_on_export: rebuild the topological map from the keyframes at their final poses
-  bool backend_use_gnss_ = true;                               ///< mapping.backend.use_gnss: GNSS factors in the pose graph
 
   /** @brief Tries a loop closure between the newest keyframe and an old one nearby; adds the factor if accepted */
   bool tryLoopClosure(const rclcpp::Time& timestamp);
-  ScanToMapMode scan_to_map_mode_ = ScanToMapMode::OFF;
   std::vector<vineslam_core::Corner> latest_less_sharp_;  ///< LeGO-LOAM sets of the latest scan
   std::vector<vineslam_core::Planar> latest_lego_less_flat_;
   std::vector<vineslam_core::Point> latest_outliers_;
@@ -361,7 +352,6 @@ private:
   // ============================================================================
 
   rclcpp::Subscription<sensor_msgs::msg::PointCloud2>::SharedPtr corners_subscriber_;            ///< Corner features subscriber
-  rclcpp::Subscription<sensor_msgs::msg::PointCloud2>::SharedPtr planars_subscriber_;            ///< Planar features subscriber
   rclcpp::Subscription<sensor_msgs::msg::PointCloud2>::SharedPtr planars_less_flat_subscriber_;  ///< Less flat planar features subscriber
   rclcpp::Subscription<sensor_msgs::msg::PointCloud2>::SharedPtr ground_plane_subscriber_;       ///< Ground plane subscriber
   rclcpp::Subscription<sensor_msgs::msg::Imu>::SharedPtr imu_subscriber_;                        ///< IMU data subscriber
@@ -409,7 +399,6 @@ private:
   bool initialized_ = false;                ///< Whether particle filter has been initialized
   bool init_odom_ = true;                   ///< Whether waiting for first odometry message
   bool map_is_empty_ = true;                ///< Whether waiting for first lidar message to initialize the map
-  bool has_new_imu_data_ = false;           ///< Flag indicating new IMU data available
   bool has_new_gnss_data_ = false;          ///< Flag indicating new GNSS data available
   bool has_new_gnss_heading_data_ = false;  ///< Flag indicating new GNSS heading available
   bool has_new_lidar_features_ = false;     ///< Flag indicating new LiDAR features available
@@ -459,20 +448,12 @@ private:
   std::vector<vineslam_core::Corner> latest_corners_;            ///< Latest corner features from LiDAR
   std::vector<vineslam_core::Planar> latest_planars_;            ///< Latest planar features from LiDAR
   std::vector<vineslam_core::Planar> latest_planars_less_flat_;  ///< Latest less-flat planar features
-  /** @brief Which planar features the filter and the map use (lidar.planar_source) */
-  enum class PlanarSource
-  {
-    FLAT,       ///< The flat planars of the extractor (v2)
-    LESS_FLAT,  ///< The less-flat planars after a voxel filter (LeGO-LOAM-like, features at all ranges)
-  } planar_source_ = PlanarSource::FLAT;
-  static constexpr double PLANAR_VOXEL_SIZE = 0.2;  ///< Voxel of the less-flat planars [m]
-  size_t planars_input_ = 0;                        ///< Less-flat planars of the last scan before the voxel filter
-  size_t planars_kept_ = 0;                         ///< ... and after it
-  vineslam_core::SemiPlane latest_ground_plane_;    ///< Latest ground plane from LiDAR
+  static constexpr double PLANAR_VOXEL_SIZE = 0.2;               ///< Voxel of the less-flat planars [m]
+  size_t planars_input_ = 0;                                     ///< Less-flat planars of the last scan before the voxel filter
+  size_t planars_kept_ = 0;                                      ///< ... and after it
+  vineslam_core::SemiPlane latest_ground_plane_;                 ///< Latest ground plane from LiDAR
 
   // LiDAR scan synchronisation (lidar.sync_features / lidar.align_to_update_time)
-  bool sync_features_ = false;                          ///< Use only complete scans (all feature topics with the same stamp), each once
-  bool align_to_update_time_ = false;                   ///< Move the scan to the robot frame at the odometry (update) time
   vineslam_core::FeatureScanAssembler scan_assembler_;  ///< Groups the feature topics by stamp
   vineslam_core::MotionBuffer motion_buffer_{ 2.0 };    ///< Dead-reckoning history (odometry + gyro yaw) for the alignment
   double dr_x_ = 0.0, dr_y_ = 0.0, dr_yaw_ = 0.0;       ///< Dead-reckoning pose fed to motion_buffer_
@@ -672,16 +653,6 @@ private:
    * @param msg PointCloud2 message containing corner feature points
    */
   void cornersCallback(const sensor_msgs::msg::PointCloud2::SharedPtr msg);
-
-  /**
-   * @brief Planar features callback
-   *
-   * Receives planar (flat surface) features from LiDAR.
-   * Currently stores for future use; geometric matching not yet implemented.
-   *
-   * @param msg PointCloud2 message containing planar feature points
-   */
-  void planarsCallback(const sensor_msgs::msg::PointCloud2::SharedPtr msg);
 
   /**
    * @brief Less-flat planar features callback

@@ -72,9 +72,14 @@ void VineSLAMFeatureExtractor::loadParameters()
   this->get_parameter("robot_dimensions.z", core_params_.robot_dim_z_);
 
   // LeGO-LOAM feature sets for the scan-to-map step (v3 S4): less-sharp edges and outlier cloud
-  this->declare_parameter("features.lego_sets", lego_sets_);
-  this->get_parameter("features.lego_sets", lego_sets_);
-  RCLCPP_INFO(this->get_logger(), "features.lego_sets: %s", lego_sets_ ? "true (also publishing vineslam/features/corners_less_sharp, outliers and less_flat_lego; LeGO-LOAM ground mask)" : "false");
+  // Dense feature sets of the scan-to-map optimisation (less-sharp edges, less flat with the ground, outliers)
+  this->declare_parameter("features.dense_sets", lego_sets_);
+  this->get_parameter("features.dense_sets", lego_sets_);
+  if (this->get_node_parameters_interface()->get_parameter_overrides().count("features.lego_sets") > 0)
+  {
+    RCLCPP_WARN(this->get_logger(), "Parameter features.lego_sets was renamed features.dense_sets: the value given is ignored");
+  }
+  RCLCPP_INFO(this->get_logger(), "features.dense_sets: %s", lego_sets_ ? "true (also publishing vineslam/features/corners_less_sharp, outliers and less_flat_lego; LeGO-LOAM ground mask)" : "false");
 
   // Ring of each point: from the elevation (v2) or from the cloud, with the geometry measured
   this->declare_parameter("lidar.ring_source", ring_source_param_);

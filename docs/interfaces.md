@@ -29,9 +29,9 @@ Processes raw LiDAR point clouds and extracts geometric features.
 | `/vineslam/features/corners` | [sensor_msgs/PointCloud2](https://docs.ros2.org/humble/api/sensor_msgs/msg/PointCloud2.html) | Sharp corner features |
 | `/vineslam/features/planars` | [sensor_msgs/PointCloud2](https://docs.ros2.org/humble/api/sensor_msgs/msg/PointCloud2.html) | Flat planar features |
 | `/vineslam/features/planars_less_flat` | [sensor_msgs/PointCloud2](https://docs.ros2.org/humble/api/sensor_msgs/msg/PointCloud2.html) | Less flat planar features |
-| `/vineslam/features/corners_less_sharp` | [sensor_msgs/PointCloud2](https://docs.ros2.org/humble/api/sensor_msgs/msg/PointCloud2.html) | Only with `features.lego_sets`: LeGO-LOAM less-sharp edges (base frame) |
-| `/vineslam/features/outliers` | [sensor_msgs/PointCloud2](https://docs.ros2.org/humble/api/sensor_msgs/msg/PointCloud2.html) | Only with `features.lego_sets`: LeGO-LOAM outlier cloud (x, y, z; base frame) |
-| `/vineslam/features/less_flat_lego` | [sensor_msgs/PointCloud2](https://docs.ros2.org/humble/api/sensor_msgs/msg/PointCloud2.html) | Only with `features.lego_sets`: LeGO-LOAM less flat, ground included (base frame) |
+| `/vineslam/features/corners_less_sharp` | [sensor_msgs/PointCloud2](https://docs.ros2.org/humble/api/sensor_msgs/msg/PointCloud2.html) | Only with `features.dense_sets`: LeGO-LOAM less-sharp edges (base frame) |
+| `/vineslam/features/outliers` | [sensor_msgs/PointCloud2](https://docs.ros2.org/humble/api/sensor_msgs/msg/PointCloud2.html) | Only with `features.dense_sets`: LeGO-LOAM outlier cloud (x, y, z; base frame) |
+| `/vineslam/features/less_flat_lego` | [sensor_msgs/PointCloud2](https://docs.ros2.org/humble/api/sensor_msgs/msg/PointCloud2.html) | Only with `features.dense_sets`: LeGO-LOAM less flat, ground included (base frame) |
 | `/vineslam/features/ground_plane` | [sensor_msgs/PointCloud2](https://docs.ros2.org/humble/api/sensor_msgs/msg/PointCloud2.html) | Ground plane points |
 | `/vineslam/features/stats` | [std_msgs/String](https://docs.ros2.org/humble/api/std_msgs/msg/String.html) | Feature extraction statistics (JSON); `deskew` reports the motion sources and point-time source used for the scan, or `disabled` |
 
@@ -49,7 +49,7 @@ Processes raw LiDAR point clouds and extracts geometric features.
 | `robot_dimensions.x` | double | `1.0` | Robot dimension in x (meters) |
 | `robot_dimensions.y` | double | `1.0` | Robot dimension in y (meters) |
 | `robot_dimensions.z` | double | `1.0` | Robot dimension in z (meters) |
-| `features.lego_sets` | bool | `false` | Feature extractor (v3 S4): also extract and publish LeGO-LOAM's sets on `vineslam/features/corners_less_sharp` (20 edges per sub-region, including the corners), `vineslam/features/outliers` (points of the rejected segments above the ground rows, every 5th column) and `vineslam/features/less_flat_lego` (less flat with the ground, LeGO-LOAM ground mask: every pair of ground rows within 10°). The less-sharp edges are marked as corners, so the planars change slightly; `planars_less_flat` then leaves the ground-mask points out |
+| `features.dense_sets` | bool | `false` | Feature extractor (v3 S4; `true` in `config/slam.yaml`, needed by the scan-to-map optimisation): also extract and publish the dense sets on `vineslam/features/corners_less_sharp` (20 edges per sub-region, including the corners), `vineslam/features/outliers` (points of the rejected segments above the ground rows, every 5th column) and `vineslam/features/less_flat_lego` (less flat with the ground, LeGO-LOAM ground mask: every pair of ground rows within 10°). The less-sharp edges are marked as corners, so the planars change slightly; `planars_less_flat` then leaves the ground-mask points out |
 | `lidar.ring_source` | string | `"elevation"` | Ring (image row) of each point: `"elevation"` (v2: from the point elevation with the fixed per-`lidar_type` parameters), `"field"` (the cloud's `ring` field), `"organized"` (organized cloud; the memory layout, ring-fastest or ring-slowest, is detected from the first cloud) or `"auto"` (field, else organized, else elevation). With field/organized the ring elevations are measured on the first 5 scans, rows are ordered by them and the ground candidate rows and vertical spacing come from them (logged at start-up); unavailable sources fall back to elevation with an error |
 | `lidar.ground_max_elevation` | double | `-2.0` | With a measured ring geometry: rings below this elevation are ground candidates [deg] (−2° reproduces the 7 ground rings of the VLP-16) |
 | `lidar.deskew` | bool | `false` | Compensate the robot motion during each scan. Uses whatever is available and recent (bias-corrected gyro, odometry yaw rate without IMU, odometry linear velocity); with none the scan is used as received and a throttled warning is logged |
@@ -136,12 +136,12 @@ Multi-sensor particle filter localization with topological mapping.
 | `/vineslam/localization/current_state` | [std_msgs/String](https://docs.ros2.org/humble/api/std_msgs/msg/String.html) | Current localization state |
 | `/vineslam/localization/correspondences` | [visualization_msgs/MarkerArray](https://docs.ros2.org/humble/api/visualization_msgs/msg/MarkerArray.html) | Feature correspondences visualization |
 | `/vineslam/keyframes` | [geometry_msgs/PoseArray](https://docs.ros2.org/humble/api/geometry_msgs/msg/PoseArray.html) | Only with `mapping.enable_mapping`: poses of all keyframes, republished when one is created (transient local) |
-| `/vineslam/scan_to_map/pose` | [geometry_msgs/PoseStamped](https://docs.ros2.org/humble/api/geometry_msgs/msg/PoseStamped.html) | Only with `scan_to_map.mode` `apply`: pose optimised by the scan-to-map step from the dominant particle cluster, before it is applied to the particles |
+| `/vineslam/scan_to_map/pose` | [geometry_msgs/PoseStamped](https://docs.ros2.org/humble/api/geometry_msgs/msg/PoseStamped.html) | Only with mapping: pose optimised by the scan-to-map step from the dominant particle cluster, before it is applied to the particles |
 | `/vineslam/scan_to_map/map` | [sensor_msgs/PointCloud2](https://docs.ros2.org/humble/api/sensor_msgs/msg/PointCloud2.html) | Only with `scan_to_map.publish_map`: the optimiser's local map (transient local) |
 | `/vineslam/scan_to_map/map_global` | [sensor_msgs/PointCloud2](https://docs.ros2.org/humble/api/sensor_msgs/msg/PointCloud2.html) | Only with `scan_to_map.publish_map`: the whole map of the keyframe clouds at their current (pose graph) poses, voxel 0.4 m, republished after every loop closure and every 30 keyframes (node files read one at a time; transient local) |
-| `/vineslam/graph/markers` | [visualization_msgs/MarkerArray](https://docs.ros2.org/humble/api/visualization_msgs/msg/MarkerArray.html) | Only with `mapping.backend` `pose_graph`: graph nodes (coloured by the correction to the PF pose), PF edges, corrections, GNSS fixes, links and 2σ discs, loop closures (`loops` green, latest rejected attempts `loops_rejected` red) (transient local) |
-| `/vineslam/graph/path` | [nav_msgs/Path](https://docs.ros2.org/humble/api/nav_msgs/msg/Path.html) | Only with `mapping.backend` `pose_graph`: optimised keyframe poses (transient local) |
-| `/vineslam/graph/pf_path` | [nav_msgs/Path](https://docs.ros2.org/humble/api/nav_msgs/msg/Path.html) | Only with `mapping.backend` `pose_graph`: PF keyframe poses (transient local) |
+| `/vineslam/graph/markers` | [visualization_msgs/MarkerArray](https://docs.ros2.org/humble/api/visualization_msgs/msg/MarkerArray.html) | Only with `mapping.pose_graph.enabled`: graph nodes (coloured by the correction to the PF pose), PF edges, corrections, GNSS fixes, links and 2σ discs, loop closures (`loops` green, latest rejected attempts `loops_rejected` red) (transient local) |
+| `/vineslam/graph/path` | [nav_msgs/Path](https://docs.ros2.org/humble/api/nav_msgs/msg/Path.html) | Only with `mapping.pose_graph.enabled`: optimised keyframe poses (transient local) |
+| `/vineslam/graph/pf_path` | [nav_msgs/Path](https://docs.ros2.org/humble/api/nav_msgs/msg/Path.html) | Only with `mapping.pose_graph.enabled`: PF keyframe poses (transient local) |
 
 **Mapping Outputs:**
 | Topic | Message Type | Description |
@@ -185,7 +185,6 @@ Algorithm constants that were parameters before the v3 cleanup (correspondence f
 | `random_seed` | int | `0` | Seed of every random generator of the particle filter (initialisation, motion models, resampling; each gets `random_seed + k`); `0` = a random seed per run (non-deterministic, as before). With a fixed seed a replay of the same input gives the same output (`scripts/benchmark/golden_replay.sh`) |
 | `min_translation_update` | double | `0.1` | Minimum translation to trigger a filter update (m) |
 | `min_rotation_update` | double | `0.05` | Minimum rotation to trigger a filter update (rad) |
-| `scan_to_map.mode` | string | `"off"` | v3 S1, requires `mapping.enable_mapping` and `lidar.sync_features`: `"off"` (v2) or `"apply"` (v3 S3): after every LiDAR update, the scan-to-map optimisation (`ScanToMapOptimizer`: 6 DoF, 5-NN point-to-line / point-to-plane, Gauss-Newton) of the scan against the latest keyframes, from the dominant particle cluster; the particles are then moved rigidly, spread preserved, to the optimised pose before the mapping and the keyframes. Reported under `scan_to_map` in `/vineslam/localization/stats` (counters `applied` / `rejected`) and on `/vineslam/scan_to_map/pose` |
 | `scan_to_map.publish_map` | bool | `false` | Publish the optimiser's local map on `/vineslam/scan_to_map/map` (at most every 2 s, when rebuilt) and the whole keyframe map at the current poses on `/vineslam/scan_to_map/map_global` (after loop closures and every 30 keyframes; `global_map_ms` in the stats) |
 
 ### Motion Model (2D)
@@ -212,7 +211,6 @@ Algorithm constants that were parameters before the v3 cleanup (correspondence f
 | `gnss.heading_offset` | double | `0.0` | GPS heading offset due to antenna mounting scheme (degrees) |
 | `gnss.use_gnss` | bool | `true` | Enable GPS position measurements |
 | `gnss.use_heading` | bool | `true` | Enable GPS heading measurements |
-| `gnss.use_in_filter` | bool | `true` | GNSS measurement model in the particle weights; `false`: the GNSS only initialises the filter (and feeds the pose graph) |
 | `gnss.init_heading_from_track` | bool | `false` | Initial yaw from the GNSS track over a straight stretch instead of the heading topic (for receivers without a usable heading). Straightness from the fixes, forward/reversing from the odometry translation |
 | `gnss.init_track_distance` | double | `3.0` | Length of the straight stretch for the track heading [m] |
 | `gnss.init_track_max_deviation` | double | `0.1` | Maximum distance of the stretch's fixes to its chord [m]; otherwise a new stretch starts |
@@ -221,19 +219,11 @@ Algorithm constants that were parameters before the v3 cleanup (correspondence f
 | Parameter | Type | Default | Description |
 |-----------|------|---------|-------------|
 | `imu.use_gyro` | bool | `true` | Enable gyroscope constraint in the motion model |
-| `imu.use_imu` | bool | `true` | Enable IMU orientation (pitch) measurements |
-| `imu.offset_pitch` | double | `0.0` | Static offset applied to the pitch component of the IMU observation |
-| `imu.gyro_bias_estimation` | bool | `false` | Learn the gyroscope bias while the wheel odometry reports the robot stopped (\|v\|, \|ω\| < 0.01) and remove it in the attitude estimator. Without it a bias b causes a steady roll/pitch error ≈ b · 1.5 s (the attitude time constant) |
-| `imu.gyro_bias_correction` | bool | `false` | Use the yaw rate rotated to `base_frame_id` with the IMU TF and with the learned bias removed in the motion model, instead of the raw (NED→ENU swapped) gyro z. Requires `imu.gyro_bias_estimation` |
+| `imu.gyro_bias` | bool | `false` | Learn the gyroscope bias while the wheel odometry reports the robot stopped (\|v\|, \|ω\| < 0.01) and remove it from the attitude estimator and from the motion-model yaw. Without it a bias b causes a steady roll/pitch error ≈ b · 1.5 s (the attitude time constant) |
 
 ### LiDAR Configuration
 | Parameter | Type | Default | Description |
 |-----------|------|---------|-------------|
-| `lidar.sync_features` | bool | `false` | Use only complete scans (corners, planars and ground with the same stamp), each in one update and mapped once with the pose of that update; `false` keeps the latest message of each feature topic (v2). Counters under `lidar_sync` in `/vineslam/localization/stats` |
-| `lidar.align_to_update_time` | bool | `false` | Requires `lidar.sync_features`: move each scan from its stamp to the robot frame at the update (odometry) time with the dead-reckoning motion in between (odometry, gyro yaw; roll/pitch/z changes neglected). Scans newer than the odometry wait for the next update; scans outside the 2 s history are used as they are, with a warning |
-| `lidar.planar_source` | string | `"flat"` | Planar features of the filter, the map and the keyframes: `"flat"` (the extractor's flat planars, v2) or `"less_flat"` (the less-flat planars after a voxel filter, LeGO-LOAM-like: features at all ranges instead of mostly within 3 m). Counts under `planars` in `/vineslam/localization/stats` |
-| `lidar.search_radius_cells` | int | `0` | Map cells searched around each feature for its correspondence: `0` = only its own cell (v2 behaviour), `1` = 3×3×3 neighbourhood. `1` is ~7× slower with the current nearest-neighbour model and does not run in real time on greenhouse dataset |
-| `lidar.measurement_model` | string | `"v2"` | LiDAR likelihood: `"v2"` (per-particle nearest map point, sum of Gaussians) or `"point_to_plane"` (Fase 1 F1.3: shared plane correspondences, Cauchy kernel, tempered). Unknown values fall back to `"v2"` with an error |
 
 ### Localization
 | Parameter | Type | Default | Description |
@@ -245,13 +235,12 @@ Algorithm constants that were parameters before the v3 cleanup (correspondence f
 |-----------|------|---------|-------------|
 | `mapping.enable_mapping` | bool | `false` | Enable **map building**, or perform **Localization-only** with a previously built map. With mapping, keyframes are created every `mapping.keyframes.min_distance` and only their scans enter the map |
 | `mapping.keyframes.min_distance` | double | `1.0` | Translation since the last keyframe that creates a new one [m] (rotation alone does not create one) |
-| `mapping.backend` | string | `"none"` | Keyframe pose graph (Fase 2 F2.2; requires `mapping.enable_mapping` and a build with GTSAM, see `VINESLAM_WITH_GTSAM`): `"none"` (v2) or `"pose_graph"` (Fase 2 F2.3a: iSAM2 graph with PF edges, gravity factors from the PF roll/pitch at each keyframe, GNSS factors and loop closures, published on `/vineslam/graph/*`; at every keyframe the particles are moved rigidly by the graph correction, at most 0.2 m / 0.0175 rad per keyframe). `graph` object in `/vineslam/localization/stats`. After a loop that moves the robot > 0.1 m the topological nodes around it are rebuilt from the keyframes, and at shutdown the whole map is rebuilt from the keyframes at their final poses (the run's map kept as `map_vineslam_before_rebuild.ply`) |
-| `mapping.backend.gnss_sigma_z` | double | `0.1` | GNSS factor vertical sigma [m] (set it large when the receiver gives no altitude) |
-| `mapping.backend.gnss_sigma_xy_min` | double | `0.0` | Floor of the horizontal sigma of the GNSS factors [m] (consecutive fixes have correlated errors) |
-| `mapping.backend.gnss_min_status` | int | `0` | Minimum `NavSatStatus.status` for a GNSS factor |
-| `mapping.backend.gnss_lever_arm` | double[3] | `[0, 0, 0]` | Antenna position in the robot frame [m] |
-| `mapping.backend.use_gnss` | bool | `true` | GNSS factors in the pose graph; `false` for a LiDAR-only graph (odometry, attitude and loop factors), as LeGO-LOAM |
-| `loop.enabled` | bool | `false` | v3 S7, requires `mapping.backend` `pose_graph` and `scan_to_map`: at every keyframe the closest keyframe within 7 m and 30 s older is a loop candidate; the newest keyframe's scan is registered against the candidate ± 25 keyframes (corners and surfaces, no outliers; point-to-point ICP as LeGO-LOAM) and a loop factor (sigmas 0.02 rad / 0.1 m) is added if the fitness is ≤ 0.3 m² and the correction is plausible (≤ 0.5 m + 2 % of the path since the candidate, against neighbouring rows); at most one attempt per second. With `pose_graph` the particles then take the whole correction at once. `loops` under `graph` in `/vineslam/localization/stats`; `loops` / `loops_rejected` in `/vineslam/graph/markers` |
+| `mapping.pose_graph.enabled` | bool | `true` | With `mapping.enable_mapping` and a build with GTSAM (`VINESLAM_WITH_GTSAM`): keyframe pose graph (iSAM2) with PF edges, gravity factors from the PF roll/pitch at each keyframe, GNSS factors (with `gnss.use_gnss`; the GNSS then does not weight the particles) and loop closures, published on `/vineslam/graph/*`; at every keyframe the particles are moved rigidly by the graph correction, at most 0.2 m / 0.0175 rad per keyframe. `graph` object in `/vineslam/localization/stats`. After a loop that moves the robot > 0.1 m the topological nodes around it are rebuilt from the keyframes, and at shutdown the whole map is rebuilt from the keyframes at their final poses (the run's map kept as `map_vineslam_before_rebuild.ply`) |
+| `mapping.pose_graph.gnss_sigma_z` | double | `0.1` | GNSS factor vertical sigma [m] (set it large when the receiver gives no altitude) |
+| `mapping.pose_graph.gnss_sigma_xy_min` | double | `0.0` | Floor of the horizontal sigma of the GNSS factors [m] (consecutive fixes have correlated errors) |
+| `mapping.pose_graph.gnss_min_status` | int | `0` | Minimum `NavSatStatus.status` for a GNSS factor |
+| `mapping.pose_graph.gnss_lever_arm` | double[3] | `[0, 0, 0]` | Antenna position in the robot frame [m] |
+| `loop.enabled` | bool | `false` | v3 S7, requires `mapping.pose_graph.enabled`: at every keyframe the closest keyframe within 7 m and 30 s older is a loop candidate; the newest keyframe's scan is registered against the candidate ± 25 keyframes (corners and surfaces, no outliers; point-to-point ICP as LeGO-LOAM) and a loop factor (sigmas 0.02 rad / 0.1 m) is added if the fitness is ≤ 0.3 m² and the correction is plausible (≤ 0.5 m + 2 % of the path since the candidate, against neighbouring rows); at most one attempt per second. With `pose_graph` the particles then take the whole correction at once. `loops` under `graph` in `/vineslam/localization/stats`; `loops` / `loops_rejected` in `/vineslam/graph/markers` |
 | `topological_map.folder` | string | `""` | Directory for map storage — must be set explicitly (no in-code default) |
 | `topological_map.dimensions.x` | double | `50.0` | Map size in x (meters) |
 | `topological_map.dimensions.y` | double | `50.0` | Map size in y (meters) |
