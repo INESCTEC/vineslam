@@ -19,7 +19,7 @@ bool TopologicalMapParser::parseFile(TopologicalMap* topological_map)
 
   // Declare necessary variables
   Node v;
-  uint32_t v1, v2;
+  uint32_t v1 = 0, v2 = 0;
   std::vector<Node> vertexes;
   std::multimap<uint32_t, uint32_t> edges;
   bool readingdata = true;
@@ -41,7 +41,7 @@ bool TopologicalMapParser::parseFile(TopologicalMap* topological_map)
       case 0:  // new vertex
         if (tag == openTag(s_map_file_))
         {
-          0;  // nothing to save here
+          // nothing to save here
         }
         else if (tag == openTag(s_vertex_))
         {
@@ -83,71 +83,71 @@ bool TopologicalMapParser::parseFile(TopologicalMap* topological_map)
         }
         else if (tag == openTag(s_radius_))
         {
-          0;  // nothing to save here
+          // nothing to save here
         }
         else if (tag == openTag(s_x1_))
         {
-          0;  // nothing to save here
+          // nothing to save here
         }
         else if (tag == openTag(s_y1_))
         {
-          0;  // nothing to save here
+          // nothing to save here
         }
         else if (tag == openTag(s_x2_))
         {
-          0;  // nothing to save here
+          // nothing to save here
         }
         else if (tag == openTag(s_y2_))
         {
-          0;  // nothing to save here
+          // nothing to save here
         }
         else if (tag == openTag(s_lat_1_))
         {
-          0;  // nothing to save here
+          // nothing to save here
         }
         else if (tag == openTag(s_lon_1_))
         {
-          0;  // nothing to save here
+          // nothing to save here
         }
         else if (tag == openTag(s_lat_2_))
         {
-          0;  // nothing to save here
+          // nothing to save here
         }
         else if (tag == openTag(s_lon_2_))
         {
-          0;  // nothing to save here
+          // nothing to save here
         }
         else if (tag == openTag(s_rotated_x1_))
         {
-          0;  // nothing to save here
+          // nothing to save here
         }
         else if (tag == openTag(s_rotated_y1_))
         {
-          0;  // nothing to save here
+          // nothing to save here
         }
         else if (tag == openTag(s_rotated_x2_))
         {
-          0;  // nothing to save here
+          // nothing to save here
         }
         else if (tag == openTag(s_rotated_y2_))
         {
-          0;  // nothing to save here
+          // nothing to save here
         }
         else if (tag == openTag(s_rotated_x3_))
         {
-          0;  // nothing to save here
+          // nothing to save here
         }
         else if (tag == openTag(s_rotated_y3_))
         {
-          0;  // nothing to save here
+          // nothing to save here
         }
         else if (tag == openTag(s_rotated_x4_))
         {
-          0;  // nothing to save here
+          // nothing to save here
         }
         else if (tag == openTag(s_rotated_y4_))
         {
-          0;  // nothing to save here
+          // nothing to save here
         }
         else if (tag == openTag(s_rotated_lat_1_))
         {
