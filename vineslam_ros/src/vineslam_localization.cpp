@@ -855,15 +855,29 @@ void VineSLAMLocalization::saveMapFiles()
   // ----------------------------------------------------
   // ------ Export point cloud map to ply
   // ----------------------------------------------------
+  // Every saved node, from its file (those already in memory were just written): loaded only for the
+  // export and released after it, so that no node is left in memory outside the allocated ones
   auto cloud = pcl::PointCloud<pcl::PointXYZ>::Ptr(new pcl::PointCloud<pcl::PointXYZ>);
+  const std::vector<vineslam_core::vertex_t> active = map_->active_nodes_vertexes_;
+  std::vector<vineslam_core::vertex_t> loaded_for_export;
+  map_->active_nodes_vertexes_.clear();
   for (const auto& node : map_->saved_nodes_)
   {
     map_->map_[node].has_file_ = true;
-    map_->allocateNodeMapFromFile(node);
+    if (map_->map_[node].grid_map_ == nullptr)
+    {
+      if (!map_->allocateNodeMapFromFile(node))
+      {
+        continue;
+      }
+      loaded_for_export.push_back(node);
+    }
     map_->active_nodes_vertexes_.push_back(node);
   }
 
   std::vector<vineslam_core::Planar> all_planars = map_->getPlanars();
+  map_->deallocateNodes(loaded_for_export, false);
+  map_->active_nodes_vertexes_ = active;
   for (const auto& p : all_planars)
   {
     pcl::PointXYZ pt;
@@ -2493,9 +2507,19 @@ void VineSLAMLocalization::rebuildTopologicalMapFromKeyframes()
   // The map as built during the run, kept for comparison
   saveMapFiles();
   std::experimental::filesystem::rename(core_params_.topological_map_folder_ + "/output_map/map_vineslam.ply", core_params_.topological_map_folder_ + "/output_map/map_vineslam_before_rebuild.ply");
-  // Discard the node contents written during the run (memory and files)
-  map_->deallocateNodes(map_->allocated_nodes_vertexes_, false);
+  // Discard the node contents written during the run (memory and files): every node in memory, not
+  // only the allocated ones (saveMapFiles() loads the saved nodes back to export the PLY)
+  std::vector<vineslam_core::vertex_t> in_memory;
+  for (const auto& v : map_->graph_vertexes_)
+  {
+    if (map_->map_[v].grid_map_ != nullptr)
+    {
+      in_memory.push_back(v);
+    }
+  }
+  map_->deallocateNodes(in_memory, false);
   map_->allocated_nodes_vertexes_.clear();
+  map_->active_nodes_vertexes_.clear();
   for (const auto& v : map_->graph_vertexes_)
   {
     if (map_->map_[v].has_file_)
