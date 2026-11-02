@@ -45,7 +45,6 @@ bool FeatureExtractor::extractFeatures(const std::vector<SegmentedPoint>& segmen
     return false;
   }
 
-  size_t cloud_size = segmented_points.size();
   int vertical_scans = static_cast<int>(cloud_info.start_col_idx_.size());
 
   // Initialize data structures (exactly like original)

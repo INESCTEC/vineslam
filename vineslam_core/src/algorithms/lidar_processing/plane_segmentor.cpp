@@ -87,7 +87,7 @@ bool PlaneSegmentor::extractVerticalPlanes(const std::vector<SegmentedPoint>& se
 
   // Cluster points for plane extraction
   std::vector<Plane> clustered_planes;
-  clusterPointsForPlaneExtraction(non_ground_points, ground_plane, clustered_planes);
+  clusterPointsForPlaneExtraction(non_ground_points, clustered_planes);
 
   // Fit planes using RANSAC
   std::vector<Plane> fitted_planes;
@@ -320,7 +320,7 @@ void PlaneSegmentor::createSegmentedPointCloud(const RangeImage& range_image, co
   cloud_info.is_ground_.resize(seg_cloud_size);
 }
 
-void PlaneSegmentor::clusterPointsForPlaneExtraction(const std::vector<Point>& points, const SemiPlane& ground_plane, std::vector<Plane>& clustered_planes)
+void PlaneSegmentor::clusterPointsForPlaneExtraction(const std::vector<Point>& points, std::vector<Plane>& clustered_planes)
 {
   if (points.empty())
     return;

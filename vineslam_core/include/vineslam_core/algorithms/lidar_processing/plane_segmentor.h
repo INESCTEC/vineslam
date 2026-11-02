@@ -283,10 +283,9 @@ private:
   /**
    * @brief Cluster non-ground points for vertical plane extraction
    * @param points Input point cloud
-   * @param ground_plane Reference ground plane
    * @param clustered_planes Output clustered point sets
    */
-  void clusterPointsForPlaneExtraction(const std::vector<Point>& points, const SemiPlane& ground_plane, std::vector<Plane>& clustered_planes);
+  void clusterPointsForPlaneExtraction(const std::vector<Point>& points, std::vector<Plane>& clustered_planes);
 
   /**
    * @brief Fit planes to point clusters using RANSAC
