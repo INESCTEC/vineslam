@@ -740,7 +740,14 @@ void VineSLAMLocalization::createTopologicalMap()
       v.rectangle_[2].lon_ = square_lon3;
       v.rectangle_[3].lat_ = square_lat4;
       v.rectangle_[3].lon_ = square_lon4;
-      v.rectangle_orientation_ = 0.;
+      // Rotation of the UTM square in the map (ENU of the datum) frame, the meridian convergence
+      // (~1 deg in Portugal, more far from the zone's central meridian): the nodes are taken as
+      // axis-aligned squares rotated by it, so that they tile the map without gaps (with 0, strips of
+      // ~17 cm per 10 m between nodes belonged to no node). Edge 1 -> 2: decreasing northing
+      double n1, e1, d1, n2, e2, d2;
+      geodetic_converter_->geodetic2ned(square_lat1, square_lon1, 0., n1, e1, d1);
+      geodetic_converter_->geodetic2ned(square_lat2, square_lon2, 0., n2, e2, d2);
+      v.rectangle_orientation_ = -std::remainder(std::atan2(n2 - n1, e2 - e1) + M_PI_2, 2. * M_PI);
 
       vertexes.push_back(v);
 

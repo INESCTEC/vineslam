@@ -115,7 +115,7 @@ protected:
    * origin, with the centres moved by up to `jitter` m from the square middles (as after the
    * geodetic conversion of corners and centres)
    */
-  void grid(int nx, int ny, float x0, float y0, float size, float angle, float jitter)
+  void grid(int nx, int ny, float x0, float y0, float size, float angle, float jitter, bool orientation_from_angle = true)
   {
     std::mt19937 rng(7);
     std::uniform_real_distribution<float> u(-jitter, jitter);
@@ -139,7 +139,7 @@ protected:
         const auto m = rot(a * size + size / 2, b * size + size / 2);
         v.center_.x_ = m.first + u(rng);
         v.center_.y_ = m.second + u(rng);
-        v.rectangle_orientation_ = -angle;  // init() adds heading + pi/2
+        v.rectangle_orientation_ = orientation_from_angle ? -angle : 0.0;  // init() adds heading + pi/2
         v.has_file_ = false;
         map_->graph_vertexes_.push_back(boost::add_vertex(v, map_->map_));
       }
@@ -183,6 +183,53 @@ TEST_F(LookUpTable, SmallSquaresAndAStripGrid)
 {
   grid(60, 2, -5.13f, 2.71f, 5.0f, -0.05f, 0.1f);
   expectSameAsReference();
+}
+
+/**
+ * Points well inside the rotated squares (0.3 m from their edges, more than a raster cell) must
+ * get the square containing them. With the squares' rotation stored as their orientation they do;
+ * with orientation 0 (the maps before the fix, built from UTM squares rotated by the meridian
+ * convergence) strips along the edges of one axis belong to no square. The outer ring of squares is
+ * left out: the table bounds come from two corners of each square, so with a rotation a sliver of
+ * the map's outer edge is outside the table (the map border, not between squares)
+ */
+size_t wrongNodes(TopologicalMap& map, int nx, int ny, float x0, float y0, float size, float angle)
+{
+  const float c = std::cos(angle), s = std::sin(angle);
+  size_t wrong = 0;
+  for (int a = 1; a < nx - 1; ++a)
+  {
+    for (int b = 1; b < ny - 1; ++b)
+    {
+      for (float u = 0.3f; u <= size - 0.3f; u += 0.2f)
+      {
+        for (float w = 0.3f; w <= size - 0.3f; w += 0.2f)
+        {
+          const float gx = a * size + u, gy = b * size + w;
+          uint32_t index = 0;
+          const bool found = map.nodeIndexAt(Point(x0 + c * gx - s * gy, y0 + s * gx + c * gy, 0.0f), index);
+          wrong += (!found || index != static_cast<uint32_t>(a * ny + b)) ? 1 : 0;
+        }
+      }
+    }
+  }
+  return wrong;
+}
+
+TEST_F(LookUpTable, RotatedSquaresTileTheMapWithTheirOrientation)
+{
+  const float angle = 0.035f;  // 2 deg: meridian convergence ~150 km from a zone's central meridian
+  grid(8, 8, 12.4f, -33.7f, 10.0f, angle, 0.0f);
+  map_->init(0.0, nullptr, false);
+  EXPECT_EQ(wrongNodes(*map_, 8, 8, 12.4f, -33.7f, 10.0f, angle), 0u);
+}
+
+TEST_F(LookUpTable, RotatedSquaresWithoutTheirOrientationLeaveGaps)
+{
+  const float angle = 0.035f;
+  grid(8, 8, 12.4f, -33.7f, 10.0f, angle, 0.0f, false);
+  map_->init(0.0, nullptr, false);
+  EXPECT_GT(wrongNodes(*map_, 8, 8, 12.4f, -33.7f, 10.0f, angle), 0u) << "the gaps of the maps built before the fix";
 }
 
 }  // namespace
