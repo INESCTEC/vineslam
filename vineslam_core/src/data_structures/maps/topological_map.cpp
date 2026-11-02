@@ -1,5 +1,8 @@
 #include <vineslam_core/data_structures/maps/topological_map.h>
 
+#include <algorithm>
+#include <cmath>
+
 namespace vineslam_core
 {
 TopologicalMap::TopologicalMap(const Parameters& params) : params_(params)
@@ -100,10 +103,44 @@ void TopologicalMap::init(const double& heading, LocalizationMappingInterface* l
     int size_x = std::abs(look_up_table_max_x_ - look_up_table_min_x_) / look_up_table_res_, size_y = std::abs(look_up_table_max_y_ - look_up_table_min_y_) / look_up_table_res_;
     look_up_table_img_ = cv::Mat::ones(cv::Size(size_x, size_y), CV_16UC1);
 
-    // Fill look-up table
+    // Fill look-up table: for every point of the 0.25 m raster, the node containing it whose centre
+    // is closest (lowest index on ties). Only the nodes that can contain the point are tested: each
+    // node is registered in the buckets (LOOK_UP_TABLE_BUCKET m squares) touched by a circle that
+    // contains it for sure (the rotation keeps distances: a point inside the node is within
+    // |rectangle middle - centre| + half diagonal of the centre, plus a margin for the rounding),
+    // in index order. Same points, same tests, same order as testing every node: same table.
+    constexpr float LOOK_UP_TABLE_BUCKET = 10.0f;
+    constexpr float LOOK_UP_TABLE_MARGIN = 0.5f;
+    const int buckets_x = std::max(1, static_cast<int>(std::floor((look_up_table_max_x_ - look_up_table_min_x_) / LOOK_UP_TABLE_BUCKET)) + 1);
+    const int buckets_y = std::max(1, static_cast<int>(std::floor((look_up_table_max_y_ - look_up_table_min_y_) / LOOK_UP_TABLE_BUCKET)) + 1);
+    auto bucket_x = [&](float x) { return std::min(buckets_x - 1, std::max(0, static_cast<int>(std::floor((x - look_up_table_min_x_) / LOOK_UP_TABLE_BUCKET)))); };
+    auto bucket_y = [&](float y) { return std::min(buckets_y - 1, std::max(0, static_cast<int>(std::floor((y - look_up_table_min_y_) / LOOK_UP_TABLE_BUCKET)))); };
+    std::vector<std::vector<size_t>> candidates(static_cast<size_t>(buckets_x) * static_cast<size_t>(buckets_y));
+    for (size_t k = 0; k < graph_vertexes_.size(); k++)
+    {
+      const Node& n = map_[graph_vertexes_[k]];
+      if (n.aligned_rectangle_.size() != 4)
+      {
+        continue;  // never selected
+      }
+      const double mid_x = (n.aligned_rectangle_[0].x_ + n.aligned_rectangle_[2].x_) / 2.;
+      const double mid_y = (n.aligned_rectangle_[0].y_ + n.aligned_rectangle_[2].y_) / 2.;
+      const double half_x = std::fabs(n.aligned_rectangle_[0].x_ - n.aligned_rectangle_[2].x_) / 2.;
+      const double half_y = std::fabs(n.aligned_rectangle_[0].y_ - n.aligned_rectangle_[2].y_) / 2.;
+      const float radius = static_cast<float>(std::hypot(mid_x - n.center_.x_, mid_y - n.center_.y_) + std::hypot(half_x, half_y)) + LOOK_UP_TABLE_MARGIN;
+      for (int bx = bucket_x(n.center_.x_ - radius); bx <= bucket_x(n.center_.x_ + radius); ++bx)
+      {
+        for (int by = bucket_y(n.center_.y_ - radius); by <= bucket_y(n.center_.y_ + radius); ++by)
+        {
+          candidates[static_cast<size_t>(bx) * static_cast<size_t>(buckets_y) + static_cast<size_t>(by)].push_back(k);
+        }
+      }
+    }
+
     float i = static_cast<float>(look_up_table_min_x_), j = static_cast<float>(look_up_table_min_y_);
     while (i < look_up_table_max_x_)
     {
+      const size_t column = static_cast<size_t>(bucket_x(i)) * static_cast<size_t>(buckets_y);
       while (j < look_up_table_max_y_)
       {
         // Init vars
@@ -112,8 +149,8 @@ void TopologicalMap::init(const double& heading, LocalizationMappingInterface* l
         bool found_solution = false;
         Point point(i, j, 0);
 
-        // Go through every active vertex
-        for (size_t k = 0; k < graph_vertexes_.size(); k++)
+        // Go through the vertexes that can contain the point
+        for (size_t k : candidates[column + static_cast<size_t>(bucket_y(j))])
         {
           // Compute distance from the point to the center of the vertex
           Point center = Point(map_[graph_vertexes_[k]].center_.x_, map_[graph_vertexes_[k]].center_.y_, 0.);
@@ -122,16 +159,9 @@ void TopologicalMap::init(const double& heading, LocalizationMappingInterface* l
           // Find the closest node
           if (dist < min_dist)
           {
-            if (map_[graph_vertexes_[k]].aligned_rectangle_.size() != 4)
-            {
-              continue;
-            }
-
             // Check if the point lies inside the rotated rectangle
             Point aligned_point;
             alignPoint(point, center, map_[graph_vertexes_[k]].rectangle_orientation_, aligned_point);
-            // float dist_x = std::fabs(aligned_point.x_ - center.x_);
-            // float dist_y = std::fabs(aligned_point.y_ - center.y_);
             float dist_x = std::fabs(aligned_point.x_ - ((map_[graph_vertexes_[k]].aligned_rectangle_[0].x_ + map_[graph_vertexes_[k]].aligned_rectangle_[2].x_) / 2.));
             float dist_y = std::fabs(aligned_point.y_ - ((map_[graph_vertexes_[k]].aligned_rectangle_[0].y_ + map_[graph_vertexes_[k]].aligned_rectangle_[2].y_) / 2.));
             float size_x = std::fabs(map_[graph_vertexes_[k]].aligned_rectangle_[0].x_ - map_[graph_vertexes_[k]].aligned_rectangle_[2].x_);
