@@ -63,6 +63,7 @@ routine `Updated README`/`Updated gitlab-ci` commits are omitted.
 - Launch files brought up to date with current node/parameter names.
 
 ### Fixed
+- Localization map loading (v3 localization, L0): the node corners' latitudes / longitudes are read as double (they were read as float: up to 21 cm north-south on the greenhouse dataset map, which shifted the look-up table against the node grids in localization only); a truncated `map.xml` is reported instead of blocking the node at start-up, and a missing or unreadable map is logged as an error (`test_topological_map_parser`).
 - Benchmark run scripts abort when the output already exists (`ros2 bag record` refused to overwrite and the analysis silently read the previous recording).
 - Particle transforms composed by the `2d`/`3d` motion models accumulated float products without re-orthonormalisation (the pose was then read from a non-orthonormal rotation); the transform is now rebuilt from the pose after every increment.
 - `random_seed: 0` (meant as "random") seeded the initial particle spread with the fixed seed 0; it now uses a random seed, like the motion models and resamplers already did.

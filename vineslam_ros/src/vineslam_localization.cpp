@@ -617,7 +617,10 @@ void VineSLAMLocalization::loadTopologicalMap()
     {
       // Load topological map
       vineslam_core::TopologicalMapParser topological_map_parser(core_params_);
-      topological_map_parser.parseFile(map_.get());
+      if (!topological_map_parser.parseFile(map_.get()))
+      {
+        throw std::runtime_error("cannot read the topological map " + core_params_.topological_map_input_file_ + " (missing or truncated)");
+      }
       map_->active_nodes_ref_.resize(map_->graph_vertexes_.size());
 
       // Allocate memory for the localization and mapping interface structure

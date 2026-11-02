@@ -28,9 +28,13 @@ bool TopologicalMapParser::parseFile(TopologicalMap* topological_map)
   // Parse loop
   while (readingdata)
   {
-    // Read entire line
+    // Read entire line; the file ends with the edges block: an earlier end means a truncated file
     std::string line;
-    std::getline(xmlfile, line);
+    if (!std::getline(xmlfile, line))
+    {
+      std::cout << "Topological map " << file_path_ << " ends before its edges block (truncated?)." << std::endl;
+      return false;
+    }
 
     // Extract tag
     std::string tag = getTag(line);
@@ -75,11 +79,11 @@ bool TopologicalMapParser::parseFile(TopologicalMap* topological_map)
         }
         else if (tag == openTag(s_lat_))
         {
-          v.center_.lat_ = getFloat(line);
+          v.center_.lat_ = getDouble(line);
         }
         else if (tag == openTag(s_lon_))
         {
-          v.center_.lon_ = getFloat(line);
+          v.center_.lon_ = getDouble(line);
         }
         else if (tag == openTag(s_radius_))
         {
@@ -151,35 +155,35 @@ bool TopologicalMapParser::parseFile(TopologicalMap* topological_map)
         }
         else if (tag == openTag(s_rotated_lat_1_))
         {
-          v.rectangle_[0].lat_ = getFloat(line);
+          v.rectangle_[0].lat_ = getDouble(line);
         }
         else if (tag == openTag(s_rotated_lon_1_))
         {
-          v.rectangle_[0].lon_ = getFloat(line);
+          v.rectangle_[0].lon_ = getDouble(line);
         }
         else if (tag == openTag(s_rotated_lat_2_))
         {
-          v.rectangle_[1].lat_ = getFloat(line);
+          v.rectangle_[1].lat_ = getDouble(line);
         }
         else if (tag == openTag(s_rotated_lon_2_))
         {
-          v.rectangle_[1].lon_ = getFloat(line);
+          v.rectangle_[1].lon_ = getDouble(line);
         }
         else if (tag == openTag(s_rotated_lat_3_))
         {
-          v.rectangle_[2].lat_ = getFloat(line);
+          v.rectangle_[2].lat_ = getDouble(line);
         }
         else if (tag == openTag(s_rotated_lon_3_))
         {
-          v.rectangle_[2].lon_ = getFloat(line);
+          v.rectangle_[2].lon_ = getDouble(line);
         }
         else if (tag == openTag(s_rotated_lat_4_))
         {
-          v.rectangle_[3].lat_ = getFloat(line);
+          v.rectangle_[3].lat_ = getDouble(line);
         }
         else if (tag == openTag(s_rotated_lon_4_))
         {
-          v.rectangle_[3].lon_ = getFloat(line);
+          v.rectangle_[3].lon_ = getDouble(line);
         }
         else if (tag == openTag(s_rotated_angle_))
         {
@@ -259,6 +263,16 @@ float TopologicalMapParser::getFloat(const std::string& line)
   std::string val_str = sub_str.substr(0, last_it);
 
   return std::stof(val_str);
+}
+
+double TopologicalMapParser::getDouble(const std::string& line)
+{
+  std::string sub_str = line.substr(line.find('>') + 1);
+  auto last_it = sub_str.find('<');
+
+  std::string val_str = sub_str.substr(0, last_it);
+
+  return std::stod(val_str);
 }
 
 int TopologicalMapParser::getInt(const std::string& line)
