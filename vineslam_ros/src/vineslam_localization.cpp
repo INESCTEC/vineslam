@@ -59,6 +59,7 @@ VineSLAMLocalization::VineSLAMLocalization(const rclcpp::NodeOptions& node_optio
   if (!config_.enable_mapping_)
   {
     initializeLocalizationOnlyMode();
+    publishPriorGlobalMap();
   }
 
   RCLCPP_INFO(this->get_logger(), "VineSLAM Localization Component initialized successfully");
@@ -2426,6 +2427,36 @@ void VineSLAMLocalization::publishGlobalMap(const rclcpp::Time& timestamp)
   publishCloud(scan_to_map_global_publisher_, map, timestamp);
   scan_to_map_last_global_publish_ = timestamp.seconds();
   scan_to_map_global_ms_ = std::chrono::duration<float, std::milli>(std::chrono::steady_clock::now() - t0).count();
+}
+
+void VineSLAMLocalization::publishPriorGlobalMap()
+{
+  // For viewing only (scan_to_map.publish_map, off on the robots): the keyframe maps of every node,
+  // read one at a time, published once (transient local: RViz gets it when it starts later)
+  if (!scan_to_map_global_publisher_ || !map_)
+  {
+    return;
+  }
+  const auto t0 = std::chrono::steady_clock::now();
+  std::vector<Eigen::Vector3f> points;
+  size_t nodes = 0;
+  for (const auto& v : map_->graph_vertexes_)
+  {
+    vineslam_core::NodeKeyframeMap m;
+    if (m.read(vineslam_core::NodeKeyframeMap::path(core_params_.grid_map_files_folder_, map_->map_[v].index_)))
+    {
+      points.insert(points.end(), m.surfaces_.begin(), m.surfaces_.end());
+      points.insert(points.end(), m.corners_.begin(), m.corners_.end());
+      ++nodes;
+    }
+  }
+  if (nodes == 0)
+  {
+    RCLCPP_WARN(this->get_logger(), "No keyframe map in %s: the map was built before v3 localization (no scan-to-map optimisation in it)", core_params_.grid_map_files_folder_.c_str());
+    return;
+  }
+  publishCloud(scan_to_map_global_publisher_, points, this->now());
+  RCLCPP_INFO(this->get_logger(), "Keyframe map of the whole map published on vineslam/scan_to_map/map_global: %zu nodes, %zu points (%.1f s)", nodes, points.size(), std::chrono::duration<double>(std::chrono::steady_clock::now() - t0).count());
 }
 
 void VineSLAMLocalization::updatePriorLocalMap()

@@ -241,6 +241,8 @@ private:
   bool prior_local_map_requested_ = false;                                                                 ///< A build was started at least once
   size_t prior_local_map_nodes_ = 0;                                                                       ///< Node keyframe maps in the last build
   float prior_local_map_build_ms_ = 0.0f;                                                                  ///< Duration of the last build
+  /** @brief Localization, with scan_to_map.publish_map: publishes the keyframe maps of the whole map once */
+  void publishPriorGlobalMap();
   /** @brief Starts a rebuild of prior_local_map_ when the resident node keyframe maps changed, takes a finished one */
   void updatePriorLocalMap();
   static constexpr float SCAN_TO_MAP_MIN_CLUSTER_MASS = 0.9f;  ///< Localization: dominant particle cluster weight fraction to optimise (unimodal filter)

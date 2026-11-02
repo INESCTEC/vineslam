@@ -37,6 +37,9 @@ vineslam_localization:
     # Initial pose: 0 = interactive marker in RViz, 1 = last pose of the previous run
     # (<folder>/vineslam_last_pose.txt), 2 = fixed pose (<folder>/vineslam_fixed_pose.txt)
     localization.initialization_type: 2
+    # Optimiser maps on /vineslam/scan_to_map/* for RViz (the map around the robot, and the whole
+    # map once at start-up): off on the robot, on in the bag launches (localize_in:=)
+    scan_to_map.publish_map: false
     topological_map.dimensions.x: 260.0          # as the map was built
     topological_map.dimensions.y: 260.0
     topological_map.dimensions.square_size: 10.0
