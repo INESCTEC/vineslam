@@ -1,0 +1,94 @@
+# VineSLAM SLAM: builds the map (topological map of features + keyframe map) while localizing.
+# Used by launch/slam.launch.py; the bag set-ups in config/rosbags/ are layered on top of it.
+#
+# Edit the frames and sensors for your robot; the algorithm settings below are the validated
+# v3 ones. Topics are remapped in the launch file, not here. Every parameter is described in
+# docs/interfaces.md.
+
+vineslam_feature_extractor:
+  ros__parameters:
+    # ---- Frames (the LiDAR mounting base -> lidar comes from TF) ----
+    world_frame_id: "map"
+    base_frame_id: "base_link"
+    lidar_frame_id: "velodyne"
+
+    # ---- LiDAR ----
+    lidar_type: "Velodyne"        # "Velodyne" or "Robosense"
+    # Ring of each point: "elevation" (from the point's elevation, uniform rings such as the
+    # VLP-16), "field" (the cloud's ring field), "organized" (row of an organized cloud) or "auto"
+    lidar.ring_source: "auto"
+    lidar.deskew: true            # motion compensation of the scan (needs a per-point time field)
+    # Points inside this box around base_frame_id are the robot itself and are discarded [m]
+    robot_dimensions.x: 1.0
+    robot_dimensions.y: 0.4
+    robot_dimensions.z: 1.0
+
+    # ---- Features ----
+    features.lego_sets: true      # dense feature sets of the scan-to-map optimisation
+
+vineslam_localization:
+  ros__parameters:
+    # ---- Frames ----
+    world_frame_id: "map"
+    base_frame_id: "base_link"
+    imu_frame_id: "imu_link"      # IMU mounting base -> imu from TF
+    gps_frame_id: "gps_link"
+
+    # ---- SLAM ----
+    mapping.enable_mapping: true
+    # topological_map.folder: output folder of the map, set in launch/slam.launch.py
+    topological_map.dimensions.x: 260.0          # extent of the map around the start [m]
+    topological_map.dimensions.y: 260.0
+    topological_map.dimensions.square_size: 10.0 # topological node size [m]
+    grid_map.origin.z: -2.5                      # vertical extent of the map [m]
+    grid_map.height: 40.0
+    grid_map.resolution: 0.25
+
+    # ---- Particle filter ----
+    num_particles: 150
+    min_translation_update: 0.01   # odometry motion that triggers an update [m]
+    min_rotation_update: 0.001     # [rad]
+
+    # ---- Motion model (wheel odometry + IMU) ----
+    # "2d_imu_attitude": roll/pitch from the IMU attitude estimator; "2d" for robots without IMU
+    motion_model.type: "2d_imu_attitude"
+    motion_model.sigma_xx: 0.2
+    motion_model.sigma_yy: 0.1
+    motion_model.sigma_zz: 0.05
+    motion_model.sigma_roll: 0.0001
+    motion_model.sigma_pitch: 0.015
+    motion_model.sigma_yaw_yaw: 0.015
+    motion_model.sigma_yaw_trans: 0.02
+    motion_model.sigma_yaw_per_m: 0.002
+    motion_model.sigma_attitude: 0.01
+    motion_model.sigma_z_per_m: 0.02
+
+    # ---- IMU ----
+    imu.use_gyro: true                # yaw between updates from the gyroscope
+    imu.use_imu: false                # IMU pitch (accelerometer) in the particle weights (off)
+    imu.gyro_bias_estimation: true    # gyroscope bias learned while the robot is stopped
+    imu.gyro_bias_correction: true    # and removed from the motion-model yaw
+
+    # ---- GNSS (optional) ----
+    gnss.use_gnss: false
+    gnss.datum_latitude: 0.0          # map origin, when the GNSS is used
+    gnss.datum_longitude: 0.0
+    gnss.datum_altitude: 0.0
+    gnss.use_heading: false           # dual-antenna heading on gps/heading
+    gnss.use_in_filter: false         # GNSS only initialises the filter and enters the pose graph
+    gnss.init_heading_from_track: true
+    gnss.init_track_distance: 3.0     # straight GNSS track that gives the initial yaw [m]
+
+    # ---- LiDAR measurement model ----
+    lidar.sync_features: true         # one complete scan per update
+    lidar.align_to_update_time: true  # scan moved to the update time with the odometry
+    lidar.planar_source: "less_flat"
+    lidar.measurement_model: "point_to_plane"
+
+    # ---- Keyframes, scan-to-map, pose graph and loop closures ----
+    mapping.keyframes.min_distance: 0.3
+    scan_to_map.mode: "apply"         # the particles follow the scan-to-map optimisation
+    scan_to_map.publish_map: true     # keyframe maps on /vineslam/scan_to_map/* (RViz)
+    mapping.backend: "pose_graph"     # needs a build with GTSAM; "none" otherwise
+    mapping.backend.use_gnss: true    # GNSS factors in the graph (when gnss.use_gnss)
+    loop.enabled: true

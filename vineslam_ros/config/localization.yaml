@@ -1,0 +1,81 @@
+# VineSLAM localization only: localizes in a map built before with SLAM (launch/slam.launch.py).
+# Used by launch/localization.launch.py.
+#
+# The LiDAR and particle filter settings must be those the map was built with (config/slam.yaml).
+# Topics are remapped in the launch file, not here. Every parameter is described in
+# docs/interfaces.md.
+
+vineslam_feature_extractor:
+  ros__parameters:
+    # ---- Frames (the LiDAR mounting base -> lidar comes from TF) ----
+    world_frame_id: "map"
+    base_frame_id: "base_link"
+    lidar_frame_id: "velodyne"
+
+    # ---- LiDAR ----
+    lidar_type: "Velodyne"        # "Velodyne" or "Robosense"
+    lidar.ring_source: "auto"     # "elevation", "field", "organized" or "auto"
+    lidar.deskew: true            # motion compensation of the scan (needs a per-point time field)
+    robot_dimensions.x: 1.0       # points of the robot itself, discarded [m]
+    robot_dimensions.y: 0.4
+    robot_dimensions.z: 1.0
+
+vineslam_localization:
+  ros__parameters:
+    # ---- Frames ----
+    world_frame_id: "map"
+    base_frame_id: "base_link"
+    imu_frame_id: "imu_link"      # IMU mounting base -> imu from TF
+    gps_frame_id: "gps_link"
+
+    # ---- Localization only ----
+    mapping.enable_mapping: false
+    # topological_map.folder: folder of the map to load, set in launch/localization.launch.py
+    # Initial pose: 0 = interactive marker in RViz, 1 = last pose of the previous run
+    # (<folder>/vineslam_last_pose.txt), 2 = fixed pose (<folder>/vineslam_fixed_pose.txt)
+    localization.initialization_type: 2
+    topological_map.dimensions.x: 260.0          # as the map was built
+    topological_map.dimensions.y: 260.0
+    topological_map.dimensions.square_size: 10.0
+    grid_map.origin.z: -2.5
+    grid_map.height: 40.0
+    grid_map.resolution: 0.25
+
+    # ---- Particle filter ----
+    num_particles: 150
+    min_translation_update: 0.01   # odometry motion that triggers an update [m]
+    min_rotation_update: 0.001     # [rad]
+
+    # ---- Motion model (wheel odometry + IMU) ----
+    # "2d_imu_attitude": roll/pitch from the IMU attitude estimator; "2d" for robots without IMU
+    motion_model.type: "2d_imu_attitude"
+    motion_model.sigma_xx: 0.2
+    motion_model.sigma_yy: 0.1
+    motion_model.sigma_zz: 0.05
+    motion_model.sigma_roll: 0.0001
+    motion_model.sigma_pitch: 0.015
+    motion_model.sigma_yaw_yaw: 0.015
+    motion_model.sigma_yaw_trans: 0.02
+    motion_model.sigma_yaw_per_m: 0.002
+    motion_model.sigma_attitude: 0.01
+    motion_model.sigma_z_per_m: 0.02
+
+    # ---- IMU ----
+    imu.use_gyro: true
+    imu.use_imu: false
+    imu.gyro_bias_estimation: true
+    imu.gyro_bias_correction: true
+
+    # ---- GNSS (optional) ----
+    gnss.use_gnss: false
+    gnss.datum_latitude: 0.0          # as the map was built
+    gnss.datum_longitude: 0.0
+    gnss.datum_altitude: 0.0
+    gnss.use_heading: false
+    gnss.use_in_filter: false
+
+    # ---- LiDAR measurement model (as the map was built) ----
+    lidar.sync_features: true
+    lidar.align_to_update_time: true
+    lidar.planar_source: "less_flat"
+    lidar.measurement_model: "point_to_plane"

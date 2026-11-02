@@ -264,108 +264,28 @@ Algorithm constants that were parameters before the v3 cleanup (correspondence f
 
 ## Usage Example
 
-### Launch File Configuration
-```python
-from launch import LaunchDescription
-from launch_ros.actions import Node
+### Launch and parameter files
 
-def generate_launch_description():
-    return LaunchDescription([
-        # Feature Extractor
-        Node(
-            package='vineslam_ros',
-            executable='vineslam_feature_extractor_node',
-            name='vineslam_feature_extractor',
-            output='screen',
-            parameters=[{
-                'lidar_type': 'Velodyne',
-                'world_frame_id': 'map',
-                'base_frame_id': 'base_link',
-                'lidar_frame_id': 'velodyne',
-                'robot_dimensions.x': 1.0,
-                'robot_dimensions.y': 1.0,
-                'robot_dimensions.z': 1.0,
-            }],
-            remappings=[
-                ('lidar_points', '/velodyne_points'),
-            ]
-        ),
-        
-        # Localization
-        Node(
-            package='vineslam_ros',
-            executable='vineslam_localization_node',
-            name='vineslam_localization',
-            output='screen',
-            parameters=[{
-                               # ROS-related
-                'use_sim_time': True,
+| Mode | Launch file | Parameter file |
+|---|---|---|
+| SLAM (build a map) | `vineslam_ros/launch/slam.launch.py` | `vineslam_ros/config/slam.yaml` |
+| Localization only (in a map built before) | `vineslam_ros/launch/localization.launch.py` | `vineslam_ros/config/localization.yaml` |
+| Validation datasets | `vineslam_ros/launch/rosbags/<bag>.launch.py` | `config/slam.yaml` + `vineslam_ros/config/rosbags/<bag>.yaml` (+ `config/rosbags/experiments/`) |
 
-                # Frame IDs
-                'world_frame_id': 'map_nn2',
-                'base_frame_id': 'base_link',
-                'imu_frame_id': 'imu_link',
-                'gps_frame_id': 'gps_link',
-                
-                # Particle Filter Configuration
-                'num_particles': 300,
-                'min_translation_update': 0.01,
-                'min_rotation_update': 0.001,
-                
-                # Motion Model Parameters
-                'motion_model.sigma_xx': 0.4,
-                'motion_model.sigma_yy': 0.4,
-                'motion_model.sigma_zz': 0.1,
-                'motion_model.sigma_yaw_yaw': 2.0,
-                'motion_model.sigma_yaw_trans': 0.5,
-                'motion_model.sigma_roll': 0.01,
-                'motion_model.sigma_pitch': 0.1,
-                
-                # GNSS Configuration
-                'gnss.datum_latitude': 41.166355599999996,
-                'gnss.datum_longitude': -7.5550602,
-                'gnss.datum_altitude': 233.504,
-                'gnss.heading_offset': 270.0,
-                'gnss.use_gnss': False,
-                'gnss.use_heading': False,
-
-                # Localization configuration
-                'localization.initialization_type': 2,
-                
-                # Mapping Configuration
-                'mapping.enable_mapping': True,
-                'topological_map.folder': "/path/to/dev/maps/robot-001/",
-                'topological_map.dimensions.x': 150.0,
-                'topological_map.dimensions.y': 150.0,
-                'topological_map.dimensions.square_size': 20.0,
-                'grid_map.origin.z': -0.5,
-                'grid_map.height': 25.0,
-                'grid_map.resolution': 0.25,
-                
-                # IMU Configuration
-                'imu.use_gyro': False,
-                'imu.use_imu': False, 
-            }],
-            remappings=[
-                ('odom', '/wheel_odometry'),
-                ('imu/data', '/imu/data'),
-                ('gps/fix', '/gps/fix'),
-                ('gps/heading', '/gps/heading'),
-            ]
-        ),
-    ])
-```
+The parameter files list the parameters normally adjusted for a robot, with comments; the tables
+above describe them all. The sensor topic remappings and the map folder (written by SLAM, loaded
+for localization) are at the top of each launch file.
 
 ### Running VineSLAM
 ```bash
-# Launch complete system (feature extractor + localization)
-# Note: run_vineslam.launch.py currently does NOT include lidar_odometry
-# (its IncludeLaunchDescription is commented out in the launch file)
-ros2 launch vineslam_ros run_vineslam.launch.py
+# SLAM
+ros2 launch vineslam_ros slam.launch.py
 
-# Or launch individual nodes
-ros2 run vineslam_ros vineslam_feature_extractor_node
-ros2 run vineslam_ros vineslam_localization_node
+# Localization only, in that map
+ros2 launch vineslam_ros localization.launch.py
+
+# A validation dataset (plays the bag, opens RViz)
+ros2 launch vineslam_ros the dataset set-up
 
 # Standalone LiDAR odometry (ICP-based, independent of localization)
 ros2 launch vineslam_ros run_lidar_odometry.launch.py
@@ -388,14 +308,14 @@ Add displays for:
 
 ## Topic Remapping
 
-All sensor topics can be remapped through launch files:
+The sensor topics are remapped in `slam.launch.py` / `localization.launch.py` (defaults below):
 ```python
 remappings=[
-    ('lidar_points', '/your_lidar_topic'),
-    ('odom', '/your_odom_topic'),
-    ('imu/data', '/your_imu_topic'),
-    ('gps/fix', '/your_gps_topic'),
-    ('gps/heading', '/your_gps_heading_topic'),
+    ('lidar_points', '/velodyne_points'),   # feature extractor
+    ('imu/data', '/imu/data'),
+    ('odom', '/odom'),
+    ('gps/fix', '/gps/fix'),                # localization, used if gnss.use_gnss
+    ('gps/heading', '/gps/heading'),        # localization, used if gnss.use_heading
 ]
 ```
 

@@ -100,7 +100,16 @@ Below is a list of versions released for this project. Each version has a link t
 - **PCL**: Point cloud processing and spatial queries
 
 ### ROS2 Packages
-- **ROS2 Humble**: Base distribution with `rclcpp`, `sensor_msgs`, `geometry_msgs`, `nav_msgs`, `visualization_msgs`, `tf2`, `tf2_ros`, `tf2_geometry_msgs`
+- **ROS2 Humble**: Base distribution with `rclcpp`, `sensor_msgs`, `geometry_msgs`, `nav_msgs`, `visualization_msgs`, `tf2`, `tf2_ros`, `tf2_geometry_msgs`, `rosbag2_cpp`
+
+### Optional: GTSAM (SLAM pose graph and loop closures)
+- **GTSAM** (iSAM2) builds the keyframe pose graph and the loop closures of the SLAM mode
+  (`mapping.backend: "pose_graph"`, `loop.enabled`). Tested with GTSAM 4.3.0 built from source
+  (installed in `/usr/local`, with TBB).
+- Without GTSAM VineSLAM still builds (CMake prints `vineslam_backend: GTSAM not found`): the
+  localization-only mode is unaffected, and SLAM runs without pose graph or loop closures (set
+  `mapping.backend: "none"`). Robots that only localize can build without it
+  (`-DVINESLAM_WITH_GTSAM=OFF`).
 
 ### Installation
 ```bash
@@ -115,7 +124,22 @@ sudo apt-get update && sudo apt-get install -y \
 # Additional ROS2 packages
 sudo apt-get install -y \
   ros-humble-tf2-ros \
-  ros-humble-tf2-geometry-msgs
+  ros-humble-tf2-geometry-msgs \
+  ros-humble-rosbag2-cpp
+
+# Or, from the workspace root, let rosdep install what the package.xml files declare
+rosdep install --from-paths src --ignore-src -r -y
+```
+
+GTSAM (optional, for SLAM; see above), built from source:
+```bash
+sudo apt-get install -y libtbb-dev cmake build-essential
+git clone https://github.com/borglab/gtsam.git && cd gtsam
+mkdir build && cd build
+cmake .. -DCMAKE_BUILD_TYPE=Release \
+  -DGTSAM_BUILD_TESTS=OFF -DGTSAM_BUILD_EXAMPLES_ALWAYS=OFF \
+  -DGTSAM_BUILD_WITH_MARCH_NATIVE=OFF
+make -j$(nproc) && sudo make install && sudo ldconfig
 ```
 
 ### Supported Sensors
@@ -135,11 +159,15 @@ Follow these steps to set up the project in your local environment.
     cd <path_to_ros2_ws>/src
     git clone https://gitlab.inesctec.pt/agrob/prototypes/vineslam -b master
     ```
-2. **Compile VineSLAM**:
+2. **Install the dependencies** (see [Dependencies](#dependencies); GTSAM only for the SLAM pose graph and loop closures).
+3. **Compile VineSLAM**:
     ```bash
     cd <path_to_ros2_ws>
     colcon build --cmake-args -DCMAKE_BUILD_TYPE=Release
+    source install/setup.bash
     ```
+   The `vineslam_core` build output says whether GTSAM was found (`vineslam_backend: GTSAM <version> found`).
+   Optionally run the unit tests: `colcon test --packages-select vineslam_core && colcon test-result --verbose`.
    
 
 ---
@@ -156,13 +184,51 @@ Configure your setup by:
 2. **Tuning parameters** for your robot and environment
 3. **Setting map datum** for GPS integration (if used)
 
-### Quick Start
+### SLAM: build a map
 ```bash
-# Launch feature extraction and localization
-# (note: this does NOT include the standalone LiDAR odometry node below)
-ros2 launch vineslam_ros run_vineslam.launch.py
+ros2 launch vineslam_ros slam.launch.py
+```
+Before the first run, adapt to your robot:
+- **Parameters**: [`vineslam_ros/config/slam.yaml`](./vineslam_ros/config/slam.yaml) holds every parameter
+  you normally adjust (frames, LiDAR type, robot box, motion model, IMU, GNSS datum, map size,
+  keyframes, scan-to-map, pose graph, loop closures), with comments.
+- **Topics and map folder**: the remappings (your LiDAR, IMU, odometry and GNSS topics) and the output
+  map folder (default `~/vineslam_maps/map/`) are at the top of
+  [`vineslam_ros/launch/slam.launch.py`](./vineslam_ros/launch/slam.launch.py).
+- **TF**: the LiDAR and IMU mounting are read from TF (`base_frame_id` -> `lidar_frame_id` / `imu_frame_id`).
 
-# Or launch individual nodes
+The map is written to the map folder when the launch is stopped (Ctrl-C; writing it can take up to a
+couple of minutes on large maps). `output_map/map_keyframes_lego.ply` is the keyframe point cloud map.
+RViz: `rviz2 -d $(ros2 pkg prefix vineslam_ros)/share/vineslam_ros/config/vineslam.rviz`.
+
+### Localization only: localize in a map built before
+```bash
+ros2 launch vineslam_ros localization.launch.py
+```
+Parameters in [`vineslam_ros/config/localization.yaml`](./vineslam_ros/config/localization.yaml) (same frames,
+sensors and LiDAR settings as the map was built with, plus the initial pose,
+`localization.initialization_type`: 0 interactive marker in RViz, 1 last pose of the previous run,
+2 fixed pose from a file in the map folder); remappings and map folder in
+[`vineslam_ros/launch/localization.launch.py`](./vineslam_ros/launch/localization.launch.py).
+
+### Running on recorded bags
+`vineslam_ros/launch/rosbags/` has one launch file per dataset used to develop and validate VineSLAM.
+Each one layers its own parameters (`vineslam_ros/config/rosbags/<bag>.yaml`) on top of `slam.yaml`,
+remaps the bag's topics, publishes the static transforms the bag lacks, plays the bag with `--clock`
+and opens RViz:
+```bash
+ros2 launch vineslam_ros the dataset set-up        # greenhouse, VLP-16 + IMU, no GNSS
+ros2 launch vineslam_ros the vineyard dataset A set-up   # vineyard, VLP-16 + IMU + GNSS
+ros2 launch vineslam_ros the vineyard dataset B set-up         # vineyard, Robosense 32, no IMU, RTK GNSS
+ros2 launch vineslam_ros the dataset set-up          # indoor/outdoor, Robosense 32, no IMU, no GNSS
+```
+Common arguments: `bag:=<path>`, `rate:=2.0`, `map_folder:=<folder>`, `rviz:=false`,
+`play:=false` (play the bag yourself) and `experiment:=<a.yaml>,...` (overrides from
+[`config/rosbags/experiments/`](./vineslam_ros/config/rosbags/experiments/README.md)). They are also good
+examples of the parameters, topics and transforms a new robot needs.
+
+### Standalone nodes
+```bash
 ros2 run vineslam_ros vineslam_feature_extractor_node
 ros2 run vineslam_ros vineslam_localization_node
 
@@ -175,7 +241,6 @@ VineSLAM provides three nodes total — see [`docs/interfaces.md`](./docs/interf
 - `vineslam_localization_node` — particle filter localization + topological mapping
 - `vineslam_lidar_odometry_node` — ICP-based scan-to-scan LiDAR odometry (standalone)
 
-See [example launch files](./vineslam_ros/launch/) for complete configuration examples.
 
 ---
 
@@ -239,6 +304,8 @@ See the displays listed under [Usage](#usage) — `/vineslam/localization/partic
 | `/vineslam`       | Implements a ROS2 metapackage for vineslam                                                                                          |
 | `/vineslam_core`  | Core VineSLAM algorithms and mathematical implementations (pure C++, no ROS dependencies)                                             |
 | `/vineslam_ros`   | Implements all the VineSLAM ROS2 interfaces (publishers, subscribers, services)                                                       |
+| `/vineslam_ros/launch`, `/vineslam_ros/config` | `slam` and `localization` launch files and parameter files for your robot; `rosbags/` holds the set-ups of the validation datasets |
+| `/scripts`        | Documentation extraction and benchmark scripts (`scripts/benchmark/`: runs on the datasets, evaluation, deterministic golden replay) |
 | `Doxyfile`        | Configuration file for generating code documentation with Doxygen                                                                     |
 
 ---
