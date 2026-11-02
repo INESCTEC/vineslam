@@ -213,6 +213,11 @@ struct Parameters
   Parameters() = default;
 
   /**
+   * @brief Copy constructor: every member (the implicit one, declared because of operator=)
+   */
+  Parameters(const Parameters&) = default;
+
+  /**
    * @brief Assignment operator
    * @param p Parameters to assign from
    * @return Reference to this Parameters object

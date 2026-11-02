@@ -24,7 +24,7 @@ TopologicalMap::TopologicalMap(const Parameters& params) : params_(params)
   tmp_grid_map_ = new OccupancyMap(l_params, Pose(0, 0, 0, 0, 0, 0), 5, 5, 2);
 }
 
-void TopologicalMap::init(const double& heading, LocalizationMappingInterface* localization_mapping_interface, bool load_lookup_table_from_file)
+void TopologicalMap::init(const double& heading, LocalizationMappingInterface* /*localization_mapping_interface*/, bool load_lookup_table_from_file)
 {
   // Variables to initialize look-up table image (find dimensions and set resolution)
   look_up_table_max_x_ = 0;
