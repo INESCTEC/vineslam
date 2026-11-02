@@ -243,6 +243,12 @@ private:
   float prior_local_map_build_ms_ = 0.0f;                                                                  ///< Duration of the last build
   /** @brief Starts a rebuild of prior_local_map_ when the resident node keyframe maps changed, takes a finished one */
   void updatePriorLocalMap();
+  static constexpr float SCAN_TO_MAP_MIN_CLUSTER_MASS = 0.9f;  ///< Localization: dominant particle cluster weight fraction to optimise (unimodal filter)
+  size_t scan_to_map_multimodal_ = 0;                          ///< Localization: LiDAR updates not optimised, filter not unimodal
+  /** @brief SLAM: (re)builds the local map from the latest keyframes; false if none is resident */
+  bool buildKeyframeLocalMap(const rclcpp::Time& timestamp);
+  /** @brief Applies last_scan_to_map_ to the particles (plausibility check), counters, pose topic */
+  void applyScanToMap(const vineslam_core::Pose& start, const rclcpp::Time& timestamp);
   vineslam_core::ScanToMapResult last_scan_to_map_;                                           ///< Last optimisation
   vineslam_core::Pose last_scan_to_map_correction_;                                           ///< Its optimised pose minus the start (map frame position, angles)
   size_t scan_to_map_count_ = 0;                                                              ///< Optimisations run

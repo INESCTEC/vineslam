@@ -20,6 +20,9 @@ vineslam_feature_extractor:
     robot_dimensions.y: 0.4
     robot_dimensions.z: 1.0
 
+    # ---- Features ----
+    features.dense_sets: true     # dense feature sets of the scan-to-map optimisation
+
 vineslam_localization:
   ros__parameters:
     # ---- Frames ----

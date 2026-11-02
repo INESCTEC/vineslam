@@ -315,10 +315,11 @@ void VineSLAMLocalization::loadKeyframeParameters()
   double keyframe_min_distance = keyframe_config_.min_distance_;
   declareAndGet("mapping.keyframes.min_distance", keyframe_min_distance);
   keyframe_config_.min_distance_ = static_cast<float>(keyframe_min_distance);
+  // The dominant particle cluster: keyframe poses (SLAM), start of the scan-to-map optimisation (both)
+  keyframe_clusters_ = std::make_unique<vineslam_core::PoseRefiner>();
   if (keyframes_enabled_)
   {
     keyframe_selector_ = std::make_unique<vineslam_core::KeyframeSelector>(keyframe_config_);
-    keyframe_clusters_ = std::make_unique<vineslam_core::PoseRefiner>();
     RCLCPP_INFO(this->get_logger(), "mapping.keyframes: every %.2f m, PF dominant cluster >= %.2f; only their scans are mapped", keyframe_config_.min_distance_, keyframe_config_.min_cluster_mass_);
   }
 }
@@ -328,13 +329,21 @@ void VineSLAMLocalization::loadScanToMapParameters()
   // Scan-to-map optimisation against the latest keyframes, with mapping: the particles follow the
   // optimised pose after every LiDAR update
   declareAndGet("scan_to_map.publish_map", scan_to_map_publish_map_);
+  // SLAM: against the latest keyframes. Localization: against the keyframe maps of the topological
+  // nodes in memory (written by the SLAM), only while the particle filter is unimodal (the rows of a
+  // vineyard repeat: a registration from the wrong hypothesis can lock onto the neighbouring row)
+  scan_to_map_ = std::make_unique<vineslam_core::ScanToMapOptimizer>(scan_to_map_config_);
+  scan_assembler_.requireDenseSets(true);
   if (keyframes_enabled_)
   {
-    scan_to_map_ = std::make_unique<vineslam_core::ScanToMapOptimizer>(scan_to_map_config_);
     scan_to_map_map_ = std::make_unique<vineslam_core::KeyframeLocalMap>(scan_to_map_map_config_);
-    scan_assembler_.requireDenseSets(true);
     RCLCPP_INFO(this->get_logger(), "scan_to_map: against the latest %zu keyframes; the particles follow the optimised pose, corrections above %.2f m / %.4f rad rejected", scan_to_map_map_config_.keyframes_, SCAN_TO_MAP_MAX_CORRECTION_XY,
                 SCAN_TO_MAP_MAX_CORRECTION_ANGLE);
+  }
+  else
+  {
+    RCLCPP_INFO(this->get_logger(), "scan_to_map: against the map around the robot (keyframe maps of the nodes in memory), when the particle filter is unimodal (dominant cluster >= %.2f); corrections above %.2f m / %.4f rad rejected",
+                SCAN_TO_MAP_MIN_CLUSTER_MASS, SCAN_TO_MAP_MAX_CORRECTION_XY, SCAN_TO_MAP_MAX_CORRECTION_ANGLE);
   }
 }
 
@@ -2412,6 +2421,10 @@ void VineSLAMLocalization::updatePriorLocalMap()
     auto built = prior_local_map_build_.get();
     prior_local_map_ = std::move(built.first);
     prior_local_map_build_ms_ = built.second;
+    if (scan_to_map_map_publisher_ && scan_to_map_publish_map_)
+    {
+      publishCloud(scan_to_map_map_publisher_, prior_local_map_->points(), this->now());
+    }
   }
   if (prior_local_map_build_.valid() || (prior_local_map_requested_ && map_->keyframeMapsVersion() == prior_local_map_version_))
   {
@@ -2724,6 +2737,40 @@ void VineSLAMLocalization::runScanToMap(const rclcpp::Time& timestamp)
 {
   float cluster_mass = 0.0f;
   const vineslam_core::Pose start = keyframe_clusters_->dominantClusterPose(particle_filter_->getParticlesRef(), cluster_mass);
+  const vineslam_core::KeyframeLocalMap* local_map = scan_to_map_map_.get();
+  if (!config_.enable_mapping_)
+  {
+    // Localization: the map around the robot
+    local_map = prior_local_map_.get();
+    if (!local_map || local_map->surfaces().size() == 0)
+    {
+      ++scan_to_map_no_map_;
+      return;
+    }
+    if (cluster_mass < SCAN_TO_MAP_MIN_CLUSTER_MASS)
+    {
+      ++scan_to_map_multimodal_;
+      return;
+    }
+  }
+  else if (!buildKeyframeLocalMap(timestamp))
+  {
+    return;
+  }
+  // The optimiser's surfaces: less flat + outliers together at 0.4 m
+  std::vector<Eigen::Vector3f> corners, surfaces, outliers;
+  scanToMapClouds(corners, surfaces, outliers);
+  if (!outliers.empty())
+  {
+    surfaces.insert(surfaces.end(), outliers.begin(), outliers.end());
+    surfaces = vineslam_core::voxelCentroids(surfaces, scan_to_map_map_config_.surface_leaf_);
+  }
+  last_scan_to_map_ = scan_to_map_->optimize(corners, surfaces, toIsometry(start), local_map->corners(), local_map->surfaces());
+  applyScanToMap(start, timestamp);
+}
+
+bool VineSLAMLocalization::buildKeyframeLocalMap(const rclcpp::Time& timestamp)
+{
   // Local map: the latest keyframes whose scans are resident (loop closures correct the older ones)
   std::vector<size_t> ids;
   for (size_t k = keyframes_.size() > scan_to_map_map_config_.keyframes_ ? keyframes_.size() - scan_to_map_map_config_.keyframes_ : 0; k < keyframes_.size(); ++k)
@@ -2745,7 +2792,7 @@ void VineSLAMLocalization::runScanToMap(const rclcpp::Time& timestamp)
   if (used.empty())
   {
     ++scan_to_map_no_map_;
-    return;
+    return false;
   }
   if (used != scan_to_map_local_ids_ || scan_to_map_map_dirty_)
   {
@@ -2758,15 +2805,11 @@ void VineSLAMLocalization::runScanToMap(const rclcpp::Time& timestamp)
       scan_to_map_last_map_publish_ = timestamp.seconds();
     }
   }
-  // The optimiser's surfaces: less flat + outliers together at 0.4 m
-  std::vector<Eigen::Vector3f> corners, surfaces, outliers;
-  scanToMapClouds(corners, surfaces, outliers);
-  if (!outliers.empty())
-  {
-    surfaces.insert(surfaces.end(), outliers.begin(), outliers.end());
-    surfaces = vineslam_core::voxelCentroids(surfaces, scan_to_map_map_config_.surface_leaf_);
-  }
-  last_scan_to_map_ = scan_to_map_->optimize(corners, surfaces, toIsometry(start), scan_to_map_map_->corners(), scan_to_map_map_->surfaces());
+  return true;
+}
+
+void VineSLAMLocalization::applyScanToMap(const vineslam_core::Pose& start, const rclcpp::Time& timestamp)
+{
   const vineslam_core::Pose optimised = fromIsometry(last_scan_to_map_.pose_);
   last_scan_to_map_correction_ = vineslam_core::Pose(optimised.x_ - start.x_, optimised.y_ - start.y_, optimised.z_ - start.z_, std::remainder(optimised.R_ - start.R_, 2.0f * static_cast<float>(M_PI)),
                                                      std::remainder(optimised.P_ - start.P_, 2.0f * static_cast<float>(M_PI)), std::remainder(optimised.Y_ - start.Y_, 2.0f * static_cast<float>(M_PI)));
@@ -2928,11 +2971,14 @@ std::string VineSLAMLocalization::generateStatsJson() const
     const auto& r = last_scan_to_map_;
     const auto& d = last_scan_to_map_correction_;
     const double n = static_cast<double>(std::max<size_t>(1, scan_to_map_count_));
+    // Local map: the latest keyframes (SLAM) or the map around the robot (localization)
+    const vineslam_core::KeyframeLocalMap* local_map = config_.enable_mapping_ ? scan_to_map_map_.get() : prior_local_map_.get();
     json << ",\"scan_to_map\":{\"count\":" << scan_to_map_count_ << ",\"applied\":" << scan_to_map_applied_ << ",\"rejected\":" << scan_to_map_rejected_ << ",\"no_map\":" << scan_to_map_no_map_ << ",\"degenerate_count\":" << scan_to_map_degenerate_
-         << ",\"keyframes\":" << scan_to_map_map_->keyframes() << ",\"global_map_ms\":" << scan_to_map_global_ms_ << ",\"map_corners\":" << scan_to_map_map_->corners().size() << ",\"map_surfaces\":" << scan_to_map_map_->surfaces().size()
-         << ",\"optimised\":" << (r.optimised_ ? "true" : "false") << ",\"converged\":" << (r.converged_ ? "true" : "false") << ",\"degenerate\":" << (r.degenerate_ ? "true" : "false") << ",\"iterations\":" << r.iterations_
-         << ",\"corners\":" << r.corner_correspondences_ << ",\"surfaces\":" << r.surface_correspondences_ << std::setprecision(5) << ",\"dx\":" << d.x_ << ",\"dy\":" << d.y_ << ",\"dz\":" << d.z_ << ",\"droll\":" << d.R_ << ",\"dpitch\":" << d.P_
-         << ",\"dyaw\":" << d.Y_ << ",\"mean_dyaw\":" << scan_to_map_sum_dyaw_ / n << ",\"mean_dz\":" << scan_to_map_sum_dz_ / n << ",\"min_eigenvalue\":" << r.eigenvalues_(0) << std::setprecision(3) << ",\"time_ms\":" << r.time_ms_ << "}";
+         << ",\"multimodal\":" << scan_to_map_multimodal_ << ",\"keyframes\":" << (scan_to_map_map_ ? scan_to_map_map_->keyframes() : 0) << ",\"global_map_ms\":" << scan_to_map_global_ms_
+         << ",\"map_corners\":" << (local_map ? local_map->corners().size() : 0) << ",\"map_surfaces\":" << (local_map ? local_map->surfaces().size() : 0) << ",\"optimised\":" << (r.optimised_ ? "true" : "false")
+         << ",\"converged\":" << (r.converged_ ? "true" : "false") << ",\"degenerate\":" << (r.degenerate_ ? "true" : "false") << ",\"iterations\":" << r.iterations_ << ",\"corners\":" << r.corner_correspondences_
+         << ",\"surfaces\":" << r.surface_correspondences_ << std::setprecision(5) << ",\"dx\":" << d.x_ << ",\"dy\":" << d.y_ << ",\"dz\":" << d.z_ << ",\"droll\":" << d.R_ << ",\"dpitch\":" << d.P_ << ",\"dyaw\":" << d.Y_
+         << ",\"mean_dyaw\":" << scan_to_map_sum_dyaw_ / n << ",\"mean_dz\":" << scan_to_map_sum_dz_ / n << ",\"min_eigenvalue\":" << r.eigenvalues_(0) << std::setprecision(3) << ",\"time_ms\":" << r.time_ms_ << "}";
   }
   json << "}";
 
