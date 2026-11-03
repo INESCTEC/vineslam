@@ -2,7 +2,7 @@
 <?xml-model href="http://download.ros.org/schema/package_format3.xsd" schematypens="http://www.w3.org/2001/XMLSchema"?>
 <package format="3">
   <name>vineslam_core</name>
-  <version>1.0.0</version>
+  <version>3.0.0</version>
   <description>
     Core algorithms and data structures for VineSLAM - a robust SLAM system 
     with particle filter localization and LiDAR-based mapping capabilities.

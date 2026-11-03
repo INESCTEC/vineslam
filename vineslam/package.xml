@@ -1,7 +1,7 @@
 <?xml version="1.0"?>
 <package format="3">
     <name>vineslam</name>
-    <version>0.0.1</version>
+    <version>3.0.0</version>
     <description>Metapackage for vineslam project (core and ros)</description>
     <maintainer email="andre.s.aguiar@inesctec.pt">André Aguiar</maintainer>
     <license>GNU GPL v3.0</license>
