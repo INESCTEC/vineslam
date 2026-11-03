@@ -76,6 +76,7 @@ void VineSLAMLocalization::loadParameters()
   loadLidarParameters();
   loadKeyframeParameters();
   loadScanToMapParameters();
+  loadStatusParameters();
   loadBackendParameters();
   warnRemovedParameters();
   logParameters();
@@ -323,6 +324,32 @@ void VineSLAMLocalization::loadKeyframeParameters()
     keyframe_selector_ = std::make_unique<vineslam_core::KeyframeSelector>(keyframe_config_);
     RCLCPP_INFO(this->get_logger(), "mapping.keyframes: every %.2f m, PF dominant cluster >= %.2f; only their scans are mapped", keyframe_config_.min_distance_, keyframe_config_.min_cluster_mass_);
   }
+}
+
+void VineSLAMLocalization::loadStatusParameters()
+{
+  // Localization status (L6): thresholds of LocalizationHealth and the pose covariance
+  auto& h = health_config_;
+  declareAndGet("status.warn_residual", h.warn_residual_);
+  declareAndGet("status.error_residual", h.error_residual_);
+  declareAndGet("status.residual_window", h.residual_window_);
+  declareAndGet("status.warn_overlap", h.warn_overlap_);
+  declareAndGet("status.overlap_window", h.overlap_window_);
+  declareAndGet("status.warn_since_correction", h.warn_since_correction_);
+  declareAndGet("status.error_since_correction", h.error_since_correction_);
+  declareAndGet("status.error_since_lidar", h.error_since_lidar_);
+  declareAndGet("status.hold", h.hold_);
+  declareAndGet("status.min_sigma_xy", min_sigma_xy_);
+  declareAndGet("status.min_sigma_z", min_sigma_z_);
+  declareAndGet("status.min_sigma_angle", min_sigma_angle_);
+  declareAndGet("status.drift_xy", drift_xy_);
+  declareAndGet("status.drift_yaw", drift_yaw_);
+  declareAndGet("status.error_sigma_xy", error_sigma_xy_);
+  declareAndGet("status.error_sigma_yaw", error_sigma_yaw_);
+  declareAndGet("status.stale_timeout", stale_timeout_);
+  health_ = std::make_unique<vineslam_core::LocalizationHealth>(h);
+  RCLCPP_INFO(this->get_logger(), "status: ERROR above %.3f m registration residual or %.1f s without a map correction; WARN above %.3f m, overlap below %.2f or %.1f s without a correction; held %.1f s", h.error_residual_, h.error_since_correction_,
+              h.warn_residual_, h.warn_overlap_, h.warn_since_correction_, h.hold_);
 }
 
 void VineSLAMLocalization::loadScanToMapParameters()
@@ -585,6 +612,22 @@ void VineSLAMLocalization::initializeRosInterface()
   ground_map_publisher_ = this->create_publisher<sensor_msgs::msg::PointCloud2>("vineslam/mapping/ground", config_.queue_size_);
   topological_map_publisher_ = this->create_publisher<visualization_msgs::msg::MarkerArray>("vineslam/mapping/topological", config_.queue_size_);
   vineslam_state_publisher_ = this->create_publisher<std_msgs::msg::String>("vineslam/localization/current_state", config_.queue_size_);
+  status_publisher_ = this->create_publisher<diagnostic_msgs::msg::DiagnosticStatus>("vineslam/localization/status", config_.queue_size_);
+  // Odometry stopped (the status is otherwise published at every update)
+  last_odom_receipt_ = this->now();
+  status_timer_ = this->create_wall_timer(std::chrono::milliseconds(500), [this]() {
+    if (!initialized_ || (this->now() - last_odom_receipt_).seconds() <= stale_timeout_)
+    {
+      return;
+    }
+    if (!stale_)
+    {
+      RCLCPP_ERROR(this->get_logger(), "status: no odometry for %.1f s, localization ERROR", (this->now() - last_odom_receipt_).seconds());
+    }
+    stale_ = true;
+    publishStatus();
+    publishLocalizationState();
+  });
   correspondences_publisher_ = this->create_publisher<visualization_msgs::msg::MarkerArray>("vineslam/localization/correspondences", config_.queue_size_);
   attitude_publisher_ = this->create_publisher<geometry_msgs::msg::Vector3Stamped>("vineslam/imu/attitude", config_.queue_size_);
 
@@ -1267,6 +1310,8 @@ void VineSLAMLocalization::gpsHeadingCallback(const geometry_msgs::msg::Vector3S
 
 void VineSLAMLocalization::odomCallback(const nav_msgs::msg::Odometry::SharedPtr msg)
 {
+  last_odom_receipt_ = this->now();
+  stale_ = false;
   auto start_time = std::chrono::high_resolution_clock::now();
 
   last_odom_linear_vel_ = msg->twist.twist.linear.x;
@@ -2061,6 +2106,7 @@ void VineSLAMLocalization::performLocalizationUpdate(vineslam_core::Pose current
   vineslam_core::Pose odom_increment(odom_inc_tf.R_array_, odom_inc_tf.t_array_);
   odom_increment.normalize();
   odom_travel_ += std::hypot(odom_increment.x_, odom_increment.y_);
+  const double previous_update_stamp = last_update_stamp_;
   last_update_stamp_ = timestamp.seconds();
   if (use_gyro_ && has_last_imu_)
   {
@@ -2121,6 +2167,11 @@ void VineSLAMLocalization::performLocalizationUpdate(vineslam_core::Pose current
   }
   // ===== UPDATE STEP =====
   bool updated = particle_filter_->update();
+  if (updated && previous_update_stamp >= 0.0)
+  {
+    // Only while moving (the filter does not update below min_translation_update / min_rotation_update)
+    moving_time_ += std::clamp(last_update_stamp_ - previous_update_stamp, 0.0, 0.5);
+  }
   // Only update map when the PF is updated
   if (updated)
   {
@@ -2150,7 +2201,9 @@ void VineSLAMLocalization::performLocalizationUpdate(vineslam_core::Pose current
     map_is_empty_ = false;
   }
   // Publish results
+  updateHealth(timestamp);
   publishPose(timestamp);
+  publishStatus();
   if (config_.publish_particles_)
   {
     publishParticles(timestamp);
@@ -2867,6 +2920,11 @@ bool VineSLAMLocalization::buildKeyframeLocalMap(const rclcpp::Time& timestamp)
 
 void VineSLAMLocalization::applyScanToMap(const vineslam_core::Pose& start, const rclcpp::Time& timestamp)
 {
+  if (last_scan_to_map_.optimised_ && health_)
+  {
+    const auto& r = last_scan_to_map_;
+    health_->addRegistration(timestamp.seconds(), r.surface_residual_, r.scan_surfaces_ > 0 ? static_cast<float>(r.surface_correspondences_) / static_cast<float>(r.scan_surfaces_) : 0.0f);
+  }
   const vineslam_core::Pose optimised = fromIsometry(last_scan_to_map_.pose_);
   last_scan_to_map_correction_ = vineslam_core::Pose(optimised.x_ - start.x_, optimised.y_ - start.y_, optimised.z_ - start.z_, std::remainder(optimised.R_ - start.R_, 2.0f * static_cast<float>(M_PI)),
                                                      std::remainder(optimised.P_ - start.P_, 2.0f * static_cast<float>(M_PI)), std::remainder(optimised.Y_ - start.Y_, 2.0f * static_cast<float>(M_PI)));
@@ -2931,6 +2989,102 @@ void VineSLAMLocalization::markScanToMapApplied(const rclcpp::Time& timestamp)
   lidar_updates_since_applied_ = 0;
   travel_at_last_applied_ = odom_travel_;
   last_applied_stamp_ = timestamp.seconds();
+  moving_time_at_last_applied_ = moving_time_;
+  // Covariance of the registration: residual variance x (J^T J)^-1 over (w, v), reordered to
+  // (x y z roll pitch yaw); w is a rotation about the map axes, as ROS expects
+  const Eigen::Matrix<double, 6, 6> info = last_scan_to_map_.information_.cast<double>();
+  const Eigen::FullPivLU<Eigen::Matrix<double, 6, 6>> lu(info);
+  if (lu.isInvertible())
+  {
+    const Eigen::Matrix<double, 6, 6> cov_wv = static_cast<double>(last_scan_to_map_.residual_variance_) * lu.inverse();
+    Eigen::Matrix<double, 6, 6> P = Eigen::Matrix<double, 6, 6>::Zero();
+    P.block<3, 3>(0, 3).setIdentity();
+    P.block<3, 3>(3, 0).setIdentity();
+    registration_covariance_ = P * cov_wv * P.transpose();
+  }
+}
+
+void VineSLAMLocalization::updateHealth(const rclcpp::Time& timestamp)
+{
+  const double since_lidar = last_lidar_update_stamp_ >= 0.0 ? last_update_stamp_ - last_lidar_update_stamp_ : -1.0;
+  const double since_correction = sinceCorrection();
+  const vineslam_core::HealthLevel previous = health_->level();
+  const vineslam_core::HealthLevel level = health_->update(timestamp.seconds(), since_lidar, since_correction);
+  if (level != previous)
+  {
+    if (level == vineslam_core::HealthLevel::ERROR)
+    {
+      RCLCPP_ERROR(this->get_logger(), "status ERROR: %s", health_->reason().c_str());
+    }
+    else if (level == vineslam_core::HealthLevel::WARN)
+    {
+      RCLCPP_WARN(this->get_logger(), "status WARN: %s", health_->reason().c_str());
+    }
+    else
+    {
+      RCLCPP_INFO(this->get_logger(), "status OK");
+    }
+  }
+}
+
+std::array<double, 36> VineSLAMLocalization::poseCovariance() const
+{
+  Eigen::Matrix<double, 6, 6> cov = registration_covariance_;
+  const double distance = last_applied_stamp_ >= 0.0 ? odom_travel_ - travel_at_last_applied_ : odom_travel_;
+  const bool error = stale_ || (health_ && health_->level() == vineslam_core::HealthLevel::ERROR);
+  const double min_sigma[6] = { min_sigma_xy_, min_sigma_xy_, min_sigma_z_, min_sigma_angle_, min_sigma_angle_, min_sigma_angle_ };
+  const double drift[6] = { drift_xy_, drift_xy_, drift_xy_, drift_yaw_, drift_yaw_, drift_yaw_ };
+  for (int i = 0; i < 6; ++i)
+  {
+    double var = std::max(cov(i, i), min_sigma[i] * min_sigma[i]) + (drift[i] * distance) * (drift[i] * distance);
+    if (error && i != 2 && i != 3 && i != 4)
+    {
+      const double e = i < 2 ? error_sigma_xy_ : error_sigma_yaw_;
+      var = std::max(var, e * e);
+    }
+    cov(i, i) = var;
+  }
+  std::array<double, 36> out{};
+  for (int r = 0; r < 6; ++r)
+  {
+    for (int k = 0; k < 6; ++k)
+    {
+      out[static_cast<size_t>(6 * r + k)] = cov(r, k);
+    }
+  }
+  return out;
+}
+
+void VineSLAMLocalization::publishStatus()
+{
+  if (!status_publisher_ || !health_ || !initialized_)
+  {
+    return;
+  }
+  diagnostic_msgs::msg::DiagnosticStatus msg;
+  msg.name = "vineslam: localization";
+  msg.hardware_id = core_params_.base_frame_id_;
+  const auto level = stale_ ? vineslam_core::HealthLevel::ERROR : health_->level();
+  msg.level = level == vineslam_core::HealthLevel::OK ? diagnostic_msgs::msg::DiagnosticStatus::OK : (level == vineslam_core::HealthLevel::WARN ? diagnostic_msgs::msg::DiagnosticStatus::WARN : diagnostic_msgs::msg::DiagnosticStatus::ERROR);
+  msg.message = stale_ ? "no odometry" : (health_->reason().empty() ? "OK" : health_->reason());
+  const std::array<double, 36> cov = poseCovariance();
+  auto value = [&msg](const std::string& key, double v) {
+    diagnostic_msgs::msg::KeyValue kv;
+    kv.key = key;
+    char text[32];
+    std::snprintf(text, sizeof(text), "%.4g", v);
+    kv.value = text;
+    msg.values.push_back(kv);
+  };
+  value("residual", health_->residual());
+  value("overlap", health_->overlap());
+  value("since_correction", sinceCorrection());
+  value("distance_since_correction", last_applied_stamp_ >= 0.0 ? odom_travel_ - travel_at_last_applied_ : -1.0);
+  value("since_lidar", last_lidar_update_stamp_ >= 0.0 ? last_update_stamp_ - last_lidar_update_stamp_ : -1.0);
+  value("sigma_x", std::sqrt(cov[0]));
+  value("sigma_y", std::sqrt(cov[7]));
+  value("sigma_yaw", std::sqrt(cov[35]));
+  status_publisher_->publish(msg);
 }
 
 std::string VineSLAMLocalization::generateStatsJson() const
@@ -3039,10 +3193,15 @@ std::string VineSLAMLocalization::generateStatsJson() const
          << ",\"surface_residual\":" << r.surface_residual_ << std::setprecision(3) << "}";
     // Since the last applied correction (any LiDAR update not followed by one: no map, multimodal,
     // rejected, not optimised); -1: none yet
-    json << ",\"since_applied\":{\"lidar_updates\":" << lidar_updates_since_applied_ << ",\"distance\":" << (last_applied_stamp_ >= 0.0 ? odom_travel_ - travel_at_last_applied_ : -1.0)
-         << ",\"time\":" << (last_applied_stamp_ >= 0.0 ? last_update_stamp_ - last_applied_stamp_ : -1.0) << "}";
+    json << ",\"since_applied\":{\"lidar_updates\":" << lidar_updates_since_applied_ << ",\"distance\":" << (last_applied_stamp_ >= 0.0 ? odom_travel_ - travel_at_last_applied_ : -1.0) << ",\"time\":" << sinceCorrection() << "}";
   }
   json << ",\"since_lidar_update\":" << (last_lidar_update_stamp_ >= 0.0 ? last_update_stamp_ - last_lidar_update_stamp_ : -1.0);
+  if (health_)
+  {
+    const std::array<double, 36> cov = poseCovariance();
+    json << ",\"status\":{\"level\":\"" << (stale_ ? "ERROR" : vineslam_core::toString(health_->level())) << "\",\"residual\":" << std::setprecision(4) << health_->residual() << ",\"overlap\":" << health_->overlap()
+         << ",\"sigma_xy\":" << std::sqrt(std::max(cov[0], cov[7])) << ",\"sigma_yaw\":" << std::sqrt(cov[35]) << std::setprecision(3) << "}";
+  }
   json << "}";
 
   return json.str();

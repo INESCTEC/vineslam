@@ -185,6 +185,13 @@ ScanToMapResult ScanToMapOptimizer::optimize(const std::vector<Eigen::Vector3f>&
       AtA += a * a.transpose();
       Atb -= a * r.residual_;
     }
+    float sq = 0.0f;
+    for (const Row& r : rows)
+    {
+      sq += r.residual_ * r.residual_;
+    }
+    result.information_ = AtA;
+    result.residual_variance_ = sq / static_cast<float>(rows.size() - 6);
     Eigen::Matrix<float, 6, 1> x = AtA.colPivHouseholderQr().solve(Atb);
     if (it == 0)
     {

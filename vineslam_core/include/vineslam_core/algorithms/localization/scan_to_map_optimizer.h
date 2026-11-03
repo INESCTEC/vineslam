@@ -68,6 +68,9 @@ struct ScanToMapResult
   float corner_residual_ = 0.0f;                                                 ///< Mean point-to-line distance of the correspondences at the last iteration [m] (unweighted)
   float surface_residual_ = 0.0f;                                                ///< Mean point-to-plane distance of the correspondences at the last iteration [m] (unweighted)
   Eigen::Matrix<float, 6, 1> eigenvalues_ = Eigen::Matrix<float, 6, 1>::Zero();  ///< Of J^T J at the first iteration, ascending
+  /// J^T J of the last iteration with an update, over (w, v): R <- exp(w) R, t <- t + v (map frame); zero if none
+  Eigen::Matrix<float, 6, 6> information_ = Eigen::Matrix<float, 6, 6>::Zero();
+  float residual_variance_ = 0.0f;  ///< Sum of the squared weighted residuals / (rows - 6) at that iteration [m^2]
   float time_ms_ = 0.0f;
 };
 

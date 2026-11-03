@@ -40,6 +40,27 @@ vineslam_localization:
     # Optimiser maps on /vineslam/scan_to_map/* for RViz (the map around the robot, and the whole
     # map once at start-up): off on the robot, on in the bag launches (localize_in:=)
     scan_to_map.publish_map: false
+    # Localization status for the navigation (vineslam/localization/status, current_state, pose
+    # covariance). Thresholds from vineyard dataset A (same-day map): revalidate on other sites / seasons.
+    status.warn_residual: 0.12          # registration residual, median over residual_window [m]
+    status.error_residual: 0.15
+    status.residual_window: 2.0         # [s]
+    status.warn_overlap: 0.2            # scan surfaces matched in the map, median over overlap_window
+    status.overlap_window: 5.0
+    status.warn_since_correction: 2.0   # time moving without an applied map correction [s]
+    status.error_since_correction: 5.0
+    status.error_since_lidar: 1.0       # time without a LiDAR update [s]
+    status.hold: 5.0                    # a level stays until its conditions are clear for this long [s]
+    status.stale_timeout: 1.0           # no odometry: ERROR [s]
+    # Pose covariance: registration covariance with floors, growing with the distance since the
+    # last correction; conservative, to calibrate with RTK
+    status.min_sigma_xy: 0.05           # [m]
+    status.min_sigma_z: 0.05
+    status.min_sigma_angle: 0.0087      # [rad]
+    status.drift_xy: 0.05               # per metre since the last correction [m/m]
+    status.drift_yaw: 0.0087            # [rad/m]
+    status.error_sigma_xy: 1.0          # at least this while ERROR [m]
+    status.error_sigma_yaw: 0.0873      # [rad]
     topological_map.dimensions.x: 260.0          # as the map was built
     topological_map.dimensions.y: 260.0
     topological_map.dimensions.square_size: 10.0

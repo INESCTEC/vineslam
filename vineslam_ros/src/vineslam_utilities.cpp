@@ -27,7 +27,7 @@ void VineSLAMLocalization::publishPose(const rclcpp::Time& timestamp)
   pose_msg.header.frame_id = core_params_.world_frame_id_;
   pose_msg.pose.pose = poseToGeometryMsg(pose);
 
-  auto covariance = covarianceFromPose(uncertainty);
+  const std::array<double, 36> covariance = poseCovariance();
   std::copy(covariance.begin(), covariance.end(), pose_msg.pose.covariance.begin());
 
   pose_publisher_->publish(pose_msg);
@@ -403,24 +403,8 @@ void VineSLAMLocalization::publishLocalizationState() const
   }
   else
   {
-    // Get current particle filter statistics
-    auto pf_stats = particle_filter_->getStats();
-
-    // Check XYZ position uncertainty
-    bool high_xyz_uncertainty = (pf_stats.pose_uncertainty_.x_ > config_.max_pose_uncertainty_xyz_) || (pf_stats.pose_uncertainty_.y_ > config_.max_pose_uncertainty_xyz_) || (pf_stats.pose_uncertainty_.z_ > config_.max_pose_uncertainty_xyz_);
-
-    // Check yaw uncertainty
-    bool high_yaw_uncertainty = pf_stats.pose_uncertainty_.Y_ > config_.max_pose_uncertainty_yaw_;
-
-    // Determine state based on uncertainty
-    if (high_xyz_uncertainty || high_yaw_uncertainty)
-    {
-      state = "VINESLAM_ERROR";
-    }
-    else
-    {
-      state = "VINESLAM_OK";
-    }
+    // WARN is still usable (the navigation may slow down on the status topic)
+    state = stale_ || (health_ && health_->level() == vineslam_core::HealthLevel::ERROR) ? "VINESLAM_ERROR" : "VINESLAM_OK";
   }
 
   // Publish state message
@@ -911,19 +895,5 @@ nav_msgs::msg::Odometry VineSLAMLocalization::poseToOdometryMsg(const vineslam_c
   odom_msg.pose.pose.orientation = tf2::toMsg(quat);
 
   return odom_msg;
-}
-
-std::array<double, 36> VineSLAMLocalization::covarianceFromPose(const vineslam_core::Pose& uncertainty)
-{
-  std::array<double, 36> covariance{};
-
-  covariance[0] = uncertainty.x_ * uncertainty.x_;
-  covariance[7] = uncertainty.y_ * uncertainty.y_;
-  covariance[14] = uncertainty.z_ * uncertainty.z_;
-  covariance[21] = uncertainty.R_ * uncertainty.R_;
-  covariance[28] = uncertainty.P_ * uncertainty.P_;
-  covariance[35] = uncertainty.Y_ * uncertainty.Y_;
-
-  return covariance;
 }
 }  // namespace vineslam_ros

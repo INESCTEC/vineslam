@@ -58,6 +58,7 @@ set(VINESLAM_CORE_SOURCES
   src/algorithms/mapping/node_keyframe_map.cpp
   src/algorithms/mapping/icp.cpp
   src/algorithms/localization/scan_to_map_optimizer.cpp
+  src/algorithms/localization/localization_health.cpp
   src/algorithms/localization/feature_scan_assembler.cpp
   src/algorithms/localization/motion_buffer.cpp
   src/algorithms/localization/resampling/low_variance_resampling.cpp
@@ -258,6 +259,10 @@ if(BUILD_TESTING)
     test/test_scan_to_map.cpp
   )
   target_link_libraries(test_scan_to_map ${PROJECT_NAME})
+  ament_add_gtest(test_localization_health
+    test/test_localization_health.cpp
+  )
+  target_link_libraries(test_localization_health ${PROJECT_NAME})
   ament_add_gtest(test_dense_feature_sets
     test/test_dense_feature_sets.cpp
   )

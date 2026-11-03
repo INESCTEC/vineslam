@@ -37,6 +37,7 @@
 #include <interactive_markers/interactive_marker_server.hpp>
 #include <interactive_markers/menu_handler.hpp>
 #include <std_msgs/msg/string.hpp>
+#include <diagnostic_msgs/msg/diagnostic_status.hpp>
 #include <sensor_msgs/msg/point_cloud2.hpp>
 #include <sensor_msgs/point_cloud2_iterator.hpp>
 
@@ -62,6 +63,7 @@
 #include <vineslam_core/algorithms/localization/motion_buffer.h>
 #include <vineslam_core/algorithms/lidar_processing/voxel_filter.h>
 #include <vineslam_core/algorithms/localization/scan_to_map_optimizer.h>
+#include <vineslam_core/algorithms/localization/localization_health.h>
 #include <vineslam_core/algorithms/mapping/icp.h>
 #include <vineslam_core/algorithms/mapping/keyframe_cloud_store.h>
 #include <vineslam_core/algorithms/mapping/keyframe_local_map.h>
@@ -106,9 +108,6 @@ struct VineSLAMLocalizationConfig
   bool publish_particles_ = true;  ///< Whether to publish particle cloud for visualization
   bool publish_tf_ = true;         ///< Whether to publish map->base_link transform
   bool publish_stats_ = true;      ///< Whether to publish filter statistics
-
-  double max_pose_uncertainty_xyz_ = 0.5;                  ///< Maximum uncertainty value for estimated position
-  double max_pose_uncertainty_yaw_ = 20.0 * M_PI / 180.0;  ///< Maximum uncertainty value for estimated orientation
 };
 
 /**
@@ -256,8 +255,33 @@ private:
   size_t lidar_updates_since_applied_ = 0;  ///< LiDAR updates since the last applied scan-to-map correction
   double travel_at_last_applied_ = 0.0;     ///< odom_travel_ at that correction
   double last_applied_stamp_ = -1.0;        ///< Its stamp (-1: none yet)
-  /** @brief Records an applied scan-to-map correction (confidence signals) */
+  double moving_time_ = 0.0;                ///< Time of the odometry steps that updated the filter (the robot moving) [s]
+  double moving_time_at_last_applied_ = 0.0;
+  /** @brief Moving time since the last applied correction (a parked robot does not degrade), < 0: none yet */
+  double sinceCorrection() const
+  {
+    return last_applied_stamp_ >= 0.0 ? moving_time_ - moving_time_at_last_applied_ : -1.0;
+  }
+  /** @brief Records an applied scan-to-map correction (confidence signals, covariance of its registration) */
   void markScanToMapApplied(const rclcpp::Time& timestamp);
+  // Localization status (L6): vineslam/localization/status, the pose covariance, current_state
+  vineslam_core::LocalizationHealthConfig health_config_;
+  std::unique_ptr<vineslam_core::LocalizationHealth> health_;
+  Eigen::Matrix<double, 6, 6> registration_covariance_ = Eigen::Matrix<double, 6, 6>::Zero();  ///< Of the last applied registration, ROS order (x y z roll pitch yaw)
+  double min_sigma_xy_ = 0.05, min_sigma_z_ = 0.05, min_sigma_angle_ = 0.0087;                 ///< Floors [m, rad]
+  double drift_xy_ = 0.05, drift_yaw_ = 0.0087;                                                ///< Growth of the sigmas per metre since the last correction [m/m, rad/m]
+  double error_sigma_xy_ = 1.0, error_sigma_yaw_ = 0.0873;                                     ///< At least these while ERROR
+  double stale_timeout_ = 1.0;                                                                 ///< No odometry for longer: ERROR [s]
+  rclcpp::Time last_odom_receipt_;                                                             ///< ROS time of the last odometry message
+  bool stale_ = false;                                                                         ///< No odometry for stale_timeout_
+  rclcpp::Publisher<diagnostic_msgs::msg::DiagnosticStatus>::SharedPtr status_publisher_;      ///< vineslam/localization/status
+  rclcpp::TimerBase::SharedPtr status_timer_;                                                  ///< Detects missing odometry
+  /** @brief Declares the status.* parameters */
+  void loadStatusParameters();
+  /** @brief Updates health_ at this update (before the pose is published) */
+  void updateHealth(const rclcpp::Time& timestamp);
+  /** @brief Publishes vineslam/localization/status */
+  void publishStatus();
   /** @brief SLAM: (re)builds the local map from the latest keyframes; false if none is resident */
   bool buildKeyframeLocalMap(const rclcpp::Time& timestamp);
   /** @brief Applies last_scan_to_map_ to the particles (plausibility check), counters, pose topic */
@@ -851,16 +875,11 @@ private:
   void publishMaps(const rclcpp::Time& timestamp);
 
   /**
-   * @brief Evaluates and publishes the current localization state based on particle uncertainty
+   * @brief Publishes vineslam/localization/current_state (read by the navigation stack)
    *
-   * This method assesses the quality of localization by examining the pose uncertainty
-   * from the particle filter statistics. The state is determined by comparing XYZ position
-   * and yaw uncertainties against configured thresholds.
-   *
-   * Published states:
-   * - "VINESLAM_INITIALIZING": System not yet initialized
-   * - "VINESLAM_OK": Localization operating within acceptable uncertainty bounds
-   * - "VINESLAM_ERROR": Uncertainty exceeds configured thresholds, localization may be lost
+   * - "VINESLAM_INITIALIZING": not yet initialized
+   * - "VINESLAM_ERROR": localization status ERROR (see LocalizationHealth), or no odometry
+   * - "VINESLAM_OK": status OK or WARN
    */
   void publishLocalizationState() const;
 
@@ -984,15 +1003,14 @@ private:
   nav_msgs::msg::Odometry poseToOdometryMsg(const vineslam_core::Pose& pose);
 
   /**
-   * @brief Convert internal Pose uncertainty to ROS covariance matrix
+   * @brief Pose covariance (x, y, z, roll, pitch, yaw; row-major) for the navigation
    *
-   * Creates a 6x6 covariance matrix (as 36-element array) with diagonal
-   * elements set from pose uncertainty. Off-diagonal elements are zero.
-   *
-   * @param uncertainty Internal Pose representing standard deviations
-   * @return 36-element array representing 6x6 covariance matrix (row-major)
+   * The covariance of the last applied scan-to-map registration (residual variance x (J^T J)^-1),
+   * each variance at least status.min_sigma_*^2, plus the odometry drift since that correction
+   * (status.drift_* per metre travelled), at least status.error_sigma_*^2 while the status is ERROR.
+   * The particle spread is not used: the corrections move the particles rigidly.
    */
-  std::array<double, 36> covarianceFromPose(const vineslam_core::Pose& uncertainty);
+  std::array<double, 36> poseCovariance() const;
 
   // ============================================================================
   // COORDINATE TRANSFORMATIONS
