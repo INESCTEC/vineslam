@@ -245,8 +245,10 @@ private:
   void publishPriorGlobalMap();
   /** @brief Starts a rebuild of prior_local_map_ when the resident node keyframe maps changed, takes a finished one */
   void updatePriorLocalMap();
-  static constexpr float SCAN_TO_MAP_MIN_CLUSTER_MASS = 0.9f;  ///< Localization: dominant particle cluster weight fraction to optimise (unimodal filter)
-  size_t scan_to_map_multimodal_ = 0;                          ///< Localization: LiDAR updates not optimised, filter not unimodal
+  static constexpr float SCAN_TO_MAP_MIN_CLUSTER_MASS = 0.9f;       ///< Localization: dominant particle cluster weight fraction to optimise (unimodal filter)
+  size_t scan_to_map_multimodal_ = 0;                               ///< Localization: LiDAR updates not optimised, filter not unimodal
+  static constexpr size_t SCAN_TO_MAP_MIN_SURFACES_TO_LIMIT = 200;  ///< Localization: surface correspondences for a large correction to be applied capped
+  size_t scan_to_map_limited_ = 0;                                  ///< Localization: large corrections applied capped to the limits
   /** @brief SLAM: (re)builds the local map from the latest keyframes; false if none is resident */
   bool buildKeyframeLocalMap(const rclcpp::Time& timestamp);
   /** @brief Applies last_scan_to_map_ to the particles (plausibility check), counters, pose topic */

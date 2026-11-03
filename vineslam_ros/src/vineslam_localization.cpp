@@ -2880,6 +2880,20 @@ void VineSLAMLocalization::applyScanToMap(const vineslam_core::Pose& start, cons
       particle_filter_->applyCorrection(start, target);
       ++scan_to_map_applied_;
     }
+    else if (!config_.enable_mapping_ && last_scan_to_map_.surface_correspondences_ >= SCAN_TO_MAP_MIN_SURFACES_TO_LIMIT)
+    {
+      // Localization: the map is fixed, so a pose error above the limits (a turn where the map is
+      // thin, a rough initial pose) never shrinks by itself; a well-constrained registration is
+      // applied capped to the limits, the rest at the next updates
+      const double f = std::min({ 1.0, SCAN_TO_MAP_MAX_CORRECTION_XY / std::max(1e-9, static_cast<double>(std::hypot(d.x_, d.y_))), SCAN_TO_MAP_MAX_CORRECTION_ANGLE / std::max(1e-9, static_cast<double>(std::abs(d.R_))),
+                                  SCAN_TO_MAP_MAX_CORRECTION_ANGLE / std::max(1e-9, static_cast<double>(std::abs(d.P_))), SCAN_TO_MAP_MAX_CORRECTION_ANGLE / std::max(1e-9, static_cast<double>(std::abs(d.Y_))) });
+      const float k = static_cast<float>(f);
+      const vineslam_core::Pose target(start.x_ + k * d.x_, start.y_ + k * d.y_, start.z_ + k * d.z_, start.R_ + k * d.R_, start.P_ + k * d.P_, start.Y_ + k * d.Y_);
+      particle_filter_->applyCorrection(start, target);
+      ++scan_to_map_applied_;
+      ++scan_to_map_limited_;
+      RCLCPP_WARN_THROTTLE(this->get_logger(), *this->get_clock(), 5000, "scan_to_map: large correction (%.3f m, roll %.4f pitch %.4f yaw %.4f rad) applied capped (x %.2f)", std::hypot(d.x_, d.y_), d.R_, d.P_, d.Y_, f);
+    }
     else
     {
       ++scan_to_map_rejected_;
@@ -3029,7 +3043,7 @@ std::string VineSLAMLocalization::generateStatsJson() const
     // Local map: the latest keyframes (SLAM) or the map around the robot (localization)
     const vineslam_core::KeyframeLocalMap* local_map = config_.enable_mapping_ ? scan_to_map_map_.get() : prior_local_map_.get();
     json << ",\"scan_to_map\":{\"count\":" << scan_to_map_count_ << ",\"applied\":" << scan_to_map_applied_ << ",\"rejected\":" << scan_to_map_rejected_ << ",\"no_map\":" << scan_to_map_no_map_ << ",\"degenerate_count\":" << scan_to_map_degenerate_
-         << ",\"multimodal\":" << scan_to_map_multimodal_ << ",\"keyframes\":" << (scan_to_map_map_ ? scan_to_map_map_->keyframes() : 0) << ",\"global_map_ms\":" << scan_to_map_global_ms_
+         << ",\"multimodal\":" << scan_to_map_multimodal_ << ",\"limited\":" << scan_to_map_limited_ << ",\"keyframes\":" << (scan_to_map_map_ ? scan_to_map_map_->keyframes() : 0) << ",\"global_map_ms\":" << scan_to_map_global_ms_
          << ",\"map_corners\":" << (local_map ? local_map->corners().size() : 0) << ",\"map_surfaces\":" << (local_map ? local_map->surfaces().size() : 0) << ",\"optimised\":" << (r.optimised_ ? "true" : "false")
          << ",\"converged\":" << (r.converged_ ? "true" : "false") << ",\"degenerate\":" << (r.degenerate_ ? "true" : "false") << ",\"iterations\":" << r.iterations_ << ",\"corners\":" << r.corner_correspondences_
          << ",\"surfaces\":" << r.surface_correspondences_ << std::setprecision(5) << ",\"dx\":" << d.x_ << ",\"dy\":" << d.y_ << ",\"dz\":" << d.z_ << ",\"droll\":" << d.R_ << ",\"dpitch\":" << d.P_ << ",\"dyaw\":" << d.Y_
