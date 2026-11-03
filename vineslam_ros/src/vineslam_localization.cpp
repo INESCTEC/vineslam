@@ -1153,8 +1153,9 @@ void VineSLAMLocalization::releaseNodesInBackground(const std::vector<vineslam_c
     return;
   }
 
-  // Detach on this thread (the map stops referencing these node maps), write/free on a worker
-  auto detached = std::make_shared<std::vector<vineslam_core::TopologicalMap::DetachedNodeMap>>(map_->detachNodes(nodes_to_delete, true));
+  // Detach on this thread (the map stops referencing these node maps), write/free on a worker.
+  // Localization only reads the map: the nodes are freed without rewriting their files
+  auto detached = std::make_shared<std::vector<vineslam_core::TopologicalMap::DetachedNodeMap>>(map_->detachNodes(nodes_to_delete, config_.enable_mapping_));
   if (detached->empty())
   {
     return;

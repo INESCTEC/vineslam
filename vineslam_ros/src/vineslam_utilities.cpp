@@ -616,7 +616,7 @@ void VineSLAMLocalization::iMarkerCallback(const visualization_msgs::msg::Intera
     // And deallocate the ones that are not needed anymore
     std::vector<vineslam_core::vertex_t> nodes_to_delete;
     map_->deactivateNodes(initial_pose, nodes_to_delete);
-    map_->deallocateNodes(nodes_to_delete, true);
+    map_->deallocateNodes(nodes_to_delete, config_.enable_mapping_);  // localization: the map files are only read
 
     // Publish TF using marker pose
     publishTransform(initial_pose, this->now());
