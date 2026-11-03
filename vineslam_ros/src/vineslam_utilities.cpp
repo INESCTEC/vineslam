@@ -555,19 +555,12 @@ void VineSLAMLocalization::setupInitializationMarker()
   // -------------------------------------------------------------------------------
   // ------ Compute the difference between map's and robot's datums
   // -------------------------------------------------------------------------------
-  vineslam_core::Pose initial_pose;
-  if (gnss_config_.use_gnss_ && gnss_config_.use_heading_)
+  // At the GNSS pose once the first fix arrives (moved from gpsCallback), at the origin until then.
+  // Never wait for it here: this runs in the constructor, before any callback
+  vineslam_core::Pose initial_pose = has_gnss_origin_ ? init_gnss_pose_ : vineslam_core::Pose(0, 0, 0, 0, 0, 0);
+  if (gnss_config_.use_gnss_ && !has_gnss_origin_)
   {
-    while (!has_gnss_origin_)  // wait until we get gnns and heading
-    {
-      RCLCPP_WARN(this->get_logger(), "\033[1;33mWaiting for GNSS to initialize interactive marker...\033[0m");
-      rclcpp::sleep_for(std::chrono::milliseconds(5));
-    }
-    initial_pose = init_gnss_pose_;
-  }
-  else
-  {
-    initial_pose = vineslam_core::Pose(0, 0, 0, 0, 0, 0);
+    RCLCPP_INFO(this->get_logger(), "Interactive marker at the origin: it moves to the GNSS pose with the first fix");
   }
 
   // Create the interactive marker menu entries
@@ -580,7 +573,7 @@ void VineSLAMLocalization::setupInitializationMarker()
       std::make_unique<interactive_markers::InteractiveMarkerServer>("vineslam/initialization_marker", get_node_base_interface(), get_node_clock_interface(), get_node_logging_interface(), get_node_topics_interface(), get_node_services_interface());
 
   // Create the 6-DoF interactive marker
-  std::string marker_name = "initialization_markers";
+  std::string marker_name = INITIALIZATION_MARKER;
   visualization_msgs::msg::InteractiveMarker imarker;
   make6DofMarker(imarker, initial_pose, marker_name);
 

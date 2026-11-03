@@ -347,6 +347,7 @@ void VineSLAMLocalization::loadStatusParameters()
   declareAndGet("status.error_sigma_xy", error_sigma_xy_);
   declareAndGet("status.error_sigma_yaw", error_sigma_yaw_);
   declareAndGet("status.stale_timeout", stale_timeout_);
+  declareAndGet("localization.last_pose_period", last_pose_period_);
   health_ = std::make_unique<vineslam_core::LocalizationHealth>(h);
   RCLCPP_INFO(this->get_logger(), "status: ERROR above %.3f m registration residual or %.1f s without a map correction; WARN above %.3f m, overlap below %.2f or %.1f s without a correction; held %.1f s", h.error_residual_, h.error_since_correction_,
               h.warn_residual_, h.warn_overlap_, h.warn_since_correction_, h.hold_);
@@ -521,13 +522,38 @@ VineSLAMLocalization::~VineSLAMLocalization()
       RCLCPP_WARN(this->get_logger(), "Stopped before the particle filter was initialised: last pose not saved");
       return;
     }
-    vineslam_core::Pose robot_pose = particle_filter_->getEstimatedPose();
+    saveLastPose();
+  }
+}
 
-    std::ofstream file;
-    std::string path = core_params_.topological_map_folder_ + "/vineslam_last_pose.txt";
-    file.open(path);
-    file << robot_pose.x_ << "," << robot_pose.y_ << "," << robot_pose.z_ << "," << robot_pose.R_ << "," << robot_pose.P_ << "," << robot_pose.Y_ << ",\n";
-    file.close();
+void VineSLAMLocalization::saveLastPose()
+{
+  if (!particle_filter_ || !initialized_)
+  {
+    return;
+  }
+  // Only a pose the status trusts: an unverified or wrong one would start the next run in the wrong place
+  if (!health_ || health_->level() != vineslam_core::HealthLevel::OK)
+  {
+    return;
+  }
+  const vineslam_core::Pose p = particle_filter_->getEstimatedPose();
+  const std::string path = core_params_.topological_map_folder_ + "/vineslam_last_pose.txt";
+  const std::string tmp = path + ".tmp";
+  {
+    std::ofstream file(tmp, std::ios::trunc);
+    file << std::setprecision(9) << p.x_ << "," << p.y_ << "," << p.z_ << "," << p.R_ << "," << p.P_ << "," << p.Y_ << ",\n";
+    file.flush();
+    if (!file)
+    {
+      RCLCPP_ERROR(this->get_logger(), "Could not write the last pose to %s", tmp.c_str());
+      return;
+    }
+  }
+  // Written aside and renamed: a power cut never leaves a truncated file
+  if (std::rename(tmp.c_str(), path.c_str()) != 0)
+  {
+    RCLCPP_ERROR(this->get_logger(), "Could not rename %s to %s", tmp.c_str(), path.c_str());
   }
 }
 
@@ -1224,6 +1250,19 @@ void VineSLAMLocalization::gpsCallback(const sensor_msgs::msg::NavSatFix::Shared
       {
         initializeParticleFilterUsingGNSS();
       }
+      else if (im_server_ && !initialized_)
+      {
+        tf2::Quaternion q;
+        q.setRPY(0.0, 0.0, yaw);
+        geometry_msgs::msg::Pose marker_pose;
+        marker_pose.position.x = init_gnss_pose_.x_;
+        marker_pose.position.y = init_gnss_pose_.y_;
+        marker_pose.position.z = init_gnss_pose_.z_;
+        marker_pose.orientation = tf2::toMsg(q);
+        im_server_->setPose(INITIALIZATION_MARKER, marker_pose);
+        im_server_->applyChanges();
+        RCLCPP_INFO(this->get_logger(), "Interactive marker moved to the GNSS pose [%.2f, %.2f, yaw %.1f deg]", init_gnss_pose_.x_, init_gnss_pose_.y_, yaw * 180.0 / M_PI);
+      }
       return;
     }
 
@@ -1484,82 +1523,55 @@ void VineSLAMLocalization::initializeParticleFilterUsingGNSS()
   RCLCPP_INFO(this->get_logger(), "Particle filter initialized using GNSS [%.2f, %.2f, %.2f]", init_gnss_pose_.x_, init_gnss_pose_.y_, init_gnss_pose_.z_);
 }
 
-void VineSLAMLocalization::initializeParticleFilterFromFile(const std::string& path)
+bool VineSLAMLocalization::initializeParticleFilterFromFile(const std::string& path)
 {
-  vineslam_core::Pose initial_pose;
   std::ifstream file(path);
-  if (file.is_open())
+  if (!file.is_open())
   {
-    float n;
-    int i = 0;
-    char c;
-    while (file >> n >> c && c == ',')
-    {
-      if (i == 0)
-      {
-        initial_pose.x_ = n;
-      }
-      else if (i == 1)
-      {
-        initial_pose.y_ = n;
-      }
-      else if (i == 2)
-      {
-        initial_pose.z_ = n;
-      }
-      else if (i == 3)
-      {
-        initial_pose.R_ = n;
-      }
-      else if (i == 4)
-      {
-        initial_pose.P_ = n;
-      }
-      else if (i == 5)
-      {
-        initial_pose.Y_ = n;
-      }
-      i++;
-    }
-    file.close();
+    RCLCPP_ERROR(this->get_logger(), "Initial pose file not found: %s", path.c_str());
+    return false;
   }
-  else
+  // x,y,z,roll,pitch,yaw,
+  float v[6];
+  int i = 0;
+  char c;
+  while (i < 6 && file >> v[i] >> c && c == ',')
   {
-    RCLCPP_WARN(this->get_logger(), "Initialization file not found");
+    i++;
   }
+  if (i < 6)
+  {
+    RCLCPP_ERROR(this->get_logger(), "Initial pose file %s has %d of the 6 values (x,y,z,roll,pitch,yaw,)", path.c_str(), i);
+    return false;
+  }
+  const vineslam_core::Pose initial_pose(v[0], v[1], v[2], v[3], v[4], v[5]);
 
   particle_filter_ = std::make_unique<vineslam_core::ParticleFilter>(pf_config_);
   particle_filter_->initialize(initial_pose);
   initialized_ = true;
 
-  RCLCPP_INFO(this->get_logger(), "Particle filter initialized using file [%.2f, %.2f, %.2f]", initial_pose.x_, initial_pose.y_, initial_pose.z_);
+  RCLCPP_INFO(this->get_logger(), "Particle filter initialized from %s [%.2f, %.2f, %.2f, yaw %.1f deg]", path.c_str(), initial_pose.x_, initial_pose.y_, initial_pose.z_, initial_pose.Y_ * 180.0 / M_PI);
+  return true;
 }
 
 void VineSLAMLocalization::initializeLocalizationOnlyMode()
 {
-  if (core_params_.initialization_type_ == 0)  // interactive marker
+  initialized_ = false;
+  const int type = core_params_.initialization_type_;
+  if (type == 1 || type == 2)
   {
-    initialized_ = false;
-    setupInitializationMarker();
+    const std::string path = core_params_.topological_map_folder_ + (type == 1 ? "/vineslam_last_pose.txt" : "/vineslam_fixed_pose.txt");
+    if (initializeParticleFilterFromFile(path))
+    {
+      return;
+    }
+    RCLCPP_ERROR(this->get_logger(), "No initial pose: set it with the interactive marker (vineslam/initialization_marker, 'Set pose')");
   }
-  else if (core_params_.initialization_type_ == 1)  // vineslam last pose
+  else if (type != 0)
   {
-    initialized_ = false;
-    std::string path = core_params_.topological_map_folder_ + "/vineslam_last_pose.txt";
-    RCLCPP_INFO(this->get_logger(), "Path: %s", path.c_str());
-    initializeParticleFilterFromFile(path);
+    RCLCPP_ERROR(this->get_logger(), "localization.initialization_type %d is not valid (0 marker, 1 last pose, 2 fixed pose): set the pose with the interactive marker", type);
   }
-  else if (core_params_.initialization_type_ == 2)  // fixed pose
-  {
-    initialized_ = false;
-    std::string path = core_params_.topological_map_folder_ + "/vineslam_fixed_pose.txt";
-    RCLCPP_INFO(this->get_logger(), "Path: %s", path.c_str());
-    initializeParticleFilterFromFile(path);
-  }
-  else
-  {
-    RCLCPP_WARN(this->get_logger(), "Initialization type choosen is wrong. Valid values are 0, 1, or 2. Please fix this and reinitialize vineslam");
-  }
+  setupInitializationMarker();
 }
 
 // ============================================================================
@@ -2204,6 +2216,11 @@ void VineSLAMLocalization::performLocalizationUpdate(vineslam_core::Pose current
   updateHealth(timestamp);
   publishPose(timestamp);
   publishStatus();
+  if (!config_.enable_mapping_ && last_pose_period_ > 0.0 && (last_pose_saved_stamp_ < 0.0 || timestamp.seconds() - last_pose_saved_stamp_ >= last_pose_period_))
+  {
+    last_pose_saved_stamp_ = timestamp.seconds();
+    saveLastPose();
+  }
   if (config_.publish_particles_)
   {
     publishParticles(timestamp);

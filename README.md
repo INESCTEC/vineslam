@@ -209,8 +209,9 @@ ros2 launch vineslam_ros localization.launch.py
 ```
 Parameters in [`vineslam_ros/config/localization.yaml`](./vineslam_ros/config/localization.yaml) (same frames,
 sensors and LiDAR settings as the map was built with, plus the initial pose,
-`localization.initialization_type`: 0 interactive marker in RViz, 1 last pose of the previous run,
-2 fixed pose from a file in the map folder); remappings and map folder in
+`localization.initialization_type`: 0 interactive marker in RViz, 1 last pose of the previous run
+(saved every `localization.last_pose_period` while the status is OK), 2 fixed pose from a file in the
+map folder; 1 and 2 fall back to the marker if the file is missing); remappings and map folder in
 [`vineslam_ros/launch/localization.launch.py`](./vineslam_ros/launch/localization.launch.py).
 
 ### Running on recorded bags

@@ -271,11 +271,13 @@ private:
   double min_sigma_xy_ = 0.05, min_sigma_z_ = 0.05, min_sigma_angle_ = 0.0087;                 ///< Floors [m, rad]
   double drift_xy_ = 0.05, drift_yaw_ = 0.0087;                                                ///< Growth of the sigmas per metre since the last correction [m/m, rad/m]
   double error_sigma_xy_ = 1.0, error_sigma_yaw_ = 0.0873;                                     ///< At least these while ERROR
-  double stale_timeout_ = 1.0;                                                                 ///< No odometry for longer: ERROR [s]
-  rclcpp::Time last_odom_receipt_;                                                             ///< ROS time of the last odometry message
-  bool stale_ = false;                                                                         ///< No odometry for stale_timeout_
-  rclcpp::Publisher<diagnostic_msgs::msg::DiagnosticStatus>::SharedPtr status_publisher_;      ///< vineslam/localization/status
-  rclcpp::TimerBase::SharedPtr status_timer_;                                                  ///< Detects missing odometry
+  double last_pose_period_ = 5.0;                                                              ///< Save the last pose every period [s] (0: only on shutdown)
+  double last_pose_saved_stamp_ = -1.0;
+  double stale_timeout_ = 1.0;                                                             ///< No odometry for longer: ERROR [s]
+  rclcpp::Time last_odom_receipt_;                                                         ///< ROS time of the last odometry message
+  bool stale_ = false;                                                                     ///< No odometry for stale_timeout_
+  rclcpp::Publisher<diagnostic_msgs::msg::DiagnosticStatus>::SharedPtr status_publisher_;  ///< vineslam/localization/status
+  rclcpp::TimerBase::SharedPtr status_timer_;                                              ///< Detects missing odometry
   /** @brief Declares the status.* parameters */
   void loadStatusParameters();
   /** @brief Updates health_ at this update (before the pose is published) */
@@ -368,6 +370,7 @@ private:
     int status_ = -1;
   } last_gnss_fix_;
   static constexpr double BACKEND_GNSS_SIGMA_XY = 0.05;                                         ///< When the fix has no covariance [m]
+  static constexpr const char* INITIALIZATION_MARKER = "initialization_markers";                ///< Name of the interactive marker
   double backend_gnss_sigma_z_ = 0.1;                                                           ///< Vertical sigma [m] (large when the receiver gives no altitude)
   double backend_gnss_sigma_xy_min_ = 0.0;                                                      ///< Floor of the horizontal sigma of the GNSS factors (consecutive fixes have correlated errors) [m]
   int backend_gnss_min_status_ = 0;                                                             ///< Minimum NavSatStatus.status for a GNSS factor
@@ -752,12 +755,20 @@ private:
   void initializeParticleFilterUsingGNSS();
 
   /**
-   * @brief Initialize particle filter from a pose stored in a file
+   * @brief Initialize particle filter from a pose stored in a file (x,y,z,roll,pitch,yaw,)
    *
-   * Used in localization-only mode if the user saves the last robot pose
-   * of a fixed pose in a file
+   * Used in localization-only mode with the last pose of the previous run or a fixed pose.
+   * @return false (with an ERROR log) when the file is missing or has fewer than 6 values
    */
-  void initializeParticleFilterFromFile(const std::string& path);
+  bool initializeParticleFilterFromFile(const std::string& path);
+
+  /**
+   * @brief Save the current pose to <map folder>/vineslam_last_pose.txt (localization only)
+   *
+   * Called every localization.last_pose_period and on shutdown; only while the status is OK,
+   * so the file keeps the last trusted pose. Written to a temporary file and renamed.
+   */
+  void saveLastPose();
 
   /**
    * @brief Initialize the localization system in localization-only mode
@@ -767,19 +778,12 @@ private:
    * selection, automatic initialization from last saved pose, or fixed pose initialization.
    *
    * The initialization type is determined by core_params_.initialization_type_:
-   * - Type 0: Interactive marker - Creates a 6-DOF marker in RViz for manual pose selection
-   *           (requires user interaction, initialized_ = false until pose is set)
-   * - Type 1: Last pose - Automatically loads pose from "vineslam_last_pose.txt"
-   *           (requires user interaction via menu, initialized_ = false until confirmed)
-   * - Type 2: Fixed pose - Automatically loads and initializes from "vineslam_fixed_pose.txt"
-   *           (fully automatic, initialized_ = true immediately)
+   * - Type 0: Interactive marker - 6-DOF marker in RViz, 'Set pose' initializes the filter
+   * - Type 1: Last pose - "vineslam_last_pose.txt" in the map folder (saved periodically)
+   * - Type 2: Fixed pose - "vineslam_fixed_pose.txt" in the map folder
    *
-   * @note Type 0 and 1 require subsequent user action to complete initialization
-   * @note Type 2 provides immediate autonomous initialization
-   * @note Invalid initialization types (not 0, 1, or 2) will log a warning and not initialize
-   *
-   * @see setupInitializationMarker() for interactive marker creation
-   * @see initializeParticleFilterFromFile() for file-based initialization
+   * Types 1 and 2 fall back to the interactive marker (with an ERROR log) when the file is
+   * missing or invalid, and so does an invalid type.
    */
   void initializeLocalizationOnlyMode();
 
