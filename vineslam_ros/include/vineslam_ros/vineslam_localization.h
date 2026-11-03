@@ -265,9 +265,7 @@ private:
   vineslam_core::ScanToMapResult last_scan_to_map_;                                           ///< Last optimisation
   vineslam_core::Pose last_scan_to_map_correction_;                                           ///< Its optimised pose minus the start (map frame position, angles)
   size_t scan_to_map_count_ = 0;                                                              ///< Optimisations run
-  size_t scan_to_map_degenerate_ = 0;                                                         ///< ... with degenerate directions
   size_t scan_to_map_no_map_ = 0;                                                             ///< LiDAR updates without a local map yet
-  double scan_to_map_sum_dyaw_ = 0.0, scan_to_map_sum_dz_ = 0.0;                              ///< Sums of the corrections (systematic bias)
   rclcpp::Publisher<geometry_msgs::msg::PoseStamped>::SharedPtr scan_to_map_pose_publisher_;  ///< /vineslam/scan_to_map/pose
 
   // Keyframes (Fase 2 F2.1): mapping.keyframes.* / mapping.map_from_keyframes
@@ -382,7 +380,6 @@ private:
   std::unique_ptr<tf2_ros::Buffer> tf_buffer_;                     ///< TF2 transform buffer
   std::unique_ptr<tf2_ros::TransformListener> tf_listener_;        ///< TF2 transform listener
   std::unique_ptr<tf2_ros::TransformBroadcaster> tf_broadcaster_;  ///< TF2 transform broadcaster
-  nav_msgs::msg::Path path_msg_;                                   ///< Accumulated path for visualization
 
   // ============================================================================
   // SUBSCRIBERS
@@ -402,7 +399,6 @@ private:
 
   rclcpp::Publisher<geometry_msgs::msg::PoseWithCovarianceStamped>::SharedPtr pose_publisher_;    ///< Estimated pose publisher
   rclcpp::Publisher<geometry_msgs::msg::PoseArray>::SharedPtr particles_publisher_;               ///< Particle cloud publisher
-  rclcpp::Publisher<nav_msgs::msg::Path>::SharedPtr path_publisher_;                              ///< Accumulated path publisher
   rclcpp::Publisher<geometry_msgs::msg::PoseStamped>::SharedPtr gps_publisher_;                   ///< GPS input visualization publisher
   rclcpp::Publisher<nav_msgs::msg::Odometry>::SharedPtr odom_publisher_;                          ///< Odometry input visualization publisher
   rclcpp::Publisher<std_msgs::msg::String>::SharedPtr stats_publisher_;                           ///< Statistics publisher (JSON format)
@@ -486,8 +482,6 @@ private:
   std::vector<vineslam_core::Planar> latest_planars_;            ///< Latest planar features from LiDAR
   std::vector<vineslam_core::Planar> latest_planars_less_flat_;  ///< Latest less-flat planar features
   static constexpr double PLANAR_VOXEL_SIZE = 0.2;               ///< Voxel of the less-flat planars [m]
-  size_t planars_input_ = 0;                                     ///< Less-flat planars of the last scan before the voxel filter
-  size_t planars_kept_ = 0;                                      ///< ... and after it
   vineslam_core::SemiPlane latest_ground_plane_;                 ///< Latest ground plane from LiDAR
 
   // LiDAR scan synchronisation (lidar.sync_features / lidar.align_to_update_time)
@@ -515,7 +509,6 @@ private:
   // ============================================================================
 
   size_t processed_updates_ = 0;       ///< Total number of filter updates processed
-  size_t successful_updates_ = 0;      ///< Number of successful filter updates
   double last_processing_time_ = 0.0;  ///< Last processing time (ms)
 
   // ============================================================================
@@ -815,16 +808,6 @@ private:
   void publishPose(const rclcpp::Time& timestamp);
 
   /**
-   * @brief Publish accumulated trajectory path
-   *
-   * Publishes the full history of estimated poses as a Path message for
-   * visualization in RViz. Useful for trajectory analysis.
-   *
-   * @param timestamp ROS timestamp for the path message
-   */
-  void publishPath(const rclcpp::Time& timestamp);
-
-  /**
    * @brief Publish particle cloud for visualization
    *
    * Publishes all particle poses as a PoseArray for visualization in RViz.
@@ -852,6 +835,13 @@ private:
    * @param timestamp ROS timestamp for the transform
    */
   void publishTransform(const vineslam_core::Pose& pose, const rclcpp::Time& timestamp);
+
+  /** @brief Visualisation / debugging outputs are built only when somebody listens (CPU on the robots) */
+  template <typename PublisherT>
+  static bool hasSubscribers(const PublisherT& publisher)
+  {
+    return publisher && publisher->get_subscription_count() > 0;
+  }
 
   /**
    * @brief Publish 3D and topological maps

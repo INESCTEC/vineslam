@@ -577,7 +577,6 @@ void VineSLAMLocalization::initializeRosInterface()
     graph_pf_path_publisher_ = this->create_publisher<nav_msgs::msg::Path>("vineslam/graph/pf_path", rclcpp::QoS(1).transient_local());
   }
   particles_publisher_ = this->create_publisher<geometry_msgs::msg::PoseArray>("vineslam/localization/particles", config_.queue_size_);
-  path_publisher_ = this->create_publisher<nav_msgs::msg::Path>("vineslam/path", config_.queue_size_);
   gps_publisher_ = this->create_publisher<geometry_msgs::msg::PoseStamped>("vineslam/input/gps", config_.queue_size_);
   odom_publisher_ = this->create_publisher<nav_msgs::msg::Odometry>("vineslam/input/odom", config_.queue_size_);
   stats_publisher_ = this->create_publisher<std_msgs::msg::String>("vineslam/localization/stats", config_.queue_size_);
@@ -1235,7 +1234,7 @@ void VineSLAMLocalization::gpsCallback(const sensor_msgs::msg::NavSatFix::Shared
       gps_position_map = fromIsometry(toIsometry(map_to_enu).inverse() * toIsometry(gps_position_enu));
     }
 #endif
-    if (in_map_frame)
+    if (in_map_frame && hasSubscribers(gps_publisher_))
     {
       geometry_msgs::msg::PoseStamped gnss_pose;
       gnss_pose.pose = poseToGeometryMsg(gps_position_map);
@@ -1298,12 +1297,15 @@ void VineSLAMLocalization::odomCallback(const nav_msgs::msg::Odometry::SharedPtr
     // Perform localization update
     performLocalizationUpdate(current_odom, msg->header.stamp);
 
-    // Publish odom input tf
-    nav_msgs::msg::Odometry odom_msg = poseToOdometryMsg(current_odom);
-    odom_msg.header.stamp = this->now();
-    odom_msg.header.frame_id = core_params_.world_frame_id_;
-    odom_msg.child_frame_id = core_params_.base_frame_id_;
-    odom_publisher_->publish(odom_msg);
+    // Odometry input in the map frame (debugging, evaluation)
+    if (hasSubscribers(odom_publisher_))
+    {
+      nav_msgs::msg::Odometry odom_msg = poseToOdometryMsg(current_odom);
+      odom_msg.header.stamp = this->now();
+      odom_msg.header.frame_id = core_params_.world_frame_id_;
+      odom_msg.child_frame_id = core_params_.base_frame_id_;
+      odom_publisher_->publish(odom_msg);
+    }
 
     // Delete topological nodes far away to the robot
     std::vector<vineslam_core::vertex_t> nodes_to_delete;
@@ -1390,8 +1392,6 @@ void VineSLAMLocalization::planarsLessFlatCallback(const sensor_msgs::msg::Point
   // The planars of the filter and the map: the less-flat planars, one per voxel, so that the near
   // points do not dominate
   std::vector<vineslam_core::Planar> planars = vineslam_core::voxelFilter(latest_planars_less_flat_, static_cast<float>(PLANAR_VOXEL_SIZE));
-  planars_input_ = latest_planars_less_flat_.size();
-  planars_kept_ = planars.size();
   scan_assembler_.addPlanars(rclcpp::Time(msg->header.stamp).nanoseconds(), std::move(planars));
 }
 
@@ -2121,7 +2121,6 @@ void VineSLAMLocalization::performLocalizationUpdate(vineslam_core::Pose current
   }
   // ===== UPDATE STEP =====
   bool updated = particle_filter_->update();
-  successful_updates_ += updated;
   // Only update map when the PF is updated
   if (updated)
   {
@@ -2152,7 +2151,6 @@ void VineSLAMLocalization::performLocalizationUpdate(vineslam_core::Pose current
   }
   // Publish results
   publishPose(timestamp);
-  // publishPath(timestamp);  // NOTE (André Aguiar): this is commented because, as the path grows, the publish time increases. Not good for real-time!
   if (config_.publish_particles_)
   {
     publishParticles(timestamp);
@@ -2909,9 +2907,10 @@ void VineSLAMLocalization::applyScanToMap(const vineslam_core::Pose& start, cons
   if (last_scan_to_map_.optimised_)
   {
     ++scan_to_map_count_;
-    scan_to_map_degenerate_ += last_scan_to_map_.degenerate_ ? 1 : 0;
-    scan_to_map_sum_dyaw_ += last_scan_to_map_correction_.Y_;
-    scan_to_map_sum_dz_ += last_scan_to_map_correction_.z_;
+  }
+  if (!hasSubscribers(scan_to_map_pose_publisher_))
+  {
+    return;
   }
   geometry_msgs::msg::PoseStamped msg;
   msg.header.stamp = timestamp;
@@ -2942,11 +2941,7 @@ std::string VineSLAMLocalization::generateStatsJson() const
   json << std::fixed << std::setprecision(3);
   json << "{";
   json << "\"processed_updates\":" << processed_updates_ << ",";
-  json << "\"successful_updates\":" << successful_updates_ << ",";
-  json << "\"resamples\":" << pf_stats.resample_count_ << ",";
   json << "\"ess\":" << pf_stats.effective_sample_size_ / static_cast<float>(std::max<size_t>(1, pf_config_.num_particles_)) << ",";
-  json << "\"spread_yaw\":" << std::setprecision(7) << pf_stats.pose_uncertainty_.Y_ << std::setprecision(3) << ",";
-  json << "\"success_rate\":" << (processed_updates_ > 0 ? (double)successful_updates_ / processed_updates_ : 0.0) << ",";
   json << "\"last_processing_time_ms\":" << last_processing_time_ << ",";
   {
     // Resident memory of the process (memory must not grow with time, v3 S5)
@@ -2955,15 +2950,11 @@ std::string VineSLAMLocalization::generateStatsJson() const
     statm >> pages_total >> pages_resident;
     json << "\"rss_mb\":" << static_cast<double>(pages_resident) * static_cast<double>(sysconf(_SC_PAGESIZE)) / (1024.0 * 1024.0) << ",";
   }
+  // Particle spread (not a confidence: the scan-to-map corrections move the particles rigidly)
   json << "\"pose_uncertainty\":{";
   json << "\"x\":" << pf_stats.pose_uncertainty_.x_ << ",";
   json << "\"y\":" << pf_stats.pose_uncertainty_.y_ << ",";
-  json << "\"yaw\":" << pf_stats.pose_uncertainty_.Y_;
-  json << "},";
-  json << "\"weight_stats\":{";
-  json << "\"min\":" << pf_stats.min_weight_ << ",";
-  json << "\"max\":" << pf_stats.max_weight_ << ",";
-  json << "\"variance\":" << pf_stats.weight_variance_;
+  json << "\"yaw\":" << std::setprecision(5) << pf_stats.pose_uncertainty_.Y_ << std::setprecision(3);
   json << "}";
   if (lidar_model_)
   {
@@ -2971,22 +2962,7 @@ std::string VineSLAMLocalization::generateStatsJson() const
     auto kind = [&json](const char* name, const vineslam_core::CorrespondenceKindStats& k) {
       json << "\"" << name << "\":{\"queried\":" << k.queried_ << ",\"matched\":" << k.matched_ << ",\"outside_map\":" << k.outside_map_ << ",\"few_neighbours\":" << k.few_neighbours_ << ",\"degenerate\":" << k.degenerate_
            << ",\"too_thick\":" << k.too_thick_ << ",\"median_thickness\":" << std::setprecision(4) << k.median_thickness_ << std::setprecision(3);
-      // Per range band (0-3, 3-5, 5-10, 10-20, >20 m from the robot)
-      auto band = [&json](const char* key, const size_t* v) {
-        json << ",\"" << key << "\":[";
-        for (int b = 0; b < vineslam_core::CorrespondenceKindStats::RANGE_BANDS; ++b)
-        {
-          json << (b ? "," : "") << v[b];
-        }
-        json << "]";
-      };
-      json << ",\"by_range\":{";
-      json << "\"bands_m\":[0,3,5,10,20]";
-      band("queried", k.queried_by_range_);
-      band("matched", k.matched_by_range_);
-      band("few_neighbours", k.few_neighbours_by_range_);
-      band("too_thick", k.too_thick_by_range_);
-      json << "}}";
+      json << "}";
     };
     json << ",\"lidar_correspondences\":{";
     json << "\"updates\":" << d.updates_ << ",";
@@ -3004,7 +2980,6 @@ std::string VineSLAMLocalization::generateStatsJson() const
   json << ",\"lidar_sync\":{\"scans\":" << a.taken_ << ",\"completed\":" << a.completed_ << ",\"incomplete\":" << a.incomplete_ << ",\"skipped\":" << a.skipped_ << ",\"out_of_order\":" << a.out_of_order_ << ",\"waits\":" << sync_stats_.waits_
        << ",\"aligned\":" << sync_stats_.aligned_ << ",\"unaligned\":" << sync_stats_.unaligned_ << std::setprecision(5) << ",\"age_ms\":" << sync_stats_.age_ms_ << ",\"align_dxy\":" << sync_stats_.align_dxy_
        << ",\"align_dyaw\":" << sync_stats_.align_dyaw_ << std::setprecision(3) << "}";
-  json << ",\"planars\":{\"less_flat\":" << planars_input_ << ",\"kept\":" << planars_kept_ << "}";
   if (keyframe_selector_)
   {
     const vineslam_core::Pose pose = particle_filter_->getEstimatedPose();
@@ -3052,15 +3027,13 @@ std::string VineSLAMLocalization::generateStatsJson() const
   {
     const auto& r = last_scan_to_map_;
     const auto& d = last_scan_to_map_correction_;
-    const double n = static_cast<double>(std::max<size_t>(1, scan_to_map_count_));
     // Local map: the latest keyframes (SLAM) or the map around the robot (localization)
     const vineslam_core::KeyframeLocalMap* local_map = config_.enable_mapping_ ? scan_to_map_map_.get() : prior_local_map_.get();
-    json << ",\"scan_to_map\":{\"count\":" << scan_to_map_count_ << ",\"applied\":" << scan_to_map_applied_ << ",\"rejected\":" << scan_to_map_rejected_ << ",\"no_map\":" << scan_to_map_no_map_ << ",\"degenerate_count\":" << scan_to_map_degenerate_
-         << ",\"multimodal\":" << scan_to_map_multimodal_ << ",\"limited\":" << scan_to_map_limited_ << ",\"keyframes\":" << (scan_to_map_map_ ? scan_to_map_map_->keyframes() : 0) << ",\"global_map_ms\":" << scan_to_map_global_ms_
+    json << ",\"scan_to_map\":{\"count\":" << scan_to_map_count_ << ",\"applied\":" << scan_to_map_applied_ << ",\"rejected\":" << scan_to_map_rejected_ << ",\"no_map\":" << scan_to_map_no_map_ << ",\"multimodal\":" << scan_to_map_multimodal_
+         << ",\"limited\":" << scan_to_map_limited_ << ",\"keyframes\":" << (scan_to_map_map_ ? scan_to_map_map_->keyframes() : 0) << ",\"global_map_ms\":" << scan_to_map_global_ms_
          << ",\"map_corners\":" << (local_map ? local_map->corners().size() : 0) << ",\"map_surfaces\":" << (local_map ? local_map->surfaces().size() : 0) << ",\"optimised\":" << (r.optimised_ ? "true" : "false")
-         << ",\"converged\":" << (r.converged_ ? "true" : "false") << ",\"degenerate\":" << (r.degenerate_ ? "true" : "false") << ",\"iterations\":" << r.iterations_ << ",\"corners\":" << r.corner_correspondences_
-         << ",\"surfaces\":" << r.surface_correspondences_ << std::setprecision(5) << ",\"dx\":" << d.x_ << ",\"dy\":" << d.y_ << ",\"dz\":" << d.z_ << ",\"droll\":" << d.R_ << ",\"dpitch\":" << d.P_ << ",\"dyaw\":" << d.Y_
-         << ",\"mean_dyaw\":" << scan_to_map_sum_dyaw_ / n << ",\"mean_dz\":" << scan_to_map_sum_dz_ / n << ",\"min_eigenvalue\":" << r.eigenvalues_(0) << std::setprecision(3) << ",\"time_ms\":" << r.time_ms_
+         << ",\"converged\":" << (r.converged_ ? "true" : "false") << ",\"iterations\":" << r.iterations_ << ",\"corners\":" << r.corner_correspondences_ << ",\"surfaces\":" << r.surface_correspondences_ << std::setprecision(5) << ",\"dx\":" << d.x_
+         << ",\"dy\":" << d.y_ << ",\"dz\":" << d.z_ << ",\"droll\":" << d.R_ << ",\"dpitch\":" << d.P_ << ",\"dyaw\":" << d.Y_ << ",\"min_eigenvalue\":" << r.eigenvalues_(0) << std::setprecision(3) << ",\"time_ms\":" << r.time_ms_
          << ",\"scan_corners\":" << r.scan_corners_ << ",\"scan_surfaces\":" << r.scan_surfaces_ << std::setprecision(4)
          << ",\"surface_fraction\":" << (r.scan_surfaces_ > 0 ? static_cast<double>(r.surface_correspondences_) / static_cast<double>(r.scan_surfaces_) : 0.0) << ",\"corner_residual\":" << r.corner_residual_
          << ",\"surface_residual\":" << r.surface_residual_ << std::setprecision(3) << "}";

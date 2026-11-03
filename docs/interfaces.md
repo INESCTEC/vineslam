@@ -131,12 +131,12 @@ Multi-sensor particle filter localization with topological mapping.
 | Topic | Message Type | Description |
 |-------|-------------|-------------|
 | `/vineslam/localization/pose` | [geometry_msgs/PoseWithCovarianceStamped](https://docs.ros2.org/humble/api/geometry_msgs/msg/PoseWithCovarianceStamped.html) | Estimated robot pose with covariance |
-| `/vineslam/localization/particles` | [geometry_msgs/PoseArray](https://docs.ros2.org/humble/api/geometry_msgs/msg/PoseArray.html) | Particle filter particle cloud |
+| `/vineslam/localization/particles` | [geometry_msgs/PoseArray](https://docs.ros2.org/humble/api/geometry_msgs/msg/PoseArray.html) | Particle filter particle cloud (only built when subscribed) |
 | `/vineslam/localization/stats` | [std_msgs/String](https://docs.ros2.org/humble/api/std_msgs/msg/String.html) | Particle filter statistics (JSON). `scan_to_map` (SLAM and localization; `multimodal`: localization updates not optimised because the particle filter is not unimodal; `limited`: localization corrections above 0.5 m / 3° applied capped to those limits; `scan_corners` / `scan_surfaces`: scan features given to the optimiser, `surface_fraction`: surface correspondences / scan surfaces (overlap with the map), `corner_residual` / `surface_residual`: mean unweighted point-to-line / point-to-plane distance of the correspondences at the last iteration [m]); `since_applied` (`lidar_updates`, odometry `distance` [m], `time` [s] since the last applied scan-to-map correction, −1 before the first); `since_lidar_update`: time since the last update with a LiDAR scan [s]. In localization only, `prior_local_map`: the scan-to-map local map made of the keyframe maps of the topological nodes in memory (`nodes`, `corners`, `surfaces`, `build_ms`) |
 | `/vineslam/localization/current_state` | [std_msgs/String](https://docs.ros2.org/humble/api/std_msgs/msg/String.html) | Current localization state |
-| `/vineslam/localization/correspondences` | [visualization_msgs/MarkerArray](https://docs.ros2.org/humble/api/visualization_msgs/msg/MarkerArray.html) | Feature correspondences visualization |
+| `/vineslam/localization/correspondences` | [visualization_msgs/MarkerArray](https://docs.ros2.org/humble/api/visualization_msgs/msg/MarkerArray.html) | Feature correspondences visualization (only computed when subscribed) |
 | `/vineslam/keyframes` | [geometry_msgs/PoseArray](https://docs.ros2.org/humble/api/geometry_msgs/msg/PoseArray.html) | Only with `mapping.enable_mapping`: poses of all keyframes, republished when one is created (transient local) |
-| `/vineslam/scan_to_map/pose` | [geometry_msgs/PoseStamped](https://docs.ros2.org/humble/api/geometry_msgs/msg/PoseStamped.html) | Only with mapping: pose optimised by the scan-to-map step from the dominant particle cluster, before it is applied to the particles |
+| `/vineslam/scan_to_map/pose` | [geometry_msgs/PoseStamped](https://docs.ros2.org/humble/api/geometry_msgs/msg/PoseStamped.html) | Pose optimised by the scan-to-map step from the dominant particle cluster, before it is applied to the particles (only when subscribed) |
 | `/vineslam/scan_to_map/map` | [sensor_msgs/PointCloud2](https://docs.ros2.org/humble/api/sensor_msgs/msg/PointCloud2.html) | Only with `scan_to_map.publish_map`: the optimiser's local map, i.e. the latest keyframes (SLAM) or the keyframe maps of the nodes in memory (localization), when rebuilt (transient local) |
 | `/vineslam/scan_to_map/map_global` | [sensor_msgs/PointCloud2](https://docs.ros2.org/humble/api/sensor_msgs/msg/PointCloud2.html) | Only with `scan_to_map.publish_map`: the whole map of the keyframe clouds at their current (pose graph) poses, voxel 0.4 m, republished after every loop closure and every 30 keyframes (node files read one at a time; transient local). In localization: the keyframe maps of the whole map, once at start-up |
 | `/vineslam/graph/markers` | [visualization_msgs/MarkerArray](https://docs.ros2.org/humble/api/visualization_msgs/msg/MarkerArray.html) | Only with `mapping.pose_graph.enabled`: graph nodes (coloured by the correction to the PF pose), PF edges, corrections, GNSS fixes, links and 2σ discs, loop closures (`loops` green, latest rejected attempts `loops_rejected` red) (transient local) |
@@ -146,17 +146,17 @@ Multi-sensor particle filter localization with topological mapping.
 **Mapping Outputs:**
 | Topic | Message Type | Description |
 |-------|-------------|-------------|
-| `/vineslam/mapping/corners` | [sensor_msgs/PointCloud2](https://docs.ros2.org/humble/api/sensor_msgs/msg/PointCloud2.html) | Global corner feature map |
-| `/vineslam/mapping/planars` | [sensor_msgs/PointCloud2](https://docs.ros2.org/humble/api/sensor_msgs/msg/PointCloud2.html) | Global planar feature map |
-| `/vineslam/mapping/ground` | [sensor_msgs/PointCloud2](https://docs.ros2.org/humble/api/sensor_msgs/msg/PointCloud2.html) | Global ground plane map |
-| `/vineslam/mapping/topological` | [visualization_msgs/MarkerArray](https://docs.ros2.org/humble/api/visualization_msgs/msg/MarkerArray.html) | Topological map visualization |
+| `/vineslam/mapping/corners` | [sensor_msgs/PointCloud2](https://docs.ros2.org/humble/api/sensor_msgs/msg/PointCloud2.html) | Global corner feature map (every 0.5 s, only when subscribed) |
+| `/vineslam/mapping/planars` | [sensor_msgs/PointCloud2](https://docs.ros2.org/humble/api/sensor_msgs/msg/PointCloud2.html) | Global planar feature map (every 0.5 s, only when subscribed) |
+| `/vineslam/mapping/ground` | [sensor_msgs/PointCloud2](https://docs.ros2.org/humble/api/sensor_msgs/msg/PointCloud2.html) | Global ground plane map (every 0.5 s, only when subscribed) |
+| `/vineslam/mapping/topological` | [visualization_msgs/MarkerArray](https://docs.ros2.org/humble/api/visualization_msgs/msg/MarkerArray.html) | Topological map visualization (every 0.5 s, only when subscribed) |
 | `/vineslam/mapping/stats` | [std_msgs/String](https://docs.ros2.org/humble/api/std_msgs/msg/String.html) | Mapping statistics (published every 5s): JSON with `corners`/`planars` (processed, inserted, updated, rejected), `ground` (processed, inserted, rejected) and `map_queries` (total, failed) |
 
 **Debug Outputs:**
 | Topic | Message Type | Description |
 |-------|-------------|-------------|
-| `/vineslam/input/gps` | [geometry_msgs/PoseStamped](https://docs.ros2.org/humble/api/geometry_msgs/msg/PoseStamped.html) | GPS measurements in map frame |
-| `/vineslam/input/odom` | [nav_msgs/Odometry](https://docs.ros2.org/humble/api/nav_msgs/msg/Odometry.html) | Processed odometry data |
+| `/vineslam/input/gps` | [geometry_msgs/PoseStamped](https://docs.ros2.org/humble/api/geometry_msgs/msg/PoseStamped.html) | GPS measurements in map frame (only when subscribed) |
+| `/vineslam/input/odom` | [nav_msgs/Odometry](https://docs.ros2.org/humble/api/nav_msgs/msg/Odometry.html) | Processed odometry data, map frame (only when subscribed) |
 | `/vineslam/imu/attitude` | [geometry_msgs/Vector3Stamped](https://docs.ros2.org/humble/api/geometry_msgs/msg/Vector3Stamped.html) | IMU attitude in `base_frame_id` from the gyro + accelerometer complementary filter: `x` = roll, `y` = pitch [rad, REP-103], `z` unused. Published for every IMU message once the IMU → base TF is available |
 
 #### Transform Frames
@@ -290,7 +290,6 @@ Add displays for:
 - `/vineslam/localization/particles` - Particle cloud
 - `/vineslam/mapping/corners` - Corner map
 - `/vineslam/mapping/topological` - Topological map
-- `/vineslam/path` - Robot trajectory
 - `/vineslam/lidar_odom/pose` - Standalone LiDAR (ICP) odometry pose, when `vineslam_lidar_odometry_node` is running
 
 ---

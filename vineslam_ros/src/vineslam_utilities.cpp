@@ -38,25 +38,12 @@ void VineSLAMLocalization::publishPose(const rclcpp::Time& timestamp)
   }
 }
 
-void VineSLAMLocalization::publishPath(const rclcpp::Time& timestamp)
-{
-  vineslam_core::Pose pose, uncertainty;
-  particle_filter_->getEstimatedPoseWithUncertainty(pose, uncertainty);
-
-  geometry_msgs::msg::PoseStamped pose_msg;
-  pose_msg.header.stamp = timestamp;
-  pose_msg.header.frame_id = core_params_.world_frame_id_;
-  pose_msg.pose = poseToGeometryMsg(pose);
-
-  path_msg_.header.stamp = timestamp;
-  path_msg_.header.frame_id = core_params_.world_frame_id_;
-  path_msg_.poses.push_back(pose_msg);
-
-  path_publisher_->publish(path_msg_);
-}
-
 void VineSLAMLocalization::publishParticles(const rclcpp::Time& timestamp)
 {
+  if (!hasSubscribers(particles_publisher_))
+  {
+    return;
+  }
   const auto& particles = particle_filter_->getParticlesRef();
 
   geometry_msgs::msg::PoseArray particles_msg;
@@ -116,7 +103,7 @@ void VineSLAMLocalization::publishMaps(const rclcpp::Time& timestamp)
     // ========================================================================
     // Publish Corner Features Map
     // ========================================================================
-    if (corners_map_publisher_)
+    if (hasSubscribers(corners_map_publisher_))
     {
       std::vector<vineslam_core::Corner> all_corners = map_->getCorners();
 
@@ -159,7 +146,7 @@ void VineSLAMLocalization::publishMaps(const rclcpp::Time& timestamp)
     // ========================================================================
     // Publish Planar Features Map
     // ========================================================================
-    if (planars_map_publisher_)
+    if (hasSubscribers(planars_map_publisher_))
     {
       std::vector<vineslam_core::Planar> all_planars = map_->getPlanars();
 
@@ -202,7 +189,7 @@ void VineSLAMLocalization::publishMaps(const rclcpp::Time& timestamp)
     // ========================================================================
     // Publish Ground Plane Features Map
     // ========================================================================
-    if (ground_map_publisher_)
+    if (hasSubscribers(ground_map_publisher_))
     {
       std::vector<vineslam_core::Point> all_ground_points = map_->getGroundPoints();
 
@@ -242,7 +229,7 @@ void VineSLAMLocalization::publishMaps(const rclcpp::Time& timestamp)
     // ========================================================================
     // Publish Topological Map Structure
     // ========================================================================
-    if (topological_map_publisher_)
+    if (hasSubscribers(topological_map_publisher_))
     {
       visualization_msgs::msg::MarkerArray marker_array;
 
@@ -474,6 +461,11 @@ std_msgs::msg::ColorRGBA VineSLAMLocalization::getCorrespondenceColor(float dist
 
 void VineSLAMLocalization::publishCorrespondences(const rclcpp::Time& timestamp)
 {
+  // Recomputes the corner correspondences against the map: only for RViz
+  if (!hasSubscribers(correspondences_publisher_))
+  {
+    return;
+  }
   try
   {
     // Get best particle
