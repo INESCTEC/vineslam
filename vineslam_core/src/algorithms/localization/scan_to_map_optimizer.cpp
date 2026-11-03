@@ -81,7 +81,7 @@ void ScanToMapOptimizer::cornerRows(const std::vector<Eigen::Vector3f>& corners,
     const float s = 1.0f - 0.9f * std::abs(ld2);
     if (s > config_.min_weight_)
     {
-      rows.push_back({ p, s * grad, s * ld2 });
+      rows.push_back({ p, s * grad, s * ld2, std::abs(ld2) });
     }
   }
 }
@@ -130,7 +130,7 @@ void ScanToMapOptimizer::surfaceRows(const std::vector<Eigen::Vector3f>& surface
     const float s = 1.0f - 0.9f * std::abs(pd2) / std::sqrt(x0.norm());
     if (s > config_.min_weight_)
     {
-      rows.push_back({ p, s * n, s * pd2 });
+      rows.push_back({ p, s * n, s * pd2, std::abs(pd2) });
     }
   }
 }
@@ -140,6 +140,8 @@ ScanToMapResult ScanToMapOptimizer::optimize(const std::vector<Eigen::Vector3f>&
   const auto t0 = std::chrono::steady_clock::now();
   ScanToMapResult result;
   result.pose_ = guess;
+  result.scan_corners_ = corners.size();
+  result.scan_surfaces_ = surfaces.size();
   if (corner_map.size() < config_.min_map_corners_ || surface_map.size() < config_.min_map_surfaces_)
   {
     return result;
@@ -161,6 +163,13 @@ ScanToMapResult ScanToMapOptimizer::optimize(const std::vector<Eigen::Vector3f>&
     result.corner_correspondences_ = n_corners;
     result.surface_correspondences_ = rows.size() - n_corners;
     result.iterations_ = it + 1;
+    float corner_sum = 0.0f, surface_sum = 0.0f;
+    for (size_t i = 0; i < rows.size(); ++i)
+    {
+      (i < n_corners ? corner_sum : surface_sum) += rows[i].distance_;
+    }
+    result.corner_residual_ = n_corners > 0 ? corner_sum / static_cast<float>(n_corners) : 0.0f;
+    result.surface_residual_ = rows.size() > n_corners ? surface_sum / static_cast<float>(rows.size() - n_corners) : 0.0f;
     if (rows.size() < config_.min_correspondences_)
     {
       continue;  // no update at this iteration

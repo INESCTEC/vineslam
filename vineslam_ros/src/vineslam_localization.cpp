@@ -2060,6 +2060,8 @@ void VineSLAMLocalization::performLocalizationUpdate(vineslam_core::Pose current
   vineslam_core::Tf odom_inc_tf = p_odom_tf.inverse() * c_odom_tf;
   vineslam_core::Pose odom_increment(odom_inc_tf.R_array_, odom_inc_tf.t_array_);
   odom_increment.normalize();
+  odom_travel_ += std::hypot(odom_increment.x_, odom_increment.y_);
+  last_update_stamp_ = timestamp.seconds();
   if (use_gyro_ && has_last_imu_)
   {
     odom_increment.Y_ = accumulated_gyro_yaw_;
@@ -2112,6 +2114,8 @@ void VineSLAMLocalization::performLocalizationUpdate(vineslam_core::Pose current
       particle_filter_->addMeasurementModel(lidar_model_);
       has_new_lidar_features_ = false;
       lidar_in_update = true;
+      last_lidar_update_stamp_ = timestamp.seconds();
+      ++lidar_updates_since_applied_;
       RCLCPP_DEBUG(this->get_logger(), "LiDAR measurement model added (corners: %zu, planars: %zu, ground: %zu)", latest_corners_.size(), latest_planars_.size(), latest_ground_plane_.points_.size());
     }
   }
@@ -2879,6 +2883,7 @@ void VineSLAMLocalization::applyScanToMap(const vineslam_core::Pose& start, cons
       const vineslam_core::Pose target(start.x_ + d.x_, start.y_ + d.y_, start.z_ + d.z_, start.R_ + d.R_, start.P_ + d.P_, start.Y_ + d.Y_);
       particle_filter_->applyCorrection(start, target);
       ++scan_to_map_applied_;
+      markScanToMapApplied(timestamp);
     }
     else if (!config_.enable_mapping_ && last_scan_to_map_.surface_correspondences_ >= SCAN_TO_MAP_MIN_SURFACES_TO_LIMIT)
     {
@@ -2892,6 +2897,7 @@ void VineSLAMLocalization::applyScanToMap(const vineslam_core::Pose& start, cons
       particle_filter_->applyCorrection(start, target);
       ++scan_to_map_applied_;
       ++scan_to_map_limited_;
+      markScanToMapApplied(timestamp);
       RCLCPP_WARN_THROTTLE(this->get_logger(), *this->get_clock(), 5000, "scan_to_map: large correction (%.3f m, roll %.4f pitch %.4f yaw %.4f rad) applied capped (x %.2f)", std::hypot(d.x_, d.y_), d.R_, d.P_, d.Y_, f);
     }
     else
@@ -2919,6 +2925,13 @@ void VineSLAMLocalization::applyScanToMap(const vineslam_core::Pose& start, cons
   msg.pose.orientation.z = q.z();
   msg.pose.orientation.w = q.w();
   scan_to_map_pose_publisher_->publish(msg);
+}
+
+void VineSLAMLocalization::markScanToMapApplied(const rclcpp::Time& timestamp)
+{
+  lidar_updates_since_applied_ = 0;
+  travel_at_last_applied_ = odom_travel_;
+  last_applied_stamp_ = timestamp.seconds();
 }
 
 std::string VineSLAMLocalization::generateStatsJson() const
@@ -3047,8 +3060,16 @@ std::string VineSLAMLocalization::generateStatsJson() const
          << ",\"map_corners\":" << (local_map ? local_map->corners().size() : 0) << ",\"map_surfaces\":" << (local_map ? local_map->surfaces().size() : 0) << ",\"optimised\":" << (r.optimised_ ? "true" : "false")
          << ",\"converged\":" << (r.converged_ ? "true" : "false") << ",\"degenerate\":" << (r.degenerate_ ? "true" : "false") << ",\"iterations\":" << r.iterations_ << ",\"corners\":" << r.corner_correspondences_
          << ",\"surfaces\":" << r.surface_correspondences_ << std::setprecision(5) << ",\"dx\":" << d.x_ << ",\"dy\":" << d.y_ << ",\"dz\":" << d.z_ << ",\"droll\":" << d.R_ << ",\"dpitch\":" << d.P_ << ",\"dyaw\":" << d.Y_
-         << ",\"mean_dyaw\":" << scan_to_map_sum_dyaw_ / n << ",\"mean_dz\":" << scan_to_map_sum_dz_ / n << ",\"min_eigenvalue\":" << r.eigenvalues_(0) << std::setprecision(3) << ",\"time_ms\":" << r.time_ms_ << "}";
+         << ",\"mean_dyaw\":" << scan_to_map_sum_dyaw_ / n << ",\"mean_dz\":" << scan_to_map_sum_dz_ / n << ",\"min_eigenvalue\":" << r.eigenvalues_(0) << std::setprecision(3) << ",\"time_ms\":" << r.time_ms_
+         << ",\"scan_corners\":" << r.scan_corners_ << ",\"scan_surfaces\":" << r.scan_surfaces_ << std::setprecision(4)
+         << ",\"surface_fraction\":" << (r.scan_surfaces_ > 0 ? static_cast<double>(r.surface_correspondences_) / static_cast<double>(r.scan_surfaces_) : 0.0) << ",\"corner_residual\":" << r.corner_residual_
+         << ",\"surface_residual\":" << r.surface_residual_ << std::setprecision(3) << "}";
+    // Since the last applied correction (any LiDAR update not followed by one: no map, multimodal,
+    // rejected, not optimised); -1: none yet
+    json << ",\"since_applied\":{\"lidar_updates\":" << lidar_updates_since_applied_ << ",\"distance\":" << (last_applied_stamp_ >= 0.0 ? odom_travel_ - travel_at_last_applied_ : -1.0)
+         << ",\"time\":" << (last_applied_stamp_ >= 0.0 ? last_update_stamp_ - last_applied_stamp_ : -1.0) << "}";
   }
+  json << ",\"since_lidar_update\":" << (last_lidar_update_stamp_ >= 0.0 ? last_update_stamp_ - last_lidar_update_stamp_ : -1.0);
   json << "}";
 
   return json.str();

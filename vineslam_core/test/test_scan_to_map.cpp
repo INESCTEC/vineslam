@@ -138,6 +138,47 @@ TEST(ScanToMapTest, RecoversAPerturbedPose)
   EXPECT_LT(Eigen::AngleAxisf(err.linear()).angle(), 0.1f * DEG);
 }
 
+// Localization confidence signals: residuals after the registration, and the overlap with the map
+TEST(ScanToMapTest, ResidualsAndOverlap)
+{
+  std::vector<Eigen::Vector3f> surfaces, corners;
+  scene(surfaces, corners, true);
+  KdTree3 surface_map, corner_map;
+  surface_map.build(voxelCentroids(surfaces, 0.2f));
+  corner_map.build(corners);
+  const Eigen::Isometry3f truth = pose(1.0f, 0.5f, 0.1f, 1.0f * DEG, -0.5f * DEG, 20.0f * DEG);
+  std::vector<Eigen::Vector3f> scan_s, scan_c;
+  toRobot(surfaces, truth, 7, scan_s);
+  toRobot(corners, truth, 2, scan_c);
+  const ScanToMapOptimizer optimizer;
+  const Eigen::Isometry3f guess = truth * pose(0.15f, -0.1f, 0.05f, -0.5f * DEG, 0.5f * DEG, 2.0f * DEG);
+
+  const ScanToMapResult r = optimizer.optimize(scan_c, scan_s, guess, corner_map, surface_map);
+  ASSERT_TRUE(r.optimised_);
+  EXPECT_EQ(r.scan_corners_, scan_c.size());
+  EXPECT_EQ(r.scan_surfaces_, scan_s.size());
+  EXPECT_GT(r.surface_correspondences_, scan_s.size() * 8 / 10);
+  EXPECT_LT(r.surface_residual_, 0.02f);
+  EXPECT_LT(r.corner_residual_, 0.05f);
+
+  // Half of the scan far from the map (a place the map does not cover): about half the overlap
+  std::vector<Eigen::Vector3f> half = scan_s;
+  for (size_t i = 0; i < half.size(); i += 2)
+  {
+    half[i] += Eigen::Vector3f(100.0f, 0.0f, 0.0f);
+  }
+  const ScanToMapResult h = optimizer.optimize(scan_c, half, guess, corner_map, surface_map);
+  ASSERT_TRUE(h.optimised_);
+  EXPECT_LT(h.surface_correspondences_, r.surface_correspondences_ * 6 / 10);
+  EXPECT_GT(h.surface_correspondences_, r.surface_correspondences_ * 4 / 10);
+
+  // Not registered (the guess, no iterations to move it): residuals above the registered ones
+  ScanToMapConfig one;
+  one.iterations_ = 1;
+  const ScanToMapResult g = ScanToMapOptimizer(one).optimize(scan_c, scan_s, guess, corner_map, surface_map);
+  EXPECT_GT(g.surface_residual_, 3.0f * r.surface_residual_);
+}
+
 TEST(ScanToMap, CorridorAlongXIsNotFlagged)
 {
   // Walls and floor only: x is not observable

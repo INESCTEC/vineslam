@@ -249,6 +249,15 @@ private:
   size_t scan_to_map_multimodal_ = 0;                               ///< Localization: LiDAR updates not optimised, filter not unimodal
   static constexpr size_t SCAN_TO_MAP_MIN_SURFACES_TO_LIMIT = 200;  ///< Localization: surface correspondences for a large correction to be applied capped
   size_t scan_to_map_limited_ = 0;                                  ///< Localization: large corrections applied capped to the limits
+  // Localization confidence signals (L6), in the stats; times from the odometry stamps
+  double odom_travel_ = 0.0;                ///< Path length of the odometry since the start [m]
+  double last_update_stamp_ = -1.0;         ///< Stamp of the last filter update [s]
+  double last_lidar_update_stamp_ = -1.0;   ///< ... with a LiDAR scan
+  size_t lidar_updates_since_applied_ = 0;  ///< LiDAR updates since the last applied scan-to-map correction
+  double travel_at_last_applied_ = 0.0;     ///< odom_travel_ at that correction
+  double last_applied_stamp_ = -1.0;        ///< Its stamp (-1: none yet)
+  /** @brief Records an applied scan-to-map correction (confidence signals) */
+  void markScanToMapApplied(const rclcpp::Time& timestamp);
   /** @brief SLAM: (re)builds the local map from the latest keyframes; false if none is resident */
   bool buildKeyframeLocalMap(const rclcpp::Time& timestamp);
   /** @brief Applies last_scan_to_map_ to the particles (plausibility check), counters, pose topic */

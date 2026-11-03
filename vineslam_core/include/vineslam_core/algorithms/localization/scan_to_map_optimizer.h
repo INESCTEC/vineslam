@@ -63,6 +63,10 @@ struct ScanToMapResult
   int iterations_ = 0;
   size_t corner_correspondences_ = 0;  ///< At the last iteration
   size_t surface_correspondences_ = 0;
+  size_t scan_corners_ = 0;  ///< Scan features given (correspondences / these = overlap with the map)
+  size_t scan_surfaces_ = 0;
+  float corner_residual_ = 0.0f;                                                 ///< Mean point-to-line distance of the correspondences at the last iteration [m] (unweighted)
+  float surface_residual_ = 0.0f;                                                ///< Mean point-to-plane distance of the correspondences at the last iteration [m] (unweighted)
   Eigen::Matrix<float, 6, 1> eigenvalues_ = Eigen::Matrix<float, 6, 1>::Zero();  ///< Of J^T J at the first iteration, ascending
   float time_ms_ = 0.0f;
 };
@@ -97,6 +101,7 @@ private:
     Eigen::Vector3f point_;
     Eigen::Vector3f coeff_;  ///< s * unit gradient of the distance w.r.t. the transformed point
     float residual_;         ///< s * distance
+    float distance_;         ///< |distance| (unweighted, for the result's residuals only)
   };
 
   void cornerRows(const std::vector<Eigen::Vector3f>& corners, const Eigen::Isometry3f& pose, const KdTree3& map, std::vector<Row>& rows) const;
