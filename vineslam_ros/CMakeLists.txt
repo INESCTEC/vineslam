@@ -119,6 +119,15 @@ install(TARGETS vineslam_localization_node
   DESTINATION lib/${PROJECT_NAME}
 )
 
+# ------------ export_map_2d (tool) ------------  #
+
+# 2D map (map_2d/: map.yaml + map.pgm) of a saved map, as the SLAM writes it when it saves the map
+add_executable(export_map_2d tools/export_map_2d.cpp)
+target_link_libraries(export_map_2d vineslam_core::vineslam_core)
+install(TARGETS export_map_2d
+  DESTINATION lib/${PROJECT_NAME}
+)
+
 # ------------ golden_replay (tool) ------------  #
 
 # Deterministic replay of a bag through both nodes, callbacks called directly (no executor). Built from

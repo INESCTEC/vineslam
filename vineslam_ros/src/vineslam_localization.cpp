@@ -417,6 +417,8 @@ void VineSLAMLocalization::loadBackendParameters()
   // with it the GNSS enters the graph, and in the filter as well it would be counted twice
   gnss_use_in_filter_ = !backend_enabled_;
   gnss_alignment_ = backend_enabled_ && gnss_config_.use_gnss_;
+  // Without the pose graph the map frame is ENU of the datum from the start; with it, once aligned
+  map_in_enu_ = gnss_config_.use_gnss_ && !gnss_alignment_;
   if (gnss_alignment_)
   {
     RCLCPP_INFO(this->get_logger(), "GNSS with the pose graph: mapping starts at the first odometry; the graph estimates the map -> ENU transform from the fixes%s, the map is exported in ENU",
@@ -448,6 +450,23 @@ void VineSLAMLocalization::loadMapParameters()
   core_params_.topological_map_input_file_ = core_params_.topological_map_folder_ + "map.xml";
   core_params_.map_output_folder_ = core_params_.topological_map_folder_ + "output_map/";
   core_params_.grid_map_files_folder_ = core_params_.topological_map_folder_ + "nodes/";
+
+  // 2D map written with the map (map_2d/), see vineslam_core/algorithms/mapping/map_2d.h
+  double map_2d_resolution = map_2d_config_.resolution_, map_2d_min_h = map_2d_config_.obstacle_min_height_, map_2d_max_h = map_2d_config_.obstacle_max_height_;
+  double map_2d_ground_radius = map_2d_config_.ground_search_radius_, map_2d_free_radius = map_2d_config_.trajectory_free_radius_;
+  int map_2d_min_points = static_cast<int>(map_2d_config_.min_obstacle_points_);
+  declareAndGet("map_2d.resolution", map_2d_resolution);
+  declareAndGet("map_2d.obstacle_min_height", map_2d_min_h);
+  declareAndGet("map_2d.obstacle_max_height", map_2d_max_h);
+  declareAndGet("map_2d.ground_search_radius", map_2d_ground_radius);
+  declareAndGet("map_2d.min_obstacle_points", map_2d_min_points);
+  declareAndGet("map_2d.trajectory_free_radius", map_2d_free_radius);
+  map_2d_config_.resolution_ = static_cast<float>(map_2d_resolution);
+  map_2d_config_.obstacle_min_height_ = static_cast<float>(map_2d_min_h);
+  map_2d_config_.obstacle_max_height_ = static_cast<float>(map_2d_max_h);
+  map_2d_config_.ground_search_radius_ = static_cast<float>(map_2d_ground_radius);
+  map_2d_config_.min_obstacle_points_ = static_cast<uint32_t>(std::max(1, map_2d_min_points));
+  map_2d_config_.trajectory_free_radius_ = static_cast<float>(map_2d_free_radius);
 
   // SLAM or localization-only, and the initialisation of the localization-only mode
   declareAndGet("mapping.enable_mapping", config_.enable_mapping_, false);
@@ -499,6 +518,41 @@ void VineSLAMLocalization::logParameters()
   RCLCPP_INFO(this->get_logger(), "localization.initialization_type: %d", core_params_.initialization_type_);
 }
 
+void VineSLAMLocalization::exportMap2D()
+{
+  if (!keyframe_clouds_ || keyframes_.size() == 0)
+  {
+    RCLCPP_WARN(this->get_logger(), "No keyframes: 2D map (map_2d/) not written");
+    return;
+  }
+  std::vector<std::string> files;
+  for (const auto& kv : keyframe_clouds_->nodes())
+  {
+    files.push_back(keyframe_clouds_->path(kv.first));
+  }
+  std::unordered_map<size_t, Eigen::Isometry3f> poses;
+  for (const auto& k : keyframes_.all())
+  {
+    poses[k.id_] = toIsometry(k.map_pose_);
+  }
+  vineslam_core::Map2DDatum datum;
+  datum.valid_ = map_in_enu_;
+  datum.latitude_ = gnss_config_.datum_latitude_;
+  datum.longitude_ = gnss_config_.datum_longitude_;
+  datum.altitude_ = gnss_config_.datum_altitude_;
+
+  const std::string folder = core_params_.topological_map_folder_ + "map_2d";
+  vineslam_core::Map2D map;
+  std::string error;
+  if (!vineslam_core::buildMap2DFromKeyframeFiles(files, poses, map_2d_config_, map, &error) || !vineslam_core::writeMap2D(folder, map, datum, &error))
+  {
+    RCLCPP_ERROR(this->get_logger(), "2D map (map_2d/) not written: %s", error.c_str());
+    return;
+  }
+  RCLCPP_INFO(this->get_logger(), "2D map written to %s: %ux%u cells at %.2f m, origin (%.2f, %.2f) m, %s", folder.c_str(), map.width_, map.height_, map.resolution_, map.origin_x_, map.origin_y_,
+              datum.valid_ ? "with the GNSS datum (map frame = ENU)" : "without datum (map frame not ENU: the map has no geographic anchor)");
+}
+
 VineSLAMLocalization::~VineSLAMLocalization()
 {
   waitForNodeWrites();
@@ -532,6 +586,7 @@ VineSLAMLocalization::~VineSLAMLocalization()
     }
     step("map files", [this]() { saveMapFiles(); });
     step("keyframe map", [this]() { exportKeyframeMap(); });
+    step("2D map", [this]() { exportMap2D(); });
   }
   else if (!config_.enable_mapping_)
   {
@@ -2613,6 +2668,7 @@ void VineSLAMLocalization::alignKeyframesToEnu()
     RCLCPP_WARN(this->get_logger(), "GNSS alignment never estimated (fixes spread over less than %.0f m, no heading): the map is exported in the start frame, not in ENU", vineslam_core::PoseGraphConfig{}.alignment_min_track_);
     return;
   }
+  map_in_enu_ = true;
   const Eigen::Isometry3f T = toIsometry(map_to_enu);
   const std::vector<vineslam_core::Pose> estimates = pose_graph_->estimates();
   for (size_t k = 0; k < estimates.size() && k < keyframes_.size(); ++k)

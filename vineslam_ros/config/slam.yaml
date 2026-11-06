@@ -44,6 +44,15 @@ vineslam_localization:
     grid_map.height: 40.0
     grid_map.resolution: 0.25
 
+    # ---- 2D map (map_2d/: map.yaml + map.pgm, ROS map_server format), written with the map ----
+    # Free: ground seen or driven over; occupied: points between the two heights above the local ground
+    map_2d.resolution: 0.1               # cell size [m]
+    map_2d.obstacle_min_height: 0.3      # obstacle band above the local ground [m]
+    map_2d.obstacle_max_height: 2.0
+    map_2d.ground_search_radius: 1.0     # local ground of a cell without ground points [m]
+    map_2d.min_obstacle_points: 1        # points in the band for a cell to be occupied
+    map_2d.trajectory_free_radius: 0.5   # free disc around each keyframe position [m]
+
     # ---- Particle filter ----
     num_particles: 150
     min_translation_update: 0.01   # odometry motion that triggers an update [m]

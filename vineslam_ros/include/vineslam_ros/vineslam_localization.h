@@ -69,9 +69,11 @@
 #include <vineslam_core/algorithms/mapping/keyframe_local_map.h>
 #include <vineslam_core/algorithms/mapping/feature_mapper.h>
 #include <vineslam_core/algorithms/mapping/keyframes.h>
+#include <vineslam_core/algorithms/mapping/map_2d.h>
 #include <vineslam_core/backend/pose_graph.h>  // no GTSAM types; PoseGraph itself is only linked with VINESLAM_WITH_GTSAM
 #include <vineslam_core/serialization/topological_map_writer.h>
 #include <vineslam_core/serialization/topological_map_parser.h>
+#include <vineslam_core/serialization/map_2d_writer.h>
 #include <vineslam_core/data_structures/features/feature.h>
 #include <vineslam_core/utils/geodetic.h>
 #include <vineslam_core/params.h>
@@ -335,6 +337,16 @@ private:
    */
   void rebuildActiveTopologicalNodes();
   void exportKeyframeMap();
+  /**
+   * @brief 2D map of the saved map (<map folder>/map_2d/: map.yaml + map.pgm, ROS map_server format),
+   *        from the keyframe scans on file at their final poses; after exportKeyframeMap(), which
+   *        writes the resident ones. With the GNSS datum when the map frame is ENU (map_in_enu_)
+   */
+  void exportMap2D();
+  vineslam_core::Map2DConfig map_2d_config_;  ///< map_2d.* parameters
+  /// The exported map frame is the ENU frame of the GNSS datum: GNSS used and, with the pose graph,
+  /// the map -> ENU alignment estimated (alignKeyframesToEnu())
+  bool map_in_enu_ = false;
   /** @brief Publishes a cloud (x, y, z, map frame) */
   void publishCloud(const rclcpp::Publisher<sensor_msgs::msg::PointCloud2>::SharedPtr& publisher, const std::vector<Eigen::Vector3f>& points, const rclcpp::Time& timestamp);
   /** @brief Scan features as the optimiser uses them: corners (voxel corner leaf), planars + ground (voxel surface leaf) */

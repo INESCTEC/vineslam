@@ -56,6 +56,7 @@ set(VINESLAM_CORE_SOURCES
   src/algorithms/mapping/keyframe_local_map.cpp
   src/algorithms/mapping/keyframe_cloud_store.cpp
   src/algorithms/mapping/node_keyframe_map.cpp
+  src/algorithms/mapping/map_2d.cpp
   src/algorithms/mapping/icp.cpp
   src/algorithms/localization/scan_to_map_optimizer.cpp
   src/algorithms/localization/localization_health.cpp
@@ -86,6 +87,7 @@ set(VINESLAM_CORE_SOURCES
   src/serialization/occupancy_map_writer.cpp
   src/serialization/topological_map_parser.cpp
   src/serialization/topological_map_writer.cpp
+  src/serialization/map_2d_writer.cpp
   
   # Utilities
   src/utils/geodetic.cpp
@@ -289,6 +291,10 @@ if(BUILD_TESTING)
     test/test_determinism.cpp
   )
   target_link_libraries(test_determinism ${PROJECT_NAME})
+  ament_add_gtest(test_map_2d
+    test/test_map_2d.cpp
+  )
+  target_link_libraries(test_map_2d ${PROJECT_NAME})
   if(VINESLAM_BACKEND_BUILT)
     ament_add_gtest(test_pose_graph
       test/test_pose_graph.cpp
