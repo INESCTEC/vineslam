@@ -1,5 +1,7 @@
 #include <vineslam_ros/vineslam_localization.h>
 
+#include <functional>
+
 #include <vineslam_core/algorithms/mapping/node_keyframe_map.h>
 
 #include <sensor_msgs/point_cloud2_iterator.hpp>
@@ -503,17 +505,33 @@ VineSLAMLocalization::~VineSLAMLocalization()
 
   if (map_ && config_.enable_mapping_)
   {
+    // Each export step on its own: an exception in one (e.g. a file the OS refuses) is logged and the
+    // others still run; out of a destructor it would terminate the process and lose the whole map
+    auto step = [this](const char* name, const std::function<void()>& fn) {
+      try
+      {
+        fn();
+      }
+      catch (const std::exception& e)
+      {
+        RCLCPP_ERROR(this->get_logger(), "Map export: %s failed (%s); continuing with the next steps", name, e.what());
+      }
+      catch (...)
+      {
+        RCLCPP_ERROR(this->get_logger(), "Map export: %s failed (unknown exception); continuing with the next steps", name);
+      }
+    };
     if (backend_enabled_)
     {
       if (gnss_alignment_)
       {
-        alignKeyframesToEnu();
+        step("ENU alignment", [this]() { alignKeyframesToEnu(); });
       }
       // The keyframes moved with the pose graph: the map is rebuilt from them at their final poses
-      rebuildTopologicalMapFromKeyframes();
+      step("rebuild from the keyframes", [this]() { rebuildTopologicalMapFromKeyframes(); });
     }
-    saveMapFiles();
-    exportKeyframeMap();
+    step("map files", [this]() { saveMapFiles(); });
+    step("keyframe map", [this]() { exportKeyframeMap(); });
   }
   else if (!config_.enable_mapping_)
   {
@@ -856,6 +874,17 @@ void VineSLAMLocalization::saveMapFiles()
 {
   std::time_t timestamp = std::time(nullptr);
 
+  // The folders, again: if they were removed during the run the map of the session is still written
+  for (const auto& dir : { core_params_.grid_map_files_folder_, core_params_.map_output_folder_ })
+  {
+    std::error_code ec;
+    std::experimental::filesystem::create_directories(dir, ec);
+    if (ec)
+    {
+      RCLCPP_ERROR(this->get_logger(), "Cannot create %s (%s): the map files there will not be written", dir.c_str(), ec.message().c_str());
+    }
+  }
+
   // ----------------------------------------------------
   // ------ Export maps on xml file format
   // ----------------------------------------------------
@@ -959,7 +988,14 @@ void VineSLAMLocalization::saveMapFiles()
 
   // Save current cloud to file
   std::string ply_path = core_params_.topological_map_folder_ + "/output_map/map_vineslam.ply";
-  pcl::io::savePLYFile(ply_path, *cloud);
+  if (cloud->empty())
+  {
+    RCLCPP_WARN(this->get_logger(), "Map point cloud empty: %s not written", ply_path.c_str());
+  }
+  else if (pcl::io::savePLYFile(ply_path, *cloud) != 0)
+  {
+    RCLCPP_ERROR(this->get_logger(), "Cannot write %s", ply_path.c_str());
+  }
 }
 
 void VineSLAMLocalization::initializeFeatureMapper()
@@ -2610,7 +2646,15 @@ void VineSLAMLocalization::rebuildTopologicalMapFromKeyframes()
   waitForNodeWrites();
   // The map as built during the run, kept for comparison
   saveMapFiles();
-  std::experimental::filesystem::rename(core_params_.topological_map_folder_ + "/output_map/map_vineslam.ply", core_params_.topological_map_folder_ + "/output_map/map_vineslam_before_rebuild.ply");
+  {
+    std::error_code ec;
+    const std::string ply = core_params_.topological_map_folder_ + "/output_map/map_vineslam.ply";
+    std::experimental::filesystem::rename(ply, core_params_.topological_map_folder_ + "/output_map/map_vineslam_before_rebuild.ply", ec);
+    if (ec)
+    {
+      RCLCPP_WARN(this->get_logger(), "Map before the rebuild not kept (%s: %s); the rebuild goes on", ply.c_str(), ec.message().c_str());
+    }
+  }
   // Discard the node contents written during the run (memory and files): every node in memory, not
   // only the allocated ones (saveMapFiles() loads the saved nodes back to export the PLY)
   std::vector<vineslam_core::vertex_t> in_memory;
@@ -2628,7 +2672,13 @@ void VineSLAMLocalization::rebuildTopologicalMapFromKeyframes()
   {
     if (map_->map_[v].has_file_)
     {
-      std::experimental::filesystem::remove(core_params_.grid_map_files_folder_ + "map_" + std::to_string(map_->map_[v].index_) + ".xml");
+      std::error_code ec;
+      const std::string file = core_params_.grid_map_files_folder_ + "map_" + std::to_string(map_->map_[v].index_) + ".xml";
+      std::experimental::filesystem::remove(file, ec);
+      if (ec)
+      {
+        RCLCPP_WARN(this->get_logger(), "Cannot remove %s (%s): the rebuild overwrites it if the node gets content", file.c_str(), ec.message().c_str());
+      }
     }
     map_->map_[v].has_file_ = false;
   }
@@ -2764,6 +2814,10 @@ void VineSLAMLocalization::exportKeyframeMap()
   const std::string path = core_params_.map_output_folder_ + "map_keyframes.ply";
   const std::string body_path = path + ".body";
   std::ofstream body(body_path);
+  if (!body)
+  {
+    RCLCPP_ERROR(this->get_logger(), "Cannot write %s: the keyframe map PLY will be empty (the per-node keyframe maps are still written)", body_path.c_str());
+  }
   size_t count = 0;
   // Keyframe map of every topological node for the localization: the points binned by the node
   // they fall in at the final poses (not the node of the keyframe during the run: the poses moved,
@@ -2824,7 +2878,8 @@ void VineSLAMLocalization::exportKeyframeMap()
   std::ifstream in(body_path);
   out << in.rdbuf();
   in.close();
-  std::experimental::filesystem::remove(body_path);
+  std::error_code remove_ec;
+  std::experimental::filesystem::remove(body_path, remove_ec);
   RCLCPP_INFO(this->get_logger(), "Keyframe map (%zu keyframes, %zu nodes) written to %s: %zu points", keyframes_.size(), keyframe_clouds_->nodes().size(), path.c_str(), count);
 
   size_t node_points = 0;
