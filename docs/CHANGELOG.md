@@ -9,6 +9,9 @@ omitted.
 
 ## [Unreleased]
 
+### Fixed
+- `keyframes.txt` (map export) wrote the keyframe stamps with 10 significant digits, i.e. whole seconds only; now with their nanoseconds. Nothing reads it at run time (offline analysis only). Golden replay: same poses, only `keyframes.txt` differs (same ids, poses and nodes); reference renewed.
+
 ## [3.0.0-rc.1] - 2026-11-03
 
 VineSLAM v3 release candidate: validated on recorded datasets (vineyard dataset A and

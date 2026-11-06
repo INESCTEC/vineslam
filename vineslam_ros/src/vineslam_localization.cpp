@@ -2857,7 +2857,9 @@ void VineSLAMLocalization::exportKeyframeMap()
     const vineslam_core::Pose& p = k.map_pose_;
     uint32_t node = 0;
     const bool inside = map_ && map_->nodeIndexAt(vineslam_core::Point(p.x_, p.y_, p.z_), node);
-    poses << k.id_ << " " << k.stamp_ << " " << p.x_ << " " << p.y_ << " " << p.z_ << " " << p.R_ << " " << p.P_ << " " << p.Y_ << " " << (inside ? static_cast<int64_t>(node) : -1) << "\n";
+    // Stamp with its nanoseconds (10 significant digits only kept the whole seconds)
+    poses << k.id_ << " " << std::fixed << std::setprecision(9) << k.stamp_ << std::defaultfloat << std::setprecision(10) << " " << p.x_ << " " << p.y_ << " " << p.z_ << " " << p.R_ << " " << p.P_ << " " << p.Y_ << " "
+          << (inside ? static_cast<int64_t>(node) : -1) << "\n";
   }
 }
 
