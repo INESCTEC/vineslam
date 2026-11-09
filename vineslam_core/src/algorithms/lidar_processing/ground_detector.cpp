@@ -29,10 +29,10 @@ bool GroundDetector::detectGroundPlane(const RangeImage& range_image, GroundDete
   result.reset(range_image.range_mat_.rows(), range_image.range_mat_.cols());
 
   // Extract ground points
-  std::vector<Point> ground_indices;
+  std::vector<Point> ground_indices, ground_mask_indices;
   if (config_.use_flat_ground_detection_)
   {
-    extractFlatGroundPoints(range_image, result.raw_ground_points_, ground_indices);
+    extractFlatGroundPoints(range_image, result.raw_ground_points_, ground_indices, ground_mask_indices);
   }
   else
   {
@@ -74,8 +74,8 @@ bool GroundDetector::detectGroundPlane(const RangeImage& range_image, GroundDete
     return false;
   }
 
-  // Mark ground points in mask
-  markGroundPoints(ground_indices, result.ground_mask_);
+  // Mark ground points in mask (ground mask: every ground pair, not only the kept points)
+  markGroundPoints(config_.ground_mask_angle_threshold_ > 0.0f && config_.use_flat_ground_detection_ ? ground_mask_indices : ground_indices, result.ground_mask_);
 
   result.ground_point_count_ = result.filtered_ground_points_.size();
   result.is_valid_ = true;
@@ -120,8 +120,9 @@ void GroundDetector::updateConfig(const GroundDetectorConfig& config)
   config_ = config;
 }
 
-void GroundDetector::extractFlatGroundPoints(const RangeImage& range_image, std::vector<Point>& ground_points, std::vector<Point>& ground_indices)
+void GroundDetector::extractFlatGroundPoints(const RangeImage& range_image, std::vector<Point>& ground_points, std::vector<Point>& ground_indices, std::vector<Point>& ground_mask_indices)
 {
+  ground_mask_indices.clear();
   const auto& range_mat = range_image.range_mat_;
   int rows = range_mat.rows();
   int cols = range_mat.cols();
@@ -143,9 +144,16 @@ void GroundDetector::extractFlatGroundPoints(const RangeImage& range_image, std:
       Point lower_pt = range_image.getPoint(i, j);
       Point upper_pt = range_image.getPoint(i + 1, j);
       float vertical_angle = calculateVerticalAngle(lower_pt, upper_pt);
+      if (config_.ground_mask_angle_threshold_ > 0.0f && std::abs(vertical_angle) <= config_.ground_mask_angle_threshold_)
+      {
+        ground_mask_indices.emplace_back(static_cast<float>(i), static_cast<float>(j), 0.0f);
+        ground_mask_indices.emplace_back(static_cast<float>(i + 1), static_cast<float>(j), 0.0f);
+      }
 
       // Check flat ground criteria with height threshold
-      if (vertical_angle <= config_.ground_angle_threshold_ && passesHeightThreshold(lower_pt, config_.ground_height_threshold_) && passesHeightThreshold(upper_pt, config_.ground_height_threshold_))
+      // |angle|: a negative slope (e.g. the lower beam on an obstacle edge and the upper beam
+      // on the floor behind it) is not flat ground either
+      if (std::abs(vertical_angle) <= config_.ground_angle_threshold_ && passesHeightThreshold(lower_pt, config_.ground_height_threshold_) && passesHeightThreshold(upper_pt, config_.ground_height_threshold_))
       {
         temp_ground_points.push_back(lower_pt);
         temp_ground_points.push_back(upper_pt);
@@ -302,7 +310,7 @@ void GroundDetector::extractGroundPoints(const RangeImage& range_image, std::vec
       float vertical_angle = calculateVerticalAngle(lower_pt, upper_pt);
 
       // Check general ground criteria
-      if (vertical_angle <= config_.ground_angle_threshold_)
+      if (std::abs(vertical_angle) <= config_.ground_angle_threshold_)
       {
         ground_points.push_back(lower_pt);
         ground_points.push_back(upper_pt);
@@ -404,7 +412,13 @@ float GroundDetector::calculateVerticalAngle(const Point& lower_pt, const Point&
 
 bool GroundDetector::passesHeightThreshold(const Point& point, float sensor_height) const
 {
-  return std::abs(point.z_) > (-sensor_height / 2.0f);
+  // Disabled when the sensor height is not configured (<= 0); otherwise ground points must lie
+  // more than half the sensor height below the sensor (points are in the sensor frame)
+  if (sensor_height <= 0.0f)
+  {
+    return true;
+  }
+  return point.z_ < -sensor_height / 2.0f;
 }
 
 }  // namespace vineslam_core

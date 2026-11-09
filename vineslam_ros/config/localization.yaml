@@ -1,0 +1,102 @@
+# VineSLAM localization only: localizes in a map built before with SLAM (launch/slam.launch.py).
+# Used by launch/localization.launch.py.
+#
+# The LiDAR and particle filter settings must be those the map was built with (config/slam.yaml).
+# Topics are remapped in the launch file, not here. Every parameter is described in
+# docs/interfaces.md.
+
+vineslam_feature_extractor:
+  ros__parameters:
+    # ---- Frames (the LiDAR mounting base -> lidar comes from TF) ----
+    world_frame_id: "map"
+    base_frame_id: "base_link"
+    lidar_frame_id: "velodyne"
+
+    # ---- LiDAR ----
+    lidar_type: "Velodyne"        # "Velodyne" or "Robosense"
+    lidar.ring_source: "auto"     # "elevation", "field", "organized" or "auto"
+    lidar.deskew: true            # motion compensation of the scan (needs a per-point time field)
+    robot_dimensions.x: 1.0       # points of the robot itself, discarded [m]
+    robot_dimensions.y: 0.4
+    robot_dimensions.z: 1.0
+
+    # ---- Features ----
+    features.dense_sets: true     # dense feature sets of the scan-to-map optimisation
+
+vineslam_localization:
+  ros__parameters:
+    # ---- Frames ----
+    world_frame_id: "map"
+    base_frame_id: "base_link"
+    imu_frame_id: "imu_link"      # IMU mounting base -> imu from TF
+    gps_frame_id: "gps_link"
+
+    # ---- Localization only ----
+    mapping.enable_mapping: false
+    # topological_map.folder: folder of the map to load, set in launch/localization.launch.py
+    # Initial pose: 0 = interactive marker in RViz, 1 = last pose of the previous run
+    # (<folder>/vineslam_last_pose.txt), 2 = fixed pose
+    # (<folder>/vineslam_fixed_pose.txt). Types 1 and 2 fall back to the marker if the file is missing
+    localization.initialization_type: 2
+    localization.last_pose_period: 5.0  # save the last pose (type 1) every period, only while the status is OK [s]
+    # Optimiser maps on /vineslam/scan_to_map/* for RViz (the map around the robot, and the whole
+    # map once at start-up): off on the robot, on in the bag launches (localize_in:=)
+    scan_to_map.publish_map: false
+    # Localization status for the navigation (vineslam/localization/status, current_state, pose
+    # covariance). Thresholds from vineyard dataset A (same-day map): revalidate on other sites / seasons.
+    status.warn_residual: 0.12          # registration residual, median over residual_window [m]
+    status.error_residual: 0.15
+    status.residual_window: 2.0         # [s]
+    status.warn_overlap: 0.2            # scan surfaces matched in the map, median over overlap_window
+    status.overlap_window: 5.0
+    status.warn_since_correction: 2.0   # time moving without an applied map correction [s]
+    status.error_since_correction: 5.0
+    status.error_since_lidar: 1.0       # time without a LiDAR update [s]
+    status.hold: 5.0                    # a level stays until its conditions are clear for this long [s]
+    status.stale_timeout: 1.0           # no odometry: ERROR [s]
+    # Pose covariance: registration covariance with floors, growing with the distance since the
+    # last correction; conservative, to calibrate with RTK
+    status.min_sigma_xy: 0.05           # [m]
+    status.min_sigma_z: 0.05
+    status.min_sigma_angle: 0.0087      # [rad]
+    status.drift_xy: 0.05               # per metre since the last correction [m/m]
+    status.drift_yaw: 0.0087            # [rad/m]
+    status.error_sigma_xy: 1.0          # at least this while ERROR [m]
+    status.error_sigma_yaw: 0.0873      # [rad]
+    topological_map.dimensions.x: 260.0          # as the map was built
+    topological_map.dimensions.y: 260.0
+    topological_map.dimensions.square_size: 10.0
+    grid_map.origin.z: -2.5
+    grid_map.height: 40.0
+    grid_map.resolution: 0.25
+
+    # ---- Particle filter ----
+    num_particles: 150
+    min_translation_update: 0.01   # odometry motion that triggers an update [m]
+    min_rotation_update: 0.001     # [rad]
+
+    # ---- Motion model (wheel odometry + IMU) ----
+    # "2d_imu_attitude": roll/pitch from the IMU attitude estimator; "2d" for robots without IMU
+    motion_model.type: "2d_imu_attitude"
+    motion_model.sigma_xx: 0.2
+    motion_model.sigma_yy: 0.1
+    motion_model.sigma_zz: 0.05
+    motion_model.sigma_roll: 0.0001
+    motion_model.sigma_pitch: 0.015
+    motion_model.sigma_yaw_yaw: 0.015
+    motion_model.sigma_yaw_trans: 0.02
+    motion_model.sigma_yaw_per_m: 0.002
+    motion_model.sigma_attitude: 0.01
+    motion_model.sigma_z_per_m: 0.02
+
+    # ---- IMU ----
+    imu.use_gyro: true
+    imu.gyro_bias: true               # gyroscope bias learned while stopped, removed from attitude and yaw
+
+    # ---- GNSS (optional) ----
+    # Localization only: the GNSS weights the particles (the SLAM map is in ENU of the datum)
+    gnss.use_gnss: false
+    gnss.datum_latitude: 0.0          # as the map was built
+    gnss.datum_longitude: 0.0
+    gnss.datum_altitude: 0.0
+    gnss.use_heading: false

@@ -22,6 +22,8 @@ void FeatureExtractionResult::reset()
   corner_features_.clear();
   planar_features_.clear();
   planar_less_flat_.clear();
+  corner_less_sharp_.clear();
+  less_flat_ground_.clear();
   corner_count_ = 0;
   planar_count_ = 0;
   planar_less_flat_count_ = 0;
@@ -43,7 +45,6 @@ bool FeatureExtractor::extractFeatures(const std::vector<SegmentedPoint>& segmen
     return false;
   }
 
-  size_t cloud_size = segmented_points.size();
   int vertical_scans = static_cast<int>(cloud_info.start_col_idx_.size());
 
   // Initialize data structures (exactly like original)
@@ -157,7 +158,7 @@ void FeatureExtractor::extractFeaturesFromScanLines(const std::vector<SegmentedP
       std::sort(cloud_smoothness.begin() + sp, cloud_smoothness.begin() + ep + 1, [](const PointSmoothness& a, const PointSmoothness& b) { return a.smoothness_value_ < b.smoothness_value_; });
 
       // Extract edge features (highest smoothness)
-      extractEdgeFeatures(segmented_points, cloud_info, cloud_smoothness, neighbor_picked, cloudCornerLabel, sp, ep, result.corner_features_, corner_id);
+      extractEdgeFeatures(segmented_points, cloud_info, cloud_smoothness, neighbor_picked, cloudCornerLabel, sp, ep, result.corner_features_, result.corner_less_sharp_, corner_id);
 
       // Extract and mark planar features (add to explicit planar features)
       markPlanarFeatures(segmented_points, cloud_info, cloud_smoothness, neighbor_picked, cloudPlanarLabel, sp, ep, result.planar_features_, planar_id);
@@ -168,7 +169,14 @@ void FeatureExtractor::extractFeaturesFromScanLines(const std::vector<SegmentedP
         if (cloudPlanarLabel[l] <= 0 && cloudCornerLabel[l] >= 0)
         {
           Planar planar(segmented_points[l].position_, segmented_points[l].plane_label_, less_flat_id);
-          planar_points_less_flat.push_back(planar);
+          if (config_.less_flat_ground_)
+          {
+            result.less_flat_ground_.push_back(planar);
+          }
+          if (!config_.less_flat_ground_ || !cloud_info.is_ground_[l])
+          {
+            planar_points_less_flat.push_back(planar);
+          }
           less_flat_id++;
         }
       }
@@ -180,9 +188,11 @@ void FeatureExtractor::extractFeaturesFromScanLines(const std::vector<SegmentedP
 }
 
 void FeatureExtractor::extractEdgeFeatures(const std::vector<SegmentedPoint>& segmented_points, const SegmentedCloudInfo& cloud_info, const std::vector<PointSmoothness>& cloud_smoothness, std::vector<int>& neighbor_picked,
-                                           std::vector<int>& cloudCornerLabel, int sp, int ep, std::vector<Corner>& corner_features, int& corner_id)
+                                           std::vector<int>& cloudCornerLabel, int sp, int ep, std::vector<Corner>& corner_features, std::vector<Corner>& less_sharp, int& corner_id)
 {
   int picked_counter = 0;
+  // The first edges are sharp (and less sharp), the next ones up to the limit less sharp only
+  const int limit = std::max(config_.edge_features_per_region_, config_.less_sharp_per_region_);
 
   // Extract from highest smoothness (end of sorted array)
   for (int l = ep; l >= sp; l--)
@@ -193,15 +203,19 @@ void FeatureExtractor::extractEdgeFeatures(const std::vector<SegmentedPoint>& se
     if (neighbor_picked[idx] == 0 && cloud_smoothness[l].smoothness_value_ > config_.edge_threshold_ && !cloud_info.is_ground_[idx])
     {
       picked_counter++;
+      if (picked_counter > limit)
+      {
+        break;
+      }
+      Corner corner(segmented_points[idx].position_, segmented_points[idx].plane_label_, corner_id);
       if (picked_counter <= config_.edge_features_per_region_)
       {
-        Corner corner(segmented_points[idx].position_, segmented_points[idx].plane_label_, corner_id);
         corner_features.push_back(corner);
         corner_id++;
       }
-      else
+      if (picked_counter <= config_.less_sharp_per_region_)
       {
-        break;
+        less_sharp.push_back(corner);
       }
 
       cloudCornerLabel[idx] = -1;
@@ -303,6 +317,16 @@ void FeatureExtractor::transformFeatures(FeatureExtractionResult& result, const 
 
   // Transform less flat features
   for (auto& planar : result.planar_less_flat_)
+  {
+    planar.pos_ = planar.pos_ * transform;
+  }
+
+  for (auto& corner : result.corner_less_sharp_)
+  {
+    corner.pos_ = corner.pos_ * transform;
+  }
+
+  for (auto& planar : result.less_flat_ground_)
   {
     planar.pos_ = planar.pos_ * transform;
   }

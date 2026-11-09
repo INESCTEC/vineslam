@@ -89,6 +89,20 @@ Cell& MapLayer::operator()(float i, float j)
   return (*this)(l_i, l_j);
 }
 
+const CellData* MapLayer::cellData(int i, int j) const
+{
+  // Same index arithmetic as operator()(int, int), but checking both axes (no row wrap-around)
+  const int l_i = i - static_cast<int>(std::round(origin_.x_ / resolution_ + .49));
+  const int l_j = j - static_cast<int>(std::round(origin_.y_ / resolution_ + .49));
+  const int cols = static_cast<int>(std::round(width_ / resolution_ + .49));
+  if (l_i < 0 || l_j < 0 || l_i >= cols)
+  {
+    return nullptr;
+  }
+  const size_t index = static_cast<size_t>(l_i + l_j * cols);
+  return index < cell_vec_.size() ? cell_vec_[index].data : nullptr;
+}
+
 // Check out of bounds indexing
 void MapLayer::check(const int& i, const int& j)
 {

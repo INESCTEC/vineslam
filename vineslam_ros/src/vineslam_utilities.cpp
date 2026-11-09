@@ -27,7 +27,7 @@ void VineSLAMLocalization::publishPose(const rclcpp::Time& timestamp)
   pose_msg.header.frame_id = core_params_.world_frame_id_;
   pose_msg.pose.pose = poseToGeometryMsg(pose);
 
-  auto covariance = covarianceFromPose(uncertainty);
+  const std::array<double, 36> covariance = poseCovariance();
   std::copy(covariance.begin(), covariance.end(), pose_msg.pose.covariance.begin());
 
   pose_publisher_->publish(pose_msg);
@@ -38,25 +38,12 @@ void VineSLAMLocalization::publishPose(const rclcpp::Time& timestamp)
   }
 }
 
-void VineSLAMLocalization::publishPath(const rclcpp::Time& timestamp)
-{
-  vineslam_core::Pose pose, uncertainty;
-  particle_filter_->getEstimatedPoseWithUncertainty(pose, uncertainty);
-
-  geometry_msgs::msg::PoseStamped pose_msg;
-  pose_msg.header.stamp = timestamp;
-  pose_msg.header.frame_id = core_params_.world_frame_id_;
-  pose_msg.pose = poseToGeometryMsg(pose);
-
-  path_msg_.header.stamp = timestamp;
-  path_msg_.header.frame_id = core_params_.world_frame_id_;
-  path_msg_.poses.push_back(pose_msg);
-
-  path_publisher_->publish(path_msg_);
-}
-
 void VineSLAMLocalization::publishParticles(const rclcpp::Time& timestamp)
 {
+  if (!hasSubscribers(particles_publisher_))
+  {
+    return;
+  }
   const auto& particles = particle_filter_->getParticlesRef();
 
   geometry_msgs::msg::PoseArray particles_msg;
@@ -116,7 +103,7 @@ void VineSLAMLocalization::publishMaps(const rclcpp::Time& timestamp)
     // ========================================================================
     // Publish Corner Features Map
     // ========================================================================
-    if (corners_map_publisher_)
+    if (hasSubscribers(corners_map_publisher_))
     {
       std::vector<vineslam_core::Corner> all_corners = map_->getCorners();
 
@@ -159,7 +146,7 @@ void VineSLAMLocalization::publishMaps(const rclcpp::Time& timestamp)
     // ========================================================================
     // Publish Planar Features Map
     // ========================================================================
-    if (planars_map_publisher_)
+    if (hasSubscribers(planars_map_publisher_))
     {
       std::vector<vineslam_core::Planar> all_planars = map_->getPlanars();
 
@@ -202,7 +189,7 @@ void VineSLAMLocalization::publishMaps(const rclcpp::Time& timestamp)
     // ========================================================================
     // Publish Ground Plane Features Map
     // ========================================================================
-    if (ground_map_publisher_)
+    if (hasSubscribers(ground_map_publisher_))
     {
       std::vector<vineslam_core::Point> all_ground_points = map_->getGroundPoints();
 
@@ -242,7 +229,7 @@ void VineSLAMLocalization::publishMaps(const rclcpp::Time& timestamp)
     // ========================================================================
     // Publish Topological Map Structure
     // ========================================================================
-    if (topological_map_publisher_)
+    if (hasSubscribers(topological_map_publisher_))
     {
       visualization_msgs::msg::MarkerArray marker_array;
 
@@ -416,24 +403,8 @@ void VineSLAMLocalization::publishLocalizationState() const
   }
   else
   {
-    // Get current particle filter statistics
-    auto pf_stats = particle_filter_->getStats();
-
-    // Check XYZ position uncertainty
-    bool high_xyz_uncertainty = (pf_stats.pose_uncertainty_.x_ > config_.max_pose_uncertainty_xyz_) || (pf_stats.pose_uncertainty_.y_ > config_.max_pose_uncertainty_xyz_) || (pf_stats.pose_uncertainty_.z_ > config_.max_pose_uncertainty_xyz_);
-
-    // Check yaw uncertainty
-    bool high_yaw_uncertainty = pf_stats.pose_uncertainty_.Y_ > config_.max_pose_uncertainty_yaw_;
-
-    // Determine state based on uncertainty
-    if (high_xyz_uncertainty || high_yaw_uncertainty)
-    {
-      state = "VINESLAM_ERROR";
-    }
-    else
-    {
-      state = "VINESLAM_OK";
-    }
+    // WARN is still usable (the navigation may slow down on the status topic)
+    state = stale_ || (health_ && health_->level() == vineslam_core::HealthLevel::ERROR) ? "VINESLAM_ERROR" : "VINESLAM_OK";
   }
 
   // Publish state message
@@ -474,6 +445,11 @@ std_msgs::msg::ColorRGBA VineSLAMLocalization::getCorrespondenceColor(float dist
 
 void VineSLAMLocalization::publishCorrespondences(const rclcpp::Time& timestamp)
 {
+  // Recomputes the corner correspondences against the map: only for RViz
+  if (!hasSubscribers(correspondences_publisher_))
+  {
+    return;
+  }
   try
   {
     // Get best particle
@@ -579,19 +555,12 @@ void VineSLAMLocalization::setupInitializationMarker()
   // -------------------------------------------------------------------------------
   // ------ Compute the difference between map's and robot's datums
   // -------------------------------------------------------------------------------
-  vineslam_core::Pose initial_pose;
-  if (gnss_config_.use_gnss_ && gnss_config_.use_heading_)
+  // At the GNSS pose once the first fix arrives (moved from gpsCallback), at the origin until then.
+  // Never wait for it here: this runs in the constructor, before any callback
+  vineslam_core::Pose initial_pose = has_gnss_origin_ ? init_gnss_pose_ : vineslam_core::Pose(0, 0, 0, 0, 0, 0);
+  if (gnss_config_.use_gnss_ && !has_gnss_origin_)
   {
-    while (!has_gnss_origin_)  // wait until we get gnns and heading
-    {
-      RCLCPP_WARN(this->get_logger(), "\033[1;33mWaiting for GNSS to initialize interactive marker...\033[0m");
-      rclcpp::sleep_for(std::chrono::milliseconds(5));
-    }
-    initial_pose = init_gnss_pose_;
-  }
-  else
-  {
-    initial_pose = vineslam_core::Pose(0, 0, 0, 0, 0, 0);
+    RCLCPP_INFO(this->get_logger(), "Interactive marker at the origin: it moves to the GNSS pose with the first fix");
   }
 
   // Create the interactive marker menu entries
@@ -604,7 +573,7 @@ void VineSLAMLocalization::setupInitializationMarker()
       std::make_unique<interactive_markers::InteractiveMarkerServer>("vineslam/initialization_marker", get_node_base_interface(), get_node_clock_interface(), get_node_logging_interface(), get_node_topics_interface(), get_node_services_interface());
 
   // Create the 6-DoF interactive marker
-  std::string marker_name = "initialization_markers";
+  std::string marker_name = INITIALIZATION_MARKER;
   visualization_msgs::msg::InteractiveMarker imarker;
   make6DofMarker(imarker, initial_pose, marker_name);
 
@@ -647,7 +616,7 @@ void VineSLAMLocalization::iMarkerCallback(const visualization_msgs::msg::Intera
     // And deallocate the ones that are not needed anymore
     std::vector<vineslam_core::vertex_t> nodes_to_delete;
     map_->deactivateNodes(initial_pose, nodes_to_delete);
-    map_->deallocateNodes(nodes_to_delete, true);
+    map_->deallocateNodes(nodes_to_delete, config_.enable_mapping_);  // localization: the map files are only read
 
     // Publish TF using marker pose
     publishTransform(initial_pose, this->now());
@@ -919,19 +888,5 @@ nav_msgs::msg::Odometry VineSLAMLocalization::poseToOdometryMsg(const vineslam_c
   odom_msg.pose.pose.orientation = tf2::toMsg(quat);
 
   return odom_msg;
-}
-
-std::array<double, 36> VineSLAMLocalization::covarianceFromPose(const vineslam_core::Pose& uncertainty)
-{
-  std::array<double, 36> covariance{};
-
-  covariance[0] = uncertainty.x_ * uncertainty.x_;
-  covariance[7] = uncertainty.y_ * uncertainty.y_;
-  covariance[14] = uncertainty.z_ * uncertainty.z_;
-  covariance[21] = uncertainty.R_ * uncertainty.R_;
-  covariance[28] = uncertainty.P_ * uncertainty.P_;
-  covariance[35] = uncertainty.Y_ * uncertainty.Y_;
-
-  return covariance;
 }
 }  // namespace vineslam_ros

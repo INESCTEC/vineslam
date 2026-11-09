@@ -45,6 +45,11 @@ struct RangeProjectorConfig
 
   /// @brief Robot dimension in Y for filtering nearby points
   float robot_dim_y_ = 0.5f;
+
+  /// @brief Image row of each laser ring (RingGeometry::ring_to_row_). Empty: row from the point
+  /// elevation with vertical_angle_bottom_ / ang_res_y_ (v2); otherwise the rings given to
+  /// projectToRangeImage() are used
+  std::vector<int> ring_to_row_;
 };
 
 /**
@@ -129,6 +134,12 @@ public:
   bool projectToRangeImage(const std::vector<Point>& input_cloud, const Tf& transform, RangeImage& range_image);
 
   /**
+   * @brief Project with the ring of every point (lidar.ring_source field / organized)
+   * @param rings Ring of each point (same size as input_cloud); rows from config ring_to_row_
+   */
+  bool projectToRangeImage(const std::vector<Point>& input_cloud, const std::vector<int>& rings, RangeImage& range_image);
+
+  /**
    * @brief Get current configuration
    * @return Current range projector configuration
    */
@@ -146,6 +157,12 @@ public:
 private:
   /// @brief Range projection configuration
   RangeProjectorConfig config_;
+
+  /** @brief Projection; rows from the rings when given (and ring_to_row_ set), else from the elevation */
+  bool project(const std::vector<Point>& input_cloud, const Tf& transform, const std::vector<int>* rings, RangeImage& range_image);
+
+  /** @brief Column of a point from its azimuth */
+  bool columnOf(const Point& point, int& col) const;
 
   /**
    * @brief Convert 3D point to range image coordinates

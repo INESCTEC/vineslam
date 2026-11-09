@@ -1,5 +1,7 @@
 #include <vineslam_core/algorithms/localization/particle_filter.h>
 
+#include <Eigen/Dense>
+
 #include <cmath>
 #include <numeric>
 #include <algorithm>
@@ -9,8 +11,33 @@
 namespace vineslam_core
 {
 
+namespace
+{
+
+/** @brief ESS = 1 / sum(w_i^2), weights normalised */
+float effectiveSampleSize(const std::vector<Particle>& particles)
+{
+  if (particles.empty())
+  {
+    return 0.0f;
+  }
+  float sum_squared_weights = 0.0f;
+  for (const auto& particle : particles)
+  {
+    sum_squared_weights += particle.weight_ * particle.weight_;
+  }
+  if (sum_squared_weights <= 0.0f)
+  {
+    return 0.0f;
+  }
+  return 1.0f / sum_squared_weights;
+}
+
+}  // namespace
+
 ParticleFilter::ParticleFilter(const ParticleFilterConfig& config) : config_(config), initialized_(false), motion_step_count_(0)
 {
+  seedGenerator();
   initializeMotionModels();
   initializeResamplingAlgorithms();
 }
@@ -40,6 +67,7 @@ void ParticleFilter::predict(const Pose& odometry_increment)
   switch (config_.motion_model_type_)
   {
     case MotionModelType::ODOMETRY_2D:
+    case MotionModelType::ODOMETRY_2D_IMU_ATTITUDE:  // no attitude given: plain 2D model
       if (motion_model_2d_)
       {
         motion_model_2d_->applyMotionModel(odometry_increment, particles_);
@@ -54,6 +82,24 @@ void ParticleFilter::predict(const Pose& odometry_increment)
       break;
   }
 
+  motion_step_count_++;
+}
+
+void ParticleFilter::predict(const Pose& odometry_increment, float roll, float pitch)
+{
+  if (config_.motion_model_type_ != MotionModelType::ODOMETRY_2D_IMU_ATTITUDE)
+  {
+    predict(odometry_increment);
+    return;
+  }
+
+  if (!initialized_)
+  {
+    std::cerr << "ParticleFilter::predict() called but filter not initialized!" << std::endl;
+    return;
+  }
+
+  motion_model_2d_->applyMotionModelWithAttitude(odometry_increment, roll, pitch, particles_);
   motion_step_count_++;
 }
 
@@ -98,6 +144,7 @@ bool ParticleFilter::update(bool force_update)
 
   // Update statistics
   stats_.total_updates_++;
+  stats_.resample_count_ += resampled ? 1 : 0;
   if (force_update || (config_.force_update_interval_ > 0 && motion_step_count_ % config_.force_update_interval_ == 0))
   {
     stats_.forced_updates_++;
@@ -172,6 +219,62 @@ std::vector<Particle> ParticleFilter::getParticles() const
   return particles_;
 }
 
+void ParticleFilter::shiftParticles(const Pose& delta)
+{
+  for (auto& particle : particles_)
+  {
+    Pose& p = particle.pose_;
+    p.x_ += delta.x_;
+    p.y_ += delta.y_;
+    p.z_ += delta.z_;
+    p.R_ = std::remainder(p.R_ + delta.R_, 2.0f * static_cast<float>(M_PI));
+    p.P_ = std::remainder(p.P_ + delta.P_, 2.0f * static_cast<float>(M_PI));
+    p.Y_ = std::remainder(p.Y_ + delta.Y_, 2.0f * static_cast<float>(M_PI));
+    particle.updateTransform();
+  }
+}
+
+void ParticleFilter::applyRigidCorrection(const Pose& pivot, float dx, float dy, float dz, float dyaw)
+{
+  const float c = std::cos(dyaw), s = std::sin(dyaw);
+  for (auto& particle : particles_)
+  {
+    Pose& p = particle.pose_;
+    const float rx = p.x_ - pivot.x_, ry = p.y_ - pivot.y_;
+    p.x_ = pivot.x_ + c * rx - s * ry + dx;
+    p.y_ = pivot.y_ + s * rx + c * ry + dy;
+    p.z_ += dz;
+    p.Y_ = std::remainder(p.Y_ + dyaw, 2.0f * static_cast<float>(M_PI));
+    particle.updateTransform();
+  }
+}
+
+namespace
+{
+Eigen::Matrix3f rotation(const Pose& p)
+{
+  std::array<float, 9> R;
+  p.toRotMatrix(R);
+  return Eigen::Map<const Eigen::Matrix<float, 3, 3, Eigen::RowMajor>>(R.data());
+}
+}  // namespace
+
+void ParticleFilter::applyCorrection(const Pose& from, const Pose& to)
+{
+  const Eigen::Matrix3f Rc = rotation(to) * rotation(from).transpose();
+  const Eigen::Vector3f tc = Eigen::Vector3f(to.x_, to.y_, to.z_) - Rc * Eigen::Vector3f(from.x_, from.y_, from.z_);
+  for (auto& particle : particles_)
+  {
+    Pose& p = particle.pose_;
+    const Eigen::Matrix<float, 3, 3, Eigen::RowMajor> R = Rc * rotation(p);
+    const Eigen::Vector3f t = Rc * Eigen::Vector3f(p.x_, p.y_, p.z_) + tc;
+    std::array<float, 9> r;
+    std::copy(R.data(), R.data() + 9, r.begin());
+    p = Pose(r, { t.x(), t.y(), t.z() });
+    particle.updateTransform();
+  }
+}
+
 const std::vector<Particle>& ParticleFilter::getParticlesRef() const
 {
   return particles_;
@@ -188,6 +291,7 @@ void ParticleFilter::updateConfig(const ParticleFilterConfig& config)
   config_ = config;
 
   // Reinitialize components
+  seedGenerator();
   initializeMotionModels();
   initializeResamplingAlgorithms();
 
@@ -218,10 +322,6 @@ void ParticleFilter::initializeParticles(const Pose& initial_pose, const Pose& u
 {
   particles_.resize(config_.num_particles_);
 
-  // Set up random number generator
-  std::random_device rd;
-  std::mt19937 gen(config_.random_seed_ != 0 ? config_.random_seed_ : rd());
-
   for (size_t i = 0; i < config_.num_particles_; ++i)
   {
     // Sample pose around initial estimate
@@ -250,7 +350,6 @@ void ParticleFilter::initializeMotionModels()
 
 void ParticleFilter::initializeResamplingAlgorithms()
 {
-  systematic_resampler_ = std::make_unique<SystematicResampling>(config_.systematic_resampling_config_);
   low_variance_resampler_ = std::make_unique<LowVarianceResampling>();
 
   // Set random seed for low variance resampler
@@ -309,27 +408,12 @@ bool ParticleFilter::normalizeWeights()
 
 bool ParticleFilter::performResampling()
 {
-  bool resampled = false;
-
-  switch (config_.resampling_type_)
+  if (!low_variance_resampler_)
   {
-    case ResamplingType::LOW_VARIANCE:
-      if (low_variance_resampler_)
-      {
-        low_variance_resampler_->resample(particles_);
-        resampled = true;  // Low variance always resamples
-      }
-      break;
-
-    case ResamplingType::SYSTEMATIC:
-      if (systematic_resampler_)
-      {
-        resampled = systematic_resampler_->resample(particles_);
-      }
-      break;
+    return false;
   }
-
-  return resampled;
+  low_variance_resampler_->resample(particles_);
+  return true;  // Low variance always resamples
 }
 
 bool ParticleFilter::shouldTriggerUpdate(const Pose& current_pose) const
@@ -357,16 +441,7 @@ void ParticleFilter::updateStats() const
   }
 
   // Calculate effective sample size
-  stats_.effective_sample_size_ = SystematicResampling::calculateEffectiveSampleSize(particles_);
-
-  // Get resampling stats if systematic resampler was used
-  if (config_.resampling_type_ == ResamplingType::SYSTEMATIC && systematic_resampler_)
-  {
-    float eff_size;
-    int duplicate_count;
-    systematic_resampler_->getLastResamplingStats(eff_size, stats_.last_resampled_, duplicate_count);
-    stats_.duplicate_particle_count_ = duplicate_count;
-  }
+  stats_.effective_sample_size_ = effectiveSampleSize(particles_);
 
   // Calculate pose estimate and uncertainty
   calculatePoseEstimate(stats_.estimated_pose_, stats_.pose_uncertainty_);
@@ -489,11 +564,15 @@ void ParticleFilter::calculatePoseEstimate(Pose& pose, Pose& uncertainty) const
   }
 }
 
+void ParticleFilter::seedGenerator()
+{
+  generator_.seed(config_.random_seed_ != 0 ? config_.random_seed_ : std::random_device{}());
+}
+
 float ParticleFilter::sampleNormal(float mean, float std_dev) const
 {
-  static thread_local std::mt19937 generator(config_.random_seed_);
   std::normal_distribution<float> distribution(mean, std_dev);
-  return distribution(generator);
+  return distribution(generator_);
 }
 
 }  // namespace vineslam_core

@@ -36,8 +36,11 @@ struct OdometryMotionModel2DConfig
   /** @brief Rotation noise per unit rotation */
   float sigma_yaw_yaw_ = 0.02f;
 
-  /** @brief Additional rotation noise per unit translation (heading drift) */
+  /** @brief Additional x/y noise per unit rotation [m/rad] (despite the name, it does not act on yaw) */
   float sigma_yaw_trans_ = 0.01f;
+
+  /** @brief Yaw noise per meter travelled [rad/m]: keeps yaw uncertainty when driving straight (0 = v2) */
+  float sigma_yaw_per_m_ = 0.0f;
 
   // ========== Z-axis Parameters ==========
   /** @brief Fixed Z noise (for rough terrain) */
@@ -48,6 +51,13 @@ struct OdometryMotionModel2DConfig
 
   /** @brief Pitch noise per unit translation */
   float sigma_pitch_ = 0.005f;
+
+  // ========== IMU Attitude Mode (applyMotionModelWithAttitude) ==========
+  /** @brief Std dev of roll/pitch around the IMU attitude [rad] */
+  float sigma_attitude_ = 0.01f;
+
+  /** @brief Std dev of z noise per meter travelled [m/m] */
+  float sigma_z_per_m_ = 0.02f;
 
   // ========== Random Seed ==========
   /** @brief Seed for random number generation (0 = use random seed) */
@@ -90,6 +100,21 @@ public:
    * @param particle Single particle to update
    */
   void applyMotionModel(const Pose& odometry_increment, Particle& particle);
+
+  /**
+   * @brief Apply the 2D odometry motion model with roll/pitch observed by the IMU
+   *
+   * x, y and yaw are propagated and perturbed exactly as in applyMotionModel(). Roll and
+   * pitch are not propagated: they are set to the IMU attitude plus N(0, sigma_attitude_),
+   * so they cannot random-walk. The body-frame translation is applied with the particle's
+   * new attitude, so z follows slopes; z noise is proportional to the distance travelled.
+   *
+   * @param odometry_increment Body-frame increment (x, y, yaw used; z, roll, pitch ignored)
+   * @param roll IMU roll [rad]
+   * @param pitch IMU pitch [rad]
+   * @param particles Particles to update
+   */
+  void applyMotionModelWithAttitude(const Pose& odometry_increment, float roll, float pitch, std::vector<Particle>& particles);
 
   /**
    * @brief Update configuration parameters

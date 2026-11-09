@@ -15,6 +15,7 @@ void SegmentationResult::reset(int rows, int cols)
   label_matrix_.resize(rows, cols);
   label_matrix_.setZero();
   vertical_planes_.clear();
+  outlier_points_.clear();
   segment_count_ = 0;
 }
 
@@ -41,10 +42,6 @@ bool PlaneSegmentor::segmentPlanes(const RangeImage& range_image, const GroundDe
   // Reset results
   result.reset(range_image.range_mat_.rows(), range_image.range_mat_.cols());
 
-  // Set angular resolutions from range image config (assuming they're stored somewhere accessible)
-  ang_res_x_ = 0.2f * constants::DEGREE_TO_RAD;  // Default values, should be configurable
-  ang_res_y_ = 2.0f * constants::DEGREE_TO_RAD;
-
   // Perform region growing segmentation
   int segment_count = performRegionGrowing(range_image, ground_result.ground_mask_, result.label_matrix_);
 
@@ -54,7 +51,7 @@ bool PlaneSegmentor::segmentPlanes(const RangeImage& range_image, const GroundDe
   }
 
   // Create segmented point cloud
-  createSegmentedPointCloud(range_image, result.label_matrix_, ground_result.ground_mask_, result.segmented_points_, result.cloud_info_);
+  createSegmentedPointCloud(range_image, result.label_matrix_, ground_result.ground_mask_, result.segmented_points_, result.cloud_info_, result.outlier_points_);
 
   result.segment_count_ = segment_count;
 
@@ -90,7 +87,7 @@ bool PlaneSegmentor::extractVerticalPlanes(const std::vector<SegmentedPoint>& se
 
   // Cluster points for plane extraction
   std::vector<Plane> clustered_planes;
-  clusterPointsForPlaneExtraction(non_ground_points, ground_plane, clustered_planes);
+  clusterPointsForPlaneExtraction(non_ground_points, clustered_planes);
 
   // Fit planes using RANSAC
   std::vector<Plane> fitted_planes;
@@ -108,6 +105,11 @@ void PlaneSegmentor::transformSegmentationResult(SegmentationResult& result, con
   for (auto& seg_pt : result.segmented_points_)
   {
     seg_pt.position_ = seg_pt.position_ * transform;
+  }
+
+  for (auto& pt : result.outlier_points_)
+  {
+    pt = pt * transform;
   }
 
   // Transform vertical planes
@@ -246,8 +248,9 @@ bool PlaneSegmentor::labelConnectedComponent(const RangeImage& range_image, cons
 }
 
 void PlaneSegmentor::createSegmentedPointCloud(const RangeImage& range_image, const Eigen::Matrix<int, Eigen::Dynamic, Eigen::Dynamic>& label_matrix, const Eigen::Matrix<int, Eigen::Dynamic, Eigen::Dynamic>& ground_mask,
-                                               std::vector<SegmentedPoint>& segmented_points, SegmentedCloudInfo& cloud_info)
+                                               std::vector<SegmentedPoint>& segmented_points, SegmentedCloudInfo& cloud_info, std::vector<Point>& outlier_points)
 {
+  outlier_points.clear();
   int vertical_scans = range_image.range_mat_.rows();
   int horizontal_scans = range_image.range_mat_.cols();
 
@@ -267,7 +270,14 @@ void PlaneSegmentor::createSegmentedPointCloud(const RangeImage& range_image, co
     {
       // Skip invalid segments
       if (label_matrix(i, j) == 999999)
+      {
+        // Rejected segments above the ground rows, every 5th column, as outliers
+        if (config_.outlier_min_row_ >= 0 && i >= config_.outlier_min_row_ && j % 5 == 0)
+        {
+          outlier_points.push_back(range_image.getPoint(i, j));
+        }
         continue;
+      }
 
       // Include labeled segments and ground points
       if (label_matrix(i, j) > 0 || ground_mask(i, j) == 1)
@@ -310,7 +320,7 @@ void PlaneSegmentor::createSegmentedPointCloud(const RangeImage& range_image, co
   cloud_info.is_ground_.resize(seg_cloud_size);
 }
 
-void PlaneSegmentor::clusterPointsForPlaneExtraction(const std::vector<Point>& points, const SemiPlane& ground_plane, std::vector<Plane>& clustered_planes)
+void PlaneSegmentor::clusterPointsForPlaneExtraction(const std::vector<Point>& points, std::vector<Plane>& clustered_planes)
 {
   if (points.empty())
     return;

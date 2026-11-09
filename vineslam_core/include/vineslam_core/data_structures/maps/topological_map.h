@@ -5,8 +5,10 @@
 
 #pragma once
 
-#include <vector>
+#include <memory>
 #include <mutex>
+#include <set>
+#include <vector>
 
 #include <vineslam_core/serialization/occupancy_map_parser.h>
 #include <vineslam_core/data_structures/features/feature.h>
@@ -16,6 +18,7 @@
 #include <vineslam_core/utils/geodetic.h>
 #include <vineslam_core/algorithms/localization/map_interface.h>
 #include <vineslam_core/params.h>
+#include <vineslam_core/algorithms/mapping/node_keyframe_map.h>
 
 #include <boost/graph/adjacency_list.hpp>
 #include <boost/graph/graph_traits.hpp>
@@ -85,6 +88,10 @@ struct Node
 
   /// @brief Pointer to occupancy grid map for this node
   OccupancyMap* grid_map_{ nullptr };
+
+  /// @brief Keyframe map of the node (scan-to-map optimisation), resident with grid_map_ when
+  /// TopologicalMap::setLoadKeyframeMaps(true) and the SLAM wrote one for the node
+  std::shared_ptr<const NodeKeyframeMap> keyframe_map_;
 };
 
 /**
@@ -193,6 +200,45 @@ public:
   void deallocateNodes(const std::vector<vertex_t>& nodes_to_delete, bool save_to_file = true);
 
   /**
+   * @brief Occupancy map of a node removed from the topological map, now owned by the holder
+   */
+  struct DetachedNodeMap
+  {
+    uint32_t index_;                          ///< Node index (file name map_<index>.xml)
+    std::unique_ptr<OccupancyMap> grid_map_;  ///< Node occupancy map
+    bool save_to_file_;                       ///< Whether it must be written before being released
+  };
+
+  /**
+   * @brief Remove nodes' occupancy maps from the topological map (first half of deallocateNodes)
+   *
+   * Must be called from the thread that uses the map. After this call the map no longer
+   * references the returned occupancy maps, so writeAndReleaseNodes() can run on another
+   * thread. Nodes to be saved are marked as having a file and as pending until written;
+   * allocateNodeMapFromFile() refuses to load a node whose write is pending.
+   *
+   * @param nodes_to_delete Nodes to remove (nodes without an occupancy map are skipped)
+   * @param save_to_file Whether the maps must be written to file when released
+   * @return The detached occupancy maps
+   */
+  std::vector<DetachedNodeMap> detachNodes(const std::vector<vertex_t>& nodes_to_delete, bool save_to_file = true);
+
+  /**
+   * @brief Write (if requested) and free detached node maps (second half of deallocateNodes)
+   *
+   * Safe to call from any thread: only touches the detached maps and the pending-write set.
+   *
+   * @param nodes Detached node maps; released on return
+   */
+  void writeAndReleaseNodes(std::vector<DetachedNodeMap>& nodes);
+
+  /**
+   * @brief Whether a detached node is still being written to file
+   * @param index Node index
+   */
+  bool isNodeWritePending(uint32_t index) const;
+
+  /**
    * @brief Get node containing a specific point (deprecated method)
    * @param point Query point
    * @param node Output node vertex
@@ -208,6 +254,44 @@ public:
    * @return True if node found
    */
   bool getNode(const Point& point, vertex_t& node);
+
+  /**
+   * @brief Load each node's keyframe map (NodeKeyframeMap file) with its grid map from file, and
+   *        release it with the grid map (localization: the map around the robot for the scan-to-map
+   *        optimisation). Off by default (the SLAM writes these files only at export)
+   */
+  void setLoadKeyframeMaps(bool load)
+  {
+    load_keyframe_maps_ = load;
+  }
+
+  /** @brief Changes whenever a node keyframe map is loaded or released */
+  uint64_t keyframeMapsVersion() const
+  {
+    return keyframe_maps_version_;
+  }
+
+  /** @brief Keyframe maps of the nodes in memory (shared: valid after the nodes are released) */
+  std::vector<std::shared_ptr<const NodeKeyframeMap>> residentKeyframeMaps() const;
+
+  /**
+   * @brief Index of the node containing a point (look-up table), active or not
+   * @return false if the point is outside the topological map
+   */
+  bool nodeIndexAt(const Point& point, uint32_t& index) const;
+
+  /**
+   * @brief Orientation of the frame of the node containing a map-frame point
+   *
+   * The frame used by the forEach*Near() visitors: a rotation about z by this angle (map to
+   * node frame). Offsets between points in that frame map back to the map frame by rotating
+   * them by -angle.
+   *
+   * @param point Query point in the map frame
+   * @param angle Output rotation [rad]
+   * @return True if the point lies in an allocated node
+   */
+  bool getNodeOrientation(const Point& point, float& angle);
 
   /**
    * @brief Get cell containing a specific point
@@ -248,6 +332,40 @@ public:
    * @return Vector of ground plane features at location
    */
   std::vector<Point> getGroundPoints(const float& x, const float& y, const float& z, bool read_only = true);
+
+  /**
+   * @brief Visit, without copies, the corner features around a map-frame point
+   *
+   * Read-only (never allocates or loads nodes). Node occupancy maps are stored in the node's
+   * aligned frame, so instead of rotating every candidate to the map frame (as getCorners()
+   * does) the query point is rotated once to the node frame: the visitor receives the feature
+   * and the query both in the node frame, and distances between them equal map-frame distances.
+   *
+   * @param query Point in the map frame
+   * @param radius_cells 0: only the cell of the point (same candidates as getCorners());
+   *                     1: also the 26 neighbouring cells (no misses at cell borders)
+   * @param visit Called as visit(const Corner& feature, const Point& query_in_node_frame);
+   *              return false to stop
+   */
+  template <typename Visitor>
+  void forEachCornerNear(const Point& query, int radius_cells, Visitor&& visit)
+  {
+    forEachCellNear(query, radius_cells, [&](const CellData& data, const Point& q) { return data.corner_features_ == nullptr || visitAll(*data.corner_features_, q, visit); });
+  }
+
+  /** @brief Same as forEachCornerNear() for planar features */
+  template <typename Visitor>
+  void forEachPlanarNear(const Point& query, int radius_cells, Visitor&& visit)
+  {
+    forEachCellNear(query, radius_cells, [&](const CellData& data, const Point& q) { return data.planar_features_ == nullptr || visitAll(*data.planar_features_, q, visit); });
+  }
+
+  /** @brief Same as forEachCornerNear() for ground points */
+  template <typename Visitor>
+  void forEachGroundPointNear(const Point& query, int radius_cells, Visitor&& visit)
+  {
+    forEachCellNear(query, radius_cells, [&](const CellData& data, const Point& q) { return data.ground_plane_features_ == nullptr || visitAll(*data.ground_plane_features_, q, visit); });
+  }
 
   /**
    * @brief Get all planar features from the map
@@ -433,6 +551,9 @@ private:
   /// @brief SLAM parameters configuration
   Parameters params_;
 
+  bool load_keyframe_maps_ = false;
+  uint64_t keyframe_maps_version_ = 0;
+
   /// @brief OpenCV image for spatial lookup table
   cv::Mat look_up_table_img_;
 
@@ -453,6 +574,40 @@ private:
 
   /// @brief Mutex for thread-safe access to temporary grid map
   std::mutex mtx_;
+
+  /// @brief Rotates the query to its node frame and visits the cells around it (read-only)
+  template <typename CellVisitor>
+  void forEachCellNear(const Point& query, int radius_cells, CellVisitor&& visit)
+  {
+    vertex_t node;
+    if (!getNode(query, node) || map_[node].grid_map_ == nullptr)
+    {
+      return;
+    }
+    Point q;
+    alignPoint(query, Point(map_[node].center_.x_, map_[node].center_.y_, 0), map_[node].rectangle_orientation_, q);
+    q.z_ = query.z_;
+    map_[node].grid_map_->forEachCellNear(q.x_, q.y_, q.z_, radius_cells, [&](const CellData& data) { return visit(data, q); });
+  }
+
+  template <typename Feature, typename Visitor>
+  static bool visitAll(const std::vector<Feature>& features, const Point& q, Visitor& visit)
+  {
+    for (const auto& feature : features)
+    {
+      if (!visit(feature, q))
+      {
+        return false;
+      }
+    }
+    return true;
+  }
+
+  /// @brief Protects pending_node_writes_
+  mutable std::mutex pending_node_writes_mtx_;
+
+  /// @brief Indices of detached nodes whose file is not yet written
+  std::set<uint32_t> pending_node_writes_;
 };
 
 }  // namespace vineslam_core

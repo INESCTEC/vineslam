@@ -9,14 +9,13 @@
 #include <vineslam_core/algorithms/localization/motion_models/odometry_motion_model_2d.h>
 #include <vineslam_core/algorithms/localization/motion_models/odometry_motion_model_3d.h>
 #include <vineslam_core/algorithms/localization/measurement_models/gnss_measurement_model.h>
-#include <vineslam_core/algorithms/localization/measurement_models/imu_measurement_model.h>
-#include <vineslam_core/algorithms/localization/resampling/systematic_resampling.h>
 #include <vineslam_core/algorithms/localization/resampling/low_variance_resampling.h>
 #include <vineslam_core/data_structures/geometry/pose.h>
 
 #include <vector>
 #include <memory>
 #include <functional>
+#include <random>
 
 namespace vineslam_core
 {
@@ -29,17 +28,9 @@ class MeasurementModelBase;
  */
 enum class MotionModelType
 {
-  ODOMETRY_2D,  ///< 2D odometry (x, y, yaw) with 3DOF noise
-  ODOMETRY_3D   ///< Full 3DOF odometry
-};
-
-/**
- * @brief Resampling algorithm selection
- */
-enum class ResamplingType
-{
-  LOW_VARIANCE,  ///< Low variance
-  SYSTEMATIC,    ///< Systematic resampling with adaptive features
+  ODOMETRY_2D,               ///< 2D odometry (x, y, yaw) with 3DOF noise
+  ODOMETRY_3D,               ///< Full 3DOF odometry
+  ODOMETRY_2D_IMU_ATTITUDE,  ///< 2D odometry (x, y, yaw) with roll/pitch set by the IMU attitude
 };
 
 /**
@@ -66,13 +57,6 @@ struct ParticleFilterConfig
 
   /** @brief 3D motion model configuration */
   OdometryMotionModel3DConfig motion_3d_config_;
-
-  // ========== Resampling Configuration ==========
-  /** @brief Type of resampling algorithm */
-  ResamplingType resampling_type_ = ResamplingType::LOW_VARIANCE;
-
-  /** @brief Systematic resampling configuration */
-  SystematicResamplingConfig systematic_resampling_config_;
 
   // ========== Update Control ==========
   /** @brief Minimum translation to trigger update (meters) */
@@ -105,6 +89,9 @@ struct ParticleFilterStats
 
   /** @brief Total number of updates performed */
   size_t total_updates_ = 0;
+
+  /** @brief Updates that resampled the particle set */
+  size_t resample_count_ = 0;
 
   /** @brief Number of forced updates (due to interval) */
   size_t forced_updates_ = 0;
@@ -157,6 +144,19 @@ public:
   void predict(const Pose& odometry_increment);
 
   /**
+   * @brief Predict step with roll/pitch observed by the IMU
+   *
+   * With MotionModelType::ODOMETRY_2D_IMU_ATTITUDE, roll/pitch of every particle are set to
+   * the given attitude (see OdometryMotionModel2D::applyMotionModelWithAttitude). With any
+   * other motion model type the attitude is ignored and this is equivalent to predict().
+   *
+   * @param odometry_increment Odometry measurement since last update
+   * @param roll IMU roll [rad]
+   * @param pitch IMU pitch [rad]
+   */
+  void predict(const Pose& odometry_increment, float roll, float pitch);
+
+  /**
    * @brief Update step: apply measurement models and resample if needed
    *
    * This is where measurement models are applied to compute particle weights.
@@ -166,6 +166,30 @@ public:
    * @return true if update was performed, false if skipped due to thresholds
    */
   bool update(bool force_update = false);
+
+  /**
+   * @brief Shift every particle by the same increment (deterministic observation, e.g. the ground)
+   *
+   * Adds delta to x, y, z, roll, pitch and yaw of each particle (angles wrapped) and updates its
+   * transform. Weights and the spread of the particle set are unchanged.
+   */
+  void shiftParticles(const Pose& delta);
+
+  /**
+   * @brief Rigid correction of the particle set in the map frame (pose graph re-anchoring)
+   *
+   * Every particle is rotated by dyaw about the pivot position and translated by (dx, dy, dz);
+   * its yaw increases by dyaw, roll and pitch are unchanged. The spread of the set is preserved.
+   */
+  void applyRigidCorrection(const Pose& pivot, float dx, float dy, float dz, float dyaw);
+
+  /**
+   * @brief 6-DoF rigid correction of the particle set in the map frame (scan-to-map, v3 S3)
+   *
+   * Every particle T_i becomes (T_to T_from^-1) T_i: a particle at `from` ends at `to`, the others
+   * keep their pose relative to it, so the spread of the set is preserved.
+   */
+  void applyCorrection(const Pose& from, const Pose& to);
 
   /**
    * @brief Add measurement model for current update cycle
@@ -264,8 +288,7 @@ private:
   std::unique_ptr<OdometryMotionModel2D> motion_model_2d_;
   std::unique_ptr<OdometryMotionModel3D> motion_model_3d_;
 
-  /** @brief Resampling algorithms */
-  std::unique_ptr<SystematicResampling> systematic_resampler_;
+  /** @brief Resampling (low variance, after every update) */
   std::unique_ptr<LowVarianceResampling> low_variance_resampler_;
 
   /** @brief Measurement models for current update cycle */
@@ -282,6 +305,12 @@ private:
 
   /** @brief Statistics */
   mutable ParticleFilterStats stats_;
+
+  /** @brief Generator of sampleNormal(): random_seed_, or a random seed when it is 0 */
+  mutable std::mt19937 generator_;
+
+  /** @brief Seeds generator_ from config_.random_seed_ (0 = random) */
+  void seedGenerator();
 
   /**
    * @brief Initialize particles around initial pose with uncertainty

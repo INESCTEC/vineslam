@@ -21,6 +21,7 @@ find_package(visualization_msgs REQUIRED)
 find_package(interactive_markers REQUIRED)
 find_package(std_msgs REQUIRED)
 find_package(nav_msgs REQUIRED)
+find_package(diagnostic_msgs REQUIRED)
 find_package(tf2 REQUIRED)
 find_package(tf2_ros REQUIRED)
 find_package(tf2_geometry_msgs REQUIRED)
@@ -42,6 +43,7 @@ set(dependencies
   visualization_msgs
   interactive_markers
   nav_msgs
+  diagnostic_msgs
   tf2
   tf2_ros
   tf2_geometry_msgs
@@ -107,10 +109,53 @@ target_link_libraries(vineslam_localization_node
 
 # Apply ament dependencies for executable
 ament_target_dependencies(vineslam_localization_node ${dependencies})
+# Pose graph back-end (mapping.backend), only when vineslam_core was built with GTSAM
+if(TARGET vineslam_core::vineslam_backend)
+  target_link_libraries(vineslam_localization_node vineslam_core::vineslam_backend)
+  message(STATUS "vineslam_localization_node: pose graph back-end enabled")
+endif()
 
 install(TARGETS vineslam_localization_node
   DESTINATION lib/${PROJECT_NAME}
 )
+
+# ------------ export_map_2d (tool) ------------  #
+
+# 2D map (map_2d/: map.yaml + map.pgm) of a saved map, as the SLAM writes it when it saves the map
+add_executable(export_map_2d tools/export_map_2d.cpp)
+target_link_libraries(export_map_2d vineslam_core::vineslam_core)
+install(TARGETS export_map_2d
+  DESTINATION lib/${PROJECT_NAME}
+)
+
+# ------------ golden_replay (tool) ------------  #
+
+# Deterministic replay of a bag through both nodes, callbacks called directly (no executor). Built from
+# the node sources without their main() (VINESLAM_NO_MAIN).
+find_package(rosbag2_cpp QUIET)
+if(rosbag2_cpp_FOUND)
+  add_executable(golden_replay
+    tools/golden_replay.cpp
+    src/vineslam_feature_extractor.cpp
+    src/vineslam_utilities.cpp
+    src/vineslam_localization.cpp
+  )
+  target_compile_definitions(golden_replay PRIVATE VINESLAM_NO_MAIN)
+  target_link_libraries(golden_replay
+    vineslam_core::vineslam_core
+    ${PCL_LIBRARIES}
+    stdc++fs
+  )
+  ament_target_dependencies(golden_replay ${dependencies} rosbag2_cpp)
+  if(TARGET vineslam_core::vineslam_backend)
+    target_link_libraries(golden_replay vineslam_core::vineslam_backend)
+  endif()
+  install(TARGETS golden_replay
+    DESTINATION lib/${PROJECT_NAME}
+  )
+else()
+  message(STATUS "rosbag2_cpp not found: golden_replay not built")
+endif()
 
 # ------------------------------------------------------- #
 

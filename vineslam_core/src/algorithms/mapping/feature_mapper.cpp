@@ -35,7 +35,6 @@ void FeatureMappingStats::print() const
   std::cout << "Ground:\n";
   std::cout << "  Processed: " << ground_points_processed_ << "\n";
   std::cout << "  Inserted:  " << ground_points_inserted_ << "\n";
-  std::cout << "  Updated:   " << ground_points_updated_ << "\n";
   std::cout << "  Rejected:  " << ground_points_rejected_ << "\n";
 
   std::cout << "Map Queries:\n";

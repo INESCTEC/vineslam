@@ -29,6 +29,15 @@ struct FeatureExtractorConfig
   /// @brief Number of edge features to pick per sub-region
   int edge_features_per_region_ = 2;
 
+  /// @brief "Less sharp" edges per sub-region, including the sharp ones (0 = none, v2; dense sets:
+  /// 20). They are also marked as corners: their neighbourhoods are not picked as planars and they
+  /// are not less flat
+  int less_sharp_per_region_ = 0;
+
+  /// @brief Also output the less flat with the ground included in FeatureExtractionResult::less_flat_ground_,
+  /// and leave the ground points out of planar_less_flat_ (the filter has its own ground points)
+  bool less_flat_ground_ = false;
+
   /// @brief Number of planar features to pick per sub-region
   int planar_features_per_region_ = 6;
 
@@ -122,6 +131,12 @@ struct FeatureExtractionResult
 
   /// @brief Extracted "less flat" features (neither corner nor explicitly planar)
   std::vector<Planar> planar_less_flat_;
+
+  /// @brief "Less sharp" edges (FeatureExtractorConfig::less_sharp_per_region_), including the corner features
+  std::vector<Corner> corner_less_sharp_;
+
+  /// @brief "Less flat" with the ground: every point that is not an edge, ground included (FeatureExtractorConfig::less_flat_ground_)
+  std::vector<Planar> less_flat_ground_;
 
   /// @brief Number of corner features extracted
   size_t corner_count_ = 0;
@@ -249,7 +264,7 @@ private:
    * @param corner_id Running corner ID counter
    */
   void extractEdgeFeatures(const std::vector<SegmentedPoint>& segmented_points, const SegmentedCloudInfo& cloud_info, const std::vector<PointSmoothness>& cloud_smoothness, std::vector<int>& neighbor_picked, std::vector<int>& cloudCornerLabel, int sp,
-                           int ep, std::vector<Corner>& corner_features, int& corner_id);
+                           int ep, std::vector<Corner>& corner_features, std::vector<Corner>& less_sharp, int& corner_id);
 
   /**
    * @brief Mark planar features and add them to result

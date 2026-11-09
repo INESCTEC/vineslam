@@ -61,6 +61,17 @@ bool RangeProjector::projectToRangeImage(const std::vector<Point>& input_cloud, 
 
 bool RangeProjector::projectToRangeImage(const std::vector<Point>& input_cloud, const Tf& transform, RangeImage& range_image)
 {
+  return project(input_cloud, transform, nullptr, range_image);
+}
+
+bool RangeProjector::projectToRangeImage(const std::vector<Point>& input_cloud, const std::vector<int>& rings, RangeImage& range_image)
+{
+  return project(input_cloud, Tf(), &rings, range_image);
+}
+
+bool RangeProjector::project(const std::vector<Point>& input_cloud, const Tf& transform, const std::vector<int>* rings, RangeImage& range_image)
+{
+  const bool by_ring = rings != nullptr && !config_.ring_to_row_.empty() && rings->size() == input_cloud.size();
   if (input_cloud.empty())
   {
     return false;
@@ -85,7 +96,16 @@ bool RangeProjector::projectToRangeImage(const std::vector<Point>& input_cloud, 
 
     // Convert to range image coordinates
     int row, col;
-    if (!pointToRangeImageCoords(transformed_point, row, col))
+    if (by_ring)
+    {
+      const int ring = (*rings)[i];
+      row = ring >= 0 && ring < static_cast<int>(config_.ring_to_row_.size()) ? config_.ring_to_row_[ring] : -1;
+      if (row < 0 || row >= config_.vertical_scans_ || !columnOf(transformed_point, col))
+      {
+        continue;
+      }
+    }
+    else if (!pointToRangeImageCoords(transformed_point, row, col))
     {
       continue;
     }
@@ -131,6 +151,11 @@ bool RangeProjector::pointToRangeImageCoords(const Point& point, int& row, int& 
     return false;
   }
 
+  return columnOf(point, col);
+}
+
+bool RangeProjector::columnOf(const Point& point, int& col) const
+{
   // Calculate horizontal angle
   float horizontal_angle = std::atan2(point.x_, point.y_);
 

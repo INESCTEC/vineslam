@@ -119,6 +119,24 @@ LidarProcessor::LidarProcessor(const Parameters& params, const std::string& lida
 
 bool LidarProcessor::processPointCloud(const std::vector<Point>& input_cloud, LidarProcessingResult& result)
 {
+  return processPointCloud(input_cloud, nullptr, result);
+}
+
+void LidarProcessor::setRingGeometry(const RingGeometry& geometry, int horizontal_scans)
+{
+  config_.range_config_.vertical_scans_ = geometry.rings_;
+  config_.range_config_.horizontal_scans_ = horizontal_scans;
+  config_.range_config_.ang_res_x_ = constants::M_2PI / static_cast<float>(horizontal_scans);
+  config_.range_config_.ang_res_y_ = geometry.ang_res_y_;
+  config_.range_config_.ring_to_row_ = geometry.ring_to_row_;
+  config_.ground_config_.ground_scan_idx_ = geometry.ground_rows_;
+  initializeComponents();
+  applyDenseSets();  // the outlier rows follow the ground rows
+  plane_segmentor_->setAngularResolution(config_.range_config_.ang_res_x_, geometry.ang_res_y_);
+}
+
+bool LidarProcessor::processPointCloud(const std::vector<Point>& input_cloud, const std::vector<int>* rings, LidarProcessingResult& result)
+{
   auto start_time = std::chrono::high_resolution_clock::now();
 
   // Reset result
@@ -134,7 +152,7 @@ bool LidarProcessor::processPointCloud(const std::vector<Point>& input_cloud, Li
   try
   {
     // Step 1: Range image projection
-    if (!range_projector_->projectToRangeImage(input_cloud, result.range_image_))
+    if (!(rings ? range_projector_->projectToRangeImage(input_cloud, *rings, result.range_image_) : range_projector_->projectToRangeImage(input_cloud, result.range_image_)))
     {
       std::cout << "[WARN] range_projector_->projectToRangeImage() failed\n" << std::flush;
       return false;
@@ -185,9 +203,16 @@ bool LidarProcessor::processPointCloud(const std::vector<Point>& input_cloud, Li
 
 bool LidarProcessor::extractFeatures(const std::vector<Point>& input_cloud, std::vector<Corner>& corner_features, std::vector<Planar>& planar_features, std::vector<Planar>& planar_features_less_flat, SemiPlane& ground_plane)
 {
+  static const std::vector<int> no_rings;
+  return extractFeatures(input_cloud, no_rings, corner_features, planar_features, planar_features_less_flat, ground_plane);
+}
+
+bool LidarProcessor::extractFeatures(const std::vector<Point>& input_cloud, const std::vector<int>& rings, std::vector<Corner>& corner_features, std::vector<Planar>& planar_features, std::vector<Planar>& planar_features_less_flat,
+                                     SemiPlane& ground_plane, DenseFeatureSets* dense)
+{
   LidarProcessingResult result;
 
-  if (!processPointCloud(input_cloud, result))
+  if (!processPointCloud(input_cloud, rings.empty() ? nullptr : &rings, result))
   {
     std::cout << "[WARN] processPointCloud() failed\n" << std::flush;
     return false;
@@ -198,8 +223,32 @@ bool LidarProcessor::extractFeatures(const std::vector<Point>& input_cloud, std:
   planar_features = result.feature_result_.planar_features_;
   planar_features_less_flat = result.feature_result_.planar_less_flat_;
   ground_plane = result.ground_result_.ground_plane_;
+  if (dense)
+  {
+    dense->less_sharp_ = result.feature_result_.corner_less_sharp_;
+    dense->outliers_ = result.segmentation_result_.outlier_points_;
+    dense->less_flat_ = result.feature_result_.less_flat_ground_;
+  }
 
   return true;
+}
+
+void LidarProcessor::setDenseSets(bool enable)
+{
+  dense_sets_ = enable;
+  applyDenseSets();
+}
+
+void LidarProcessor::applyDenseSets()
+{
+  // Dense sets: 20 less-sharp edges per sub-region; outliers above the ground rows (groundScanInd)
+  config_.feature_config_.less_sharp_per_region_ = dense_sets_ ? 20 : 0;
+  config_.feature_config_.less_flat_ground_ = dense_sets_;
+  config_.ground_config_.ground_mask_angle_threshold_ = dense_sets_ ? 10.0f * constants::DEGREE_TO_RAD : 0.0f;
+  ground_detector_->updateConfig(config_.ground_config_);
+  config_.segmentation_config_.outlier_min_row_ = dense_sets_ ? config_.ground_config_.ground_scan_idx_ + 1 : -1;
+  feature_extractor_->updateConfig(config_.feature_config_);
+  plane_segmentor_->updateConfig(config_.segmentation_config_);
 }
 
 bool LidarProcessor::extractFeaturesWithPlanes(const std::vector<Point>& input_cloud, std::vector<Corner>& corner_features, std::vector<Planar>& planar_features, std::vector<SemiPlane>& vertical_planes, SemiPlane& ground_plane)

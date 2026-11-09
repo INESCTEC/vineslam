@@ -103,6 +103,11 @@ private:
   static float getFloat(const std::string& line);
 
   /**
+   * @brief Extract a double value from a line (latitudes / longitudes: a float loses ~0.4 m)
+   */
+  static double getDouble(const std::string& line);
+
+  /**
    * @brief Extract an integer value from a line.
    */
   static int getInt(const std::string& line);

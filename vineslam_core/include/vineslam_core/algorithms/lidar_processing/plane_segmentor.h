@@ -40,6 +40,10 @@ struct PlaneSegmentorConfig
   /// @brief Whether to use vertical planes extraction
   bool extract_vertical_planes_ = true;
 
+  /// @brief Outlier cloud: points of the rejected segments in image rows >= this one
+  /// (above the ground rows), every 5th column; -1 = not collected (v2)
+  int outlier_min_row_ = -1;
+
   /// @brief RANSAC iterations for plane fitting
   int ransac_iterations_ = 128;
 
@@ -140,6 +144,9 @@ struct SegmentationResult
   /// @brief Extracted vertical planes
   std::vector<SemiPlane> vertical_planes_;
 
+  /// @brief Points of the rejected segments (PlaneSegmentorConfig::outlier_min_row_): the outlier cloud
+  std::vector<Point> outlier_points_;
+
   /// @brief Organized cloud information for feature extraction
   SegmentedCloudInfo cloud_info_;
 
@@ -222,13 +229,25 @@ public:
    */
   void updateConfig(const PlaneSegmentorConfig& config);
 
+  /**
+   * @brief Angular spacing of the range image used by the segmentation
+   *
+   * Defaults to the VLP-16 values (0.2 / 2.0 deg) for every LiDAR type, as in v2; set from the
+   * measured ring geometry with lidar.ring_source field / organized / auto.
+   */
+  void setAngularResolution(float ang_res_x, float ang_res_y)
+  {
+    ang_res_x_ = ang_res_x;
+    ang_res_y_ = ang_res_y;
+  }
+
 private:
   /// @brief Plane segmentation configuration
   PlaneSegmentorConfig config_;
 
   /// @brief Range image angular resolutions (set during segmentation)
-  float ang_res_x_ = 0.0f;
-  float ang_res_y_ = 0.0f;
+  float ang_res_x_ = 0.2f * constants::DEGREE_TO_RAD;  ///< Horizontal spacing between image columns (VLP-16 values by default, as in v2)
+  float ang_res_y_ = 2.0f * constants::DEGREE_TO_RAD;  ///< Vertical spacing between image rows
 
   /**
    * @brief Perform region growing segmentation
@@ -259,15 +278,14 @@ private:
    * @param cloud_info Output organized cloud information for feature extraction
    */
   void createSegmentedPointCloud(const RangeImage& range_image, const Eigen::Matrix<int, Eigen::Dynamic, Eigen::Dynamic>& label_matrix, const Eigen::Matrix<int, Eigen::Dynamic, Eigen::Dynamic>& ground_mask,
-                                 std::vector<SegmentedPoint>& segmented_points, SegmentedCloudInfo& cloud_info);
+                                 std::vector<SegmentedPoint>& segmented_points, SegmentedCloudInfo& cloud_info, std::vector<Point>& outlier_points);
 
   /**
    * @brief Cluster non-ground points for vertical plane extraction
    * @param points Input point cloud
-   * @param ground_plane Reference ground plane
    * @param clustered_planes Output clustered point sets
    */
-  void clusterPointsForPlaneExtraction(const std::vector<Point>& points, const SemiPlane& ground_plane, std::vector<Plane>& clustered_planes);
+  void clusterPointsForPlaneExtraction(const std::vector<Point>& points, std::vector<Plane>& clustered_planes);
 
   /**
    * @brief Fit planes to point clusters using RANSAC

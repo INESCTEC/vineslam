@@ -10,6 +10,8 @@
 #include <vineslam_core/data_structures/geometry/point.h>
 #include <vineslam_core/params.h>
 
+#include <algorithm>
+#include <cmath>
 #include <iostream>
 #include <vector>
 #include <map>
@@ -160,6 +162,22 @@ public:
    * @return True if point is inside map, false otherwise
    */
   bool isInside(const float& i, const float& j);
+
+  /**
+   * @brief Grid index of a coordinate (same rounding as operator()(float, float))
+   * @param coordinate Coordinate in the layer frame [m]
+   * @return Global grid index along that axis
+   */
+  int gridIndex(float coordinate) const
+  {
+    return static_cast<int>(std::round(coordinate / resolution_ + .49));
+  }
+
+  /**
+   * @brief Read-only access to the data of a cell by global grid indexes, without copies
+   * @return nullptr if the indexes are outside the layer or the cell is empty
+   */
+  const CellData* cellData(int i, int j) const;
 
   /// @brief Iterator type for cell traversal
   typedef std::vector<Cell>::iterator iterator;
@@ -495,6 +513,49 @@ public:
    * @return True if point is inside map bounds
    */
   bool isInside(const float& x, const float& y, const float& z);
+
+  /**
+   * @brief Visit the non-empty cells around a point, without copies
+   *
+   * Cells within +-radius_cells in x, y and z (radius 0: only the cell containing the point).
+   * Points above or below the map height have no cells.
+   *
+   * @param x, y, z Point in the map (node) frame [m]
+   * @param radius_cells Neighbourhood radius in cells
+   * @param visit Called as visit(const CellData&) for each non-empty cell; return false to stop
+   * @return false if the visit was stopped
+   */
+  template <typename Visitor>
+  bool forEachCellNear(float x, float y, float z, int radius_cells, Visitor&& visit) const
+  {
+    int layer;
+    if (!getLayerNumber(z, layer))
+    {
+      return true;
+    }
+    for (int l = std::max(layer - radius_cells, zmin_); l <= std::min(layer + radius_cells, zmax_); ++l)
+    {
+      const auto it = layers_map_.find(l);
+      if (it == layers_map_.end())
+      {
+        continue;
+      }
+      const int ci = it->second.gridIndex(x);
+      const int cj = it->second.gridIndex(y);
+      for (int j = cj - radius_cells; j <= cj + radius_cells; ++j)
+      {
+        for (int i = ci - radius_cells; i <= ci + radius_cells; ++i)
+        {
+          const CellData* data = it->second.cellData(i, j);
+          if (data != nullptr && !visit(*data))
+          {
+            return false;
+          }
+        }
+      }
+    }
+    return true;
+  }
 
   /// @brief Iterator type for layer traversal
   typedef std::map<int, MapLayer>::iterator iterator;

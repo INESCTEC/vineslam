@@ -37,7 +37,8 @@ struct GroundDetectorConfig
   /// @brief Minimum area for valid ground plane
   float min_ground_area_ = 0.0f;
 
-  /// @brief Height threshold for ground point filtering
+  /// @brief Sensor height above ground [m] for ground point filtering: ground points must be more
+  /// than half of it below the sensor. 0 disables the filter (default)
   float ground_height_threshold_ = 0.0f;
 
   /// @brief Use flat ground detection (stricter criteria)
@@ -51,6 +52,12 @@ struct GroundDetectorConfig
 
   /// @brief Voxel size (meters) for ground plane voxelization
   float ground_voxel_size_ = 0.2f;
+
+  /// @brief Ground mask (v3 S4): every pair of rows below ground_scan_idx_ within this
+  /// angle [rad] is marked as ground for the segmentation (dense sets: 10 deg), instead of only the
+  /// ground points kept after the downsampling (at most max_ground_points_). The ground points of the
+  /// ground plane are unchanged. <= 0: off (v2)
+  float ground_mask_angle_threshold_ = 0.0f;
 };
 
 /**
@@ -145,7 +152,7 @@ private:
    * @param ground_points Output vector of ground points
    * @param ground_indices Output vector of ground point indices
    */
-  void extractFlatGroundPoints(const RangeImage& range_image, std::vector<Point>& ground_points, std::vector<Point>& ground_indices);
+  void extractFlatGroundPoints(const RangeImage& range_image, std::vector<Point>& ground_points, std::vector<Point>& ground_indices, std::vector<Point>& ground_mask_indices);
 
   /**
    * @brief Extract ground points using general ground criteria
@@ -195,9 +202,9 @@ private:
 
   /**
    * @brief Check if point passes height threshold test
-   * @param point Point to check
-   * @param sensor_height Height of sensor above ground
-   * @return True if point is valid ground point
+   * @param point Point to check (sensor frame)
+   * @param sensor_height Height of sensor above ground; <= 0 disables the test
+   * @return True if the test is disabled or the point is more than sensor_height / 2 below the sensor
    */
   bool passesHeightThreshold(const Point& point, float sensor_height) const;
 

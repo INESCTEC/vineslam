@@ -37,6 +37,7 @@
 #include <interactive_markers/interactive_marker_server.hpp>
 #include <interactive_markers/menu_handler.hpp>
 #include <std_msgs/msg/string.hpp>
+#include <diagnostic_msgs/msg/diagnostic_status.hpp>
 #include <sensor_msgs/msg/point_cloud2.hpp>
 #include <sensor_msgs/point_cloud2_iterator.hpp>
 
@@ -52,19 +53,34 @@
 #include <pcl/point_cloud.h>
 
 // VineSLAM Core
+#include <vineslam_core/algorithms/localization/attitude_estimator.h>
 #include <vineslam_core/algorithms/localization/particle_filter.h>
 #include <vineslam_core/algorithms/localization/measurement_models/gnss_measurement_model.h>
-#include <vineslam_core/algorithms/localization/measurement_models/imu_measurement_model.h>
 #include <vineslam_core/algorithms/localization/measurement_models/lidar_measurement_model.h>
 #include <vineslam_core/algorithms/localization/map_interface.h>
+#include <vineslam_core/algorithms/localization/pose_refiner.h>
+#include <vineslam_core/algorithms/localization/feature_scan_assembler.h>
+#include <vineslam_core/algorithms/localization/motion_buffer.h>
+#include <vineslam_core/algorithms/lidar_processing/voxel_filter.h>
+#include <vineslam_core/algorithms/localization/scan_to_map_optimizer.h>
+#include <vineslam_core/algorithms/localization/localization_health.h>
+#include <vineslam_core/algorithms/mapping/icp.h>
+#include <vineslam_core/algorithms/mapping/keyframe_cloud_store.h>
+#include <vineslam_core/algorithms/mapping/keyframe_local_map.h>
 #include <vineslam_core/algorithms/mapping/feature_mapper.h>
+#include <vineslam_core/algorithms/mapping/keyframes.h>
+#include <vineslam_core/algorithms/mapping/map_2d.h>
+#include <vineslam_core/backend/pose_graph.h>  // no GTSAM types; PoseGraph itself is only linked with VINESLAM_WITH_GTSAM
 #include <vineslam_core/serialization/topological_map_writer.h>
 #include <vineslam_core/serialization/topological_map_parser.h>
+#include <vineslam_core/serialization/map_2d_writer.h>
 #include <vineslam_core/data_structures/features/feature.h>
 #include <vineslam_core/utils/geodetic.h>
 #include <vineslam_core/params.h>
 
 // Standard Library
+#include <future>
+#include <deque>
 #include <memory>
 #include <string>
 #include <chrono>
@@ -73,6 +89,8 @@
 
 namespace vineslam_ros
 {
+
+class GoldenReplay;
 
 /**
  * @brief Configuration parameters for VineSLAM Localization Node
@@ -83,21 +101,15 @@ namespace vineslam_ros
 struct VineSLAMLocalizationConfig
 {
   // ROS Communication Settings
-  int queue_size_ = 10;             ///< Subscriber/publisher queue size
-  double transform_timeout_ = 0.1;  ///< TF lookup timeout (seconds)
-  double max_transform_age_ = 1.0;  ///< Maximum acceptable transform age (seconds)
+  int queue_size_ = 10;  ///< Subscriber/publisher queue size
 
   // SLAM Settings
   bool enable_mapping_;  ///> Boolean - SLAM or Localization-only
 
   // Publishing Settings
-  bool publish_particles_ = true;   ///< Whether to publish particle cloud for visualization
-  bool publish_tf_ = true;          ///< Whether to publish map->base_link transform
-  bool publish_stats_ = true;       ///< Whether to publish filter statistics
-  double max_publish_rate_ = 10.0;  ///< Maximum publishing rate (Hz)
-
-  double max_pose_uncertainty_xyz_ = 0.5;                  ///< Maximum uncertainty value for estimated position
-  double max_pose_uncertainty_yaw_ = 20.0 * M_PI / 180.0;  ///< Maximum uncertainty value for estimated orientation
+  bool publish_particles_ = true;  ///< Whether to publish particle cloud for visualization
+  bool publish_tf_ = true;         ///< Whether to publish map->base_link transform
+  bool publish_stats_ = true;      ///< Whether to publish filter statistics
 };
 
 /**
@@ -156,6 +168,8 @@ public:
   ~VineSLAMLocalization();
 
 private:
+  friend class GoldenReplay;  ///< Deterministic replay tool (tools/golden_replay.cpp): drives the callbacks directly
+
   // ============================================================================
   // CONFIGURATION
   // ============================================================================
@@ -163,7 +177,7 @@ private:
   VineSLAMLocalizationConfig config_;                        ///< Node configuration parameters
   vineslam_core::ParticleFilterConfig pf_config_;            ///< Particle filter configuration
   vineslam_core::GNSSMeasurementConfig gnss_config_;         ///< GNSS measurement model configuration
-  vineslam_core::IMUMeasurementConfig imu_config_;           ///< IMU measurement model configuration
+  bool use_gyro_ = true;                                     ///< imu.use_gyro: yaw between updates from the gyroscope
   vineslam_core::LiDARMeasurementModelConfig lidar_config_;  ///< LiDAR measurement model configuration
   vineslam_core::FeatureMapperConfig mapper_config_;         ///< Feature Mapper configuration
 
@@ -173,9 +187,222 @@ private:
 
   std::unique_ptr<vineslam_core::ParticleFilter> particle_filter_;     ///< Main particle filter instance
   std::shared_ptr<vineslam_core::GNSSMeasurementModel> gnss_model_;    ///< GNSS measurement model
-  std::shared_ptr<vineslam_core::IMUMeasurementModel> imu_model_;      ///< IMU measurement model
   std::shared_ptr<vineslam_core::LiDARMeasurementModel> lidar_model_;  ///< LiDAR measurement model
-  std::unique_ptr<vineslam_core::Geodetic> geodetic_converter_;        ///< Geodetic coordinate converter
+
+  /** @brief Scan-to-map optimisation against the latest keyframes, with mapping (v3 S1/S3) */
+  static constexpr double SCAN_TO_MAP_MAX_CORRECTION_XY = 0.5;        ///< Larger corrections are rejected [m]
+  static constexpr double SCAN_TO_MAP_MAX_CORRECTION_ANGLE = 0.0524;  ///< Larger roll / pitch / yaw corrections are rejected [rad]
+  size_t scan_to_map_applied_ = 0, scan_to_map_rejected_ = 0;
+  bool scan_to_map_publish_map_ = false;                                                      ///< scan_to_map.publish_map: global map of the keyframe clouds on /vineslam/scan_to_map/map
+  rclcpp::Publisher<sensor_msgs::msg::PointCloud2>::SharedPtr scan_to_map_map_publisher_;     ///< /vineslam/scan_to_map/map (local map)
+  rclcpp::Publisher<sensor_msgs::msg::PointCloud2>::SharedPtr scan_to_map_global_publisher_;  ///< /vineslam/scan_to_map/map_global (whole map at the current keyframe poses)
+  double scan_to_map_last_global_publish_ = -1.0;                                             ///< [s]
+  float scan_to_map_global_ms_ = 0.0f;                                                        ///< Time of the last global map rebuild
+  double scan_to_map_last_map_publish_ = -1.0;                                                ///< [s]
+  std::vector<size_t> scan_to_map_local_ids_;                                                 ///< Keyframes of the last local map build
+  std::unique_ptr<vineslam_core::KeyframeCloudStore> keyframe_clouds_;                        ///< Keyframe scans per topological node, released with the nodes
+
+  // Loop closures (v3 S7): nearest-keyframe detection and ICP registration, plus a degeneracy test
+  bool loop_enabled_ = false;                                ///< loop.enabled (needs mapping.backend pose_graph and scan_to_map)
+  static constexpr double LOOP_SEARCH_RADIUS = 7.0;          ///< Candidate keyframes within this distance [m]
+  static constexpr double LOOP_MIN_TIME_GAP = 30.0;          ///< And at least this older [s]
+  static constexpr int LOOP_HISTORY_KEYFRAMES = 25;          ///< Submap = candidate +- this many keyframes
+  static constexpr double LOOP_MAX_FITNESS = 0.3;            ///< ICP fitness score acceptance [m^2]
+  static constexpr double LOOP_MAX_CORRECTION_BASE = 0.5;    ///< Plausible correction of the newest keyframe [m] ...
+  static constexpr double LOOP_MAX_CORRECTION_RATIO = 0.02;  ///< ... plus this fraction of the path since the candidate
+  size_t loop_rejected_implausible_ = 0;
+  static constexpr double LOOP_SIGMA_ROTATION = 0.02;    ///< Loop factor noise, rotation [rad] (fixed: a fitness-based sigma gives less sharp maps near the closed loops)
+  static constexpr double LOOP_SIGMA_TRANSLATION = 0.1;  ///< Loop factor noise, translation [m]
+  static constexpr double LOOP_MIN_INTERVAL = 1.0;       ///< Between attempts [s]
+  double loop_last_attempt_ = -1.0;
+  size_t loop_attempts_ = 0, loop_accepted_ = 0, loop_rejected_fitness_ = 0, loop_failed_ = 0;
+  double loop_last_correction_ = 0.0;  ///< Translation of the last accepted loop's correction of the newest keyframe [m]
+  float loop_last_fitness_ = 0.0f;
+  std::deque<std::pair<size_t, size_t>> loop_rejected_pairs_;  ///< Latest rejected attempts (for RViz)
+  float last_active_rebuild_ms_ = 0.0f;                        ///< mapping.rebuild_on_export: rebuild the topological map from the keyframes at their final poses
+
+  /** @brief Tries a loop closure between the newest keyframe and an old one nearby; adds the factor if accepted */
+  bool tryLoopClosure(const rclcpp::Time& timestamp);
+  std::vector<vineslam_core::Corner> latest_less_sharp_;  ///< Dense sets of the latest scan
+  std::vector<vineslam_core::Planar> latest_less_flat_ground_;
+  std::vector<vineslam_core::Point> latest_outliers_;
+  rclcpp::Subscription<sensor_msgs::msg::PointCloud2>::SharedPtr less_sharp_subscriber_;        ///< vineslam/features/corners_less_sharp
+  rclcpp::Subscription<sensor_msgs::msg::PointCloud2>::SharedPtr outliers_subscriber_;          ///< vineslam/features/outliers
+  rclcpp::Subscription<sensor_msgs::msg::PointCloud2>::SharedPtr less_flat_ground_subscriber_;  ///< vineslam/features/less_flat_ground
+  vineslam_core::ScanToMapConfig scan_to_map_config_;                                           ///< scan_to_map.* (validated values)
+  vineslam_core::KeyframeLocalMapConfig scan_to_map_map_config_;                                ///< scan_to_map.keyframes, voxel sizes
+  std::unique_ptr<vineslam_core::ScanToMapOptimizer> scan_to_map_;                              ///< Created when the mode is not OFF
+  std::unique_ptr<vineslam_core::KeyframeLocalMap> scan_to_map_map_;                            ///< Corner and surface clouds of the latest keyframes
+  bool scan_to_map_map_dirty_ = false;                                                          ///< A keyframe was added since the last build
+  // Localization only: the local map of the optimiser is the keyframe maps of the topological
+  // nodes in memory (loaded and released with them), rebuilt in the background when they change
+  std::unique_ptr<vineslam_core::KeyframeLocalMap> prior_local_map_;                                       ///< Last completed build
+  std::future<std::pair<std::unique_ptr<vineslam_core::KeyframeLocalMap>, float>> prior_local_map_build_;  ///< Build in progress (map, duration [ms])
+  uint64_t prior_local_map_version_ = 0;                                                                   ///< TopologicalMap::keyframeMapsVersion() of the map being built / built
+  bool prior_local_map_requested_ = false;                                                                 ///< A build was started at least once
+  size_t prior_local_map_nodes_ = 0;                                                                       ///< Node keyframe maps in the last build
+  float prior_local_map_build_ms_ = 0.0f;                                                                  ///< Duration of the last build
+  /** @brief Localization, with scan_to_map.publish_map: publishes the keyframe maps of the whole map once */
+  void publishPriorGlobalMap();
+  /** @brief Starts a rebuild of prior_local_map_ when the resident node keyframe maps changed, takes a finished one */
+  void updatePriorLocalMap();
+  static constexpr float SCAN_TO_MAP_MIN_CLUSTER_MASS = 0.9f;       ///< Localization: dominant particle cluster weight fraction to optimise (unimodal filter)
+  size_t scan_to_map_multimodal_ = 0;                               ///< Localization: LiDAR updates not optimised, filter not unimodal
+  static constexpr size_t SCAN_TO_MAP_MIN_SURFACES_TO_LIMIT = 200;  ///< Localization: surface correspondences for a large correction to be applied capped
+  size_t scan_to_map_limited_ = 0;                                  ///< Localization: large corrections applied capped to the limits
+  // Localization confidence signals (L6), in the stats; times from the odometry stamps
+  double odom_travel_ = 0.0;                ///< Path length of the odometry since the start [m]
+  double last_update_stamp_ = -1.0;         ///< Stamp of the last filter update [s]
+  double last_lidar_update_stamp_ = -1.0;   ///< ... with a LiDAR scan
+  size_t lidar_updates_since_applied_ = 0;  ///< LiDAR updates since the last applied scan-to-map correction
+  double travel_at_last_applied_ = 0.0;     ///< odom_travel_ at that correction
+  double last_applied_stamp_ = -1.0;        ///< Its stamp (-1: none yet)
+  double moving_time_ = 0.0;                ///< Time of the odometry steps that updated the filter (the robot moving) [s]
+  double moving_time_at_last_applied_ = 0.0;
+  /** @brief Moving time since the last applied correction (a parked robot does not degrade), < 0: none yet */
+  double sinceCorrection() const
+  {
+    return last_applied_stamp_ >= 0.0 ? moving_time_ - moving_time_at_last_applied_ : -1.0;
+  }
+  /** @brief Records an applied scan-to-map correction (confidence signals, covariance of its registration) */
+  void markScanToMapApplied(const rclcpp::Time& timestamp);
+  // Localization status (L6): vineslam/localization/status, the pose covariance, current_state
+  vineslam_core::LocalizationHealthConfig health_config_;
+  std::unique_ptr<vineslam_core::LocalizationHealth> health_;
+  Eigen::Matrix<double, 6, 6> registration_covariance_ = Eigen::Matrix<double, 6, 6>::Zero();  ///< Of the last applied registration, ROS order (x y z roll pitch yaw)
+  double min_sigma_xy_ = 0.05, min_sigma_z_ = 0.05, min_sigma_angle_ = 0.0087;                 ///< Floors [m, rad]
+  double drift_xy_ = 0.05, drift_yaw_ = 0.0087;                                                ///< Growth of the sigmas per metre since the last correction [m/m, rad/m]
+  double error_sigma_xy_ = 1.0, error_sigma_yaw_ = 0.0873;                                     ///< At least these while ERROR
+  double last_pose_period_ = 5.0;                                                              ///< Save the last pose every period [s] (0: only on shutdown)
+  double last_pose_saved_stamp_ = -1.0;
+  double stale_timeout_ = 1.0;                                                             ///< No odometry for longer: ERROR [s]
+  rclcpp::Time last_odom_receipt_;                                                         ///< ROS time of the last odometry message
+  bool stale_ = false;                                                                     ///< No odometry for stale_timeout_
+  rclcpp::Publisher<diagnostic_msgs::msg::DiagnosticStatus>::SharedPtr status_publisher_;  ///< vineslam/localization/status
+  rclcpp::TimerBase::SharedPtr status_timer_;                                              ///< Detects missing odometry
+  /** @brief Declares the status.* parameters */
+  void loadStatusParameters();
+  /** @brief Updates health_ at this update (before the pose is published) */
+  void updateHealth(const rclcpp::Time& timestamp);
+  /** @brief Publishes vineslam/localization/status */
+  void publishStatus();
+  /** @brief SLAM: (re)builds the local map from the latest keyframes; false if none is resident */
+  bool buildKeyframeLocalMap(const rclcpp::Time& timestamp);
+  /** @brief Applies last_scan_to_map_ to the particles (plausibility check), counters, pose topic */
+  void applyScanToMap(const vineslam_core::Pose& start, const rclcpp::Time& timestamp);
+  vineslam_core::ScanToMapResult last_scan_to_map_;                                           ///< Last optimisation
+  vineslam_core::Pose last_scan_to_map_correction_;                                           ///< Its optimised pose minus the start (map frame position, angles)
+  size_t scan_to_map_count_ = 0;                                                              ///< Optimisations run
+  size_t scan_to_map_no_map_ = 0;                                                             ///< LiDAR updates without a local map yet
+  rclcpp::Publisher<geometry_msgs::msg::PoseStamped>::SharedPtr scan_to_map_pose_publisher_;  ///< /vineslam/scan_to_map/pose
+
+  // Keyframes (Fase 2 F2.1): mapping.keyframes.* / mapping.map_from_keyframes
+  bool keyframes_enabled_ = false;                         ///< Create and store keyframes (no effect on the map by itself)
+  vineslam_core::KeyframeSelectorConfig keyframe_config_;  ///< Creation thresholds
+  std::unique_ptr<vineslam_core::KeyframeSelector> keyframe_selector_;
+  vineslam_core::KeyframeStore keyframes_;                                           ///< Keyframes of the session
+  std::unique_ptr<vineslam_core::PoseRefiner> keyframe_clusters_;                    ///< Only its dominantClusterPose() (unimodality test)
+  size_t keyframes_postponed_ = 0;                                                   ///< Updates where a keyframe was due but the PF was multimodal
+  rclcpp::Publisher<geometry_msgs::msg::PoseArray>::SharedPtr keyframes_publisher_;  ///< /vineslam/keyframes
+
+  /**
+   * @brief Creates a keyframe from the current scan if the selector says so (or always when force)
+   * @return true if a keyframe was created
+   */
+  bool maybeCreateKeyframe(const rclcpp::Time& timestamp, bool force);
+  /** @brief Scan-to-map optimisation of the current scan from the dominant particle cluster (scan_to_map.mode) */
+  void runScanToMap(const rclcpp::Time& timestamp);
+  /** @brief Releases (write to file, free) the keyframe scans of nodes far from the robot and reloads the near ones */
+  void manageKeyframeResidency(const vineslam_core::Pose& robot_pose);
+  /**
+   * @brief Publishes the whole map of the keyframe clouds at their current poses (after loop
+   *        closures and every 30 keyframes), node by node: the nodes on file are read and dropped
+   *        one at a time, so only the published message holds the whole map
+   */
+  void publishGlobalMap(const rclcpp::Time& timestamp);
+  /** @brief Writes the resident keyframe scans and the keyframe map (clouds of every keyframe at its final pose, PLY) */
+  /**
+   * @brief Rebuilds the topological map from the keyframes at their final (pose graph) poses (v3 S7b)
+   *
+   * The node contents written during the run are discarded and the filter features of every
+   * keyframe are inserted again in id order, allocating and releasing nodes (written to file) as
+   * the run does, so that memory stays bounded. Used at shutdown when loop closures or the pose
+   * graph moved the keyframes (mapping.rebuild_on_export).
+   */
+  void rebuildTopologicalMapFromKeyframes();
+  /**
+   * @brief After a loop closure: the loaded topological nodes are cleared and the resident keyframes'
+   *        filter features inserted again at their corrected poses (mapping.rebuild_after_loop); the
+   *        nodes on file keep their content until rebuildTopologicalMapFromKeyframes()
+   */
+  void rebuildActiveTopologicalNodes();
+  void exportKeyframeMap();
+  /**
+   * @brief 2D map of the saved map (<map folder>/map_2d/: map.yaml + map.pgm, ROS map_server format),
+   *        from the keyframe scans on file at their final poses; after exportKeyframeMap(), which
+   *        writes the resident ones. With the GNSS datum when the map frame is ENU (map_in_enu_)
+   */
+  void exportMap2D();
+  vineslam_core::Map2DConfig map_2d_config_;  ///< map_2d.* parameters
+  /// The exported map frame is the ENU frame of the GNSS datum: GNSS used and, with the pose graph,
+  /// the map -> ENU alignment estimated (alignKeyframesToEnu())
+  bool map_in_enu_ = false;
+  /** @brief Publishes a cloud (x, y, z, map frame) */
+  void publishCloud(const rclcpp::Publisher<sensor_msgs::msg::PointCloud2>::SharedPtr& publisher, const std::vector<Eigen::Vector3f>& points, const rclcpp::Time& timestamp);
+  /** @brief Scan features as the optimiser uses them: corners (voxel corner leaf), planars + ground (voxel surface leaf) */
+  void scanToMapClouds(std::vector<Eigen::Vector3f>& corners, std::vector<Eigen::Vector3f>& surfaces, std::vector<Eigen::Vector3f>& outliers) const;
+
+  // GNSS use: in the particle weights without the pose graph, in the graph with it
+  bool gnss_use_in_filter_ = true;  ///< GNSS measurement model in the particle weights (false: the graph)
+  /// With the pose graph: SLAM starts at the first odometry in the robot's start frame and the graph
+  /// estimates the map -> ENU transform from all the fixes (and dual-antenna headings); the map is
+  /// exported in ENU. Without it the map frame is ENU from the start (initial yaw from the track or
+  /// the heading topic)
+  bool gnss_alignment_ = false;
+  double last_heading_stamp_ = -1.0;       ///< Stamp of the latest gps/heading message [s]
+  bool gnss_init_from_track_ = false;      ///< Without the pose graph: initial yaw from the GNSS track instead of the heading topic
+  double gnss_init_track_distance_ = 3.0;  ///< Straight distance used for the track heading [m]
+  bool track_ref_set_ = false;             ///< First fix of the current straight stretch stored
+  Eigen::Vector3d track_ref_enu_ = Eigen::Vector3d::Zero();
+  vineslam_core::Pose track_ref_odom_;          ///< Odometry pose at that fix
+  std::vector<Eigen::Vector2d> track_fixes_;    ///< Fixes of the current stretch (straightness check)
+  double gnss_init_track_max_deviation_ = 0.1;  ///< Maximum distance of the stretch's fixes to its chord [m]
+
+  bool backend_enabled_ = false;                                ///< mapping.backend "pose_graph": keyframe graph optimised, its correction re-anchors the particles at every keyframe
+  static constexpr double BACKEND_MAX_CORRECTION_XY = 0.2;      ///< Larger corrections are applied over several keyframes [m]
+  static constexpr double BACKEND_MAX_CORRECTION_YAW = 0.0175;  ///< [rad]
+  size_t backend_corrections_ = 0;                              ///< Re-anchorings applied
+  size_t backend_corrections_limited_ = 0;                      ///< Of which capped by the maximum
+  double backend_last_correction_xy_ = 0.0, backend_last_correction_yaw_ = 0.0;
+  struct GnssFix
+  {
+    double stamp_ = -1.0;                                 ///< [s]
+    Eigen::Vector3d position_ = Eigen::Vector3d::Zero();  ///< ENU from the datum [m]
+    double sigma_xy_ = 0.0;                               ///< From the message covariance, or the parameter
+    int status_ = -1;
+  } last_gnss_fix_;
+  static constexpr double BACKEND_GNSS_SIGMA_XY = 0.05;                                         ///< When the fix has no covariance [m]
+  static constexpr const char* INITIALIZATION_MARKER = "initialization_markers";                ///< Name of the interactive marker
+  double backend_gnss_sigma_z_ = 0.1;                                                           ///< Vertical sigma [m] (large when the receiver gives no altitude)
+  double backend_gnss_sigma_xy_min_ = 0.0;                                                      ///< Floor of the horizontal sigma of the GNSS factors (consecutive fixes have correlated errors) [m]
+  int backend_gnss_min_status_ = 0;                                                             ///< Minimum NavSatStatus.status for a GNSS factor
+  static constexpr double BACKEND_GNSS_MAX_AGE = 0.15;                                          ///< Maximum time between the fix and the keyframe [s]
+  rclcpp::Publisher<visualization_msgs::msg::MarkerArray>::SharedPtr graph_markers_publisher_;  ///< /vineslam/graph/markers
+  rclcpp::Publisher<nav_msgs::msg::Path>::SharedPtr graph_path_publisher_;                      ///< /vineslam/graph/path (optimised keyframes)
+  rclcpp::Publisher<nav_msgs::msg::Path>::SharedPtr graph_pf_path_publisher_;                   ///< /vineslam/graph/pf_path (PF keyframe poses)
+#ifdef VINESLAM_WITH_GTSAM
+  std::unique_ptr<vineslam_core::PoseGraph> pose_graph_;
+#endif
+
+  /** @brief Adds the keyframe just created to the graph (attitude and GNSS factors), optimises, publishes */
+  void addKeyframeToGraph(const rclcpp::Time& timestamp);
+
+  /** @brief Graph markers and paths for RViz */
+  void publishGraph(const rclcpp::Time& timestamp);
+
+  /** @brief With gnss_alignment_, before the export: keyframe map poses in ENU (map -> ENU transform of the graph) */
+  void alignKeyframesToEnu();
+  std::unique_ptr<vineslam_core::Geodetic> geodetic_converter_;  ///< Geodetic coordinate converter
 
   // ============================================================================
   // MAPPING COMPONENTS
@@ -192,14 +419,12 @@ private:
   std::unique_ptr<tf2_ros::Buffer> tf_buffer_;                     ///< TF2 transform buffer
   std::unique_ptr<tf2_ros::TransformListener> tf_listener_;        ///< TF2 transform listener
   std::unique_ptr<tf2_ros::TransformBroadcaster> tf_broadcaster_;  ///< TF2 transform broadcaster
-  nav_msgs::msg::Path path_msg_;                                   ///< Accumulated path for visualization
 
   // ============================================================================
   // SUBSCRIBERS
   // ============================================================================
 
   rclcpp::Subscription<sensor_msgs::msg::PointCloud2>::SharedPtr corners_subscriber_;            ///< Corner features subscriber
-  rclcpp::Subscription<sensor_msgs::msg::PointCloud2>::SharedPtr planars_subscriber_;            ///< Planar features subscriber
   rclcpp::Subscription<sensor_msgs::msg::PointCloud2>::SharedPtr planars_less_flat_subscriber_;  ///< Less flat planar features subscriber
   rclcpp::Subscription<sensor_msgs::msg::PointCloud2>::SharedPtr ground_plane_subscriber_;       ///< Ground plane subscriber
   rclcpp::Subscription<sensor_msgs::msg::Imu>::SharedPtr imu_subscriber_;                        ///< IMU data subscriber
@@ -213,7 +438,6 @@ private:
 
   rclcpp::Publisher<geometry_msgs::msg::PoseWithCovarianceStamped>::SharedPtr pose_publisher_;    ///< Estimated pose publisher
   rclcpp::Publisher<geometry_msgs::msg::PoseArray>::SharedPtr particles_publisher_;               ///< Particle cloud publisher
-  rclcpp::Publisher<nav_msgs::msg::Path>::SharedPtr path_publisher_;                              ///< Accumulated path publisher
   rclcpp::Publisher<geometry_msgs::msg::PoseStamped>::SharedPtr gps_publisher_;                   ///< GPS input visualization publisher
   rclcpp::Publisher<nav_msgs::msg::Odometry>::SharedPtr odom_publisher_;                          ///< Odometry input visualization publisher
   rclcpp::Publisher<std_msgs::msg::String>::SharedPtr stats_publisher_;                           ///< Statistics publisher (JSON format)
@@ -224,6 +448,7 @@ private:
   rclcpp::Publisher<visualization_msgs::msg::MarkerArray>::SharedPtr topological_map_publisher_;  ///< Topological map visualization publisher
   rclcpp::Publisher<std_msgs::msg::String>::SharedPtr vineslam_state_publisher_;                  ///< Localization state publisher based on particles uncertainty - VINESLAM_OK, VINESLAM_ERROR
   rclcpp::Publisher<visualization_msgs::msg::MarkerArray>::SharedPtr correspondences_publisher_;
+  rclcpp::Publisher<geometry_msgs::msg::Vector3Stamped>::SharedPtr attitude_publisher_;  ///< IMU attitude (x = roll, y = pitch) in base frame [rad]
 
   // ============================================================================
   // INTERACTIVE MARKERS
@@ -246,7 +471,6 @@ private:
   bool initialized_ = false;                ///< Whether particle filter has been initialized
   bool init_odom_ = true;                   ///< Whether waiting for first odometry message
   bool map_is_empty_ = true;                ///< Whether waiting for first lidar message to initialize the map
-  bool has_new_imu_data_ = false;           ///< Flag indicating new IMU data available
   bool has_new_gnss_data_ = false;          ///< Flag indicating new GNSS data available
   bool has_new_gnss_heading_data_ = false;  ///< Flag indicating new GNSS heading available
   bool has_new_lidar_features_ = false;     ///< Flag indicating new LiDAR features available
@@ -260,19 +484,32 @@ private:
   vineslam_core::Pose init_odom_pose_;  ///< Initial odometry pose (establishes odometry origin)
   vineslam_core::Pose init_gnss_pose_;  ///< Initial GNSS pose (establishes map origin if GNSS-based)
 
-  rclcpp::Time last_update_time_;   ///< Timestamp of last filter update
-  rclcpp::Time last_publish_time_;  ///< Timestamp of last pose publication
+  rclcpp::Time last_update_time_;  ///< Timestamp of last filter update
 
   float accumulated_gyro_roll_ = 0.0f;   ///> Accumulated roll from gyro integration between PF predicts [rad]
   float accumulated_gyro_pitch_ = 0.0f;  ///> Accumulated pitch from gyro integration between PF predicts [rad]
   float accumulated_gyro_yaw_ = 0.0f;    ///> Accumulated yaw from gyro integration between PF predicts [rad]
-  rclcpp::Time last_predict_time_;       ///> Timestamp of last particle filter predict step
   rclcpp::Time last_imu_time_;           ///> Timestamp of last IMU message for dt calculation
   float first_imu_roll_ = 0.0f;          ///> Previous angular velocity (X) for integration [rad/s]
   float first_imu_pitch_ = 0.0f;         ///> Previous angular velocity (Z) for integration [rad/s]
   bool has_last_imu_ = false;            ///> Flag indicating first IMU message received
 
-  std::string map_folder_;  ///> Folder where all map files are stored
+  vineslam_core::AttitudeEstimatorConfig attitude_config_;       ///< Attitude estimator configuration
+  vineslam_core::AttitudeEstimator attitude_estimator_;          ///< Roll/pitch from gyro + accelerometer in base frame
+  static constexpr bool ATTITUDE_COMPENSATE_CENTRIPETAL = true;  ///< Remove odometry centripetal acceleration (v * w) from the accelerometer
+  Eigen::Matrix3d imu_to_base_ = Eigen::Matrix3d::Identity();    ///< Rotation from IMU frame to base frame (from TF)
+  bool has_imu_to_base_ = false;                                 ///< Whether imu_to_base_ was obtained from TF
+  double last_odom_linear_vel_ = 0.0;                            ///< Latest odometry forward velocity [m/s]
+  double last_odom_angular_vel_ = 0.0;
+  bool gyro_bias_correction_ = false;  ///< Use the bias-corrected base_link yaw rate in the motion model
+  double base_yaw_rate_ = 0.0;         ///< Latest bias-corrected yaw rate in base_link [rad/s]
+  bool has_base_yaw_rate_ = false;     ///< Whether base_yaw_rate_ is available (IMU TF found)                         ///< Latest odometry yaw rate [rad/s]
+
+  std::vector<std::future<void>> node_write_tasks_;  ///< Background writes of detached topological nodes
+
+  static constexpr double IMU_MAX_GAP = 0.5;  ///< Largest IMU message gap whose rotation is still integrated [s]
+  double expected_imu_period_ = 0.05;         ///< Running estimate of the nominal IMU period [s]
+  size_t imu_period_samples_ = 0;             ///< Samples used for the initial IMU period estimate
 
   vineslam_core::Parameters core_params_;  ///> Core VineSLAM parameters
 
@@ -283,14 +520,34 @@ private:
   std::vector<vineslam_core::Corner> latest_corners_;            ///< Latest corner features from LiDAR
   std::vector<vineslam_core::Planar> latest_planars_;            ///< Latest planar features from LiDAR
   std::vector<vineslam_core::Planar> latest_planars_less_flat_;  ///< Latest less-flat planar features
+  static constexpr double PLANAR_VOXEL_SIZE = 0.2;               ///< Voxel of the less-flat planars [m]
   vineslam_core::SemiPlane latest_ground_plane_;                 ///< Latest ground plane from LiDAR
+
+  // LiDAR scan synchronisation (lidar.sync_features / lidar.align_to_update_time)
+  vineslam_core::FeatureScanAssembler scan_assembler_;  ///< Groups the feature topics by stamp
+  vineslam_core::MotionBuffer motion_buffer_{ 2.0 };    ///< Dead-reckoning history (odometry + gyro yaw) for the alignment
+  double dr_x_ = 0.0, dr_y_ = 0.0, dr_yaw_ = 0.0;       ///< Dead-reckoning pose fed to motion_buffer_
+  struct LidarSyncStats
+  {
+    size_t waits_ = 0;         ///< Updates where the scan was newer than the odometry (kept for the next one)
+    size_t aligned_ = 0;       ///< Scans moved to the update time
+    size_t unaligned_ = 0;     ///< Scans outside the motion history (used as they are)
+    double age_ms_ = 0.0;      ///< Update time minus scan time of the last scan [ms]
+    double align_dxy_ = 0.0;   ///< Translation applied to the last scan [m]
+    double align_dyaw_ = 0.0;  ///< Rotation applied to the last scan [rad]
+  } sync_stats_;
+
+  /**
+   * @brief Takes the latest complete scan into latest_*, aligned to the update time when enabled
+   * @return true if a new scan was taken
+   */
+  bool takeSyncedScan(const vineslam_core::Pose& odom_increment, const rclcpp::Time& timestamp);
 
   // ============================================================================
   // STATISTICS
   // ============================================================================
 
   size_t processed_updates_ = 0;       ///< Total number of filter updates processed
-  size_t successful_updates_ = 0;      ///< Number of successful filter updates
   double last_processing_time_ = 0.0;  ///< Last processing time (ms)
 
   // ============================================================================
@@ -304,6 +561,43 @@ private:
    * configuration, sensor model parameters, and GNSS datum coordinates.
    */
   void loadParameters();
+
+  /**
+   * @brief Parameters of one module each, called by loadParameters() in this order
+   *
+   * The order matters: scan_to_map reads lidar.sync_features and the keyframes, the back-end the
+   * keyframes, the ground observation the LiDAR robust cost.
+   */
+  void loadFrameParameters();
+  void loadParticleFilterParameters();
+  void loadGnssParameters();
+  void loadImuParameters();
+  void loadLidarParameters();
+  void loadKeyframeParameters();
+  void loadScanToMapParameters();
+  void loadBackendParameters();
+  void loadLoopParameters();
+  void loadMapParameters();
+  void logParameters();
+
+  /** @brief Warns about parameters that became constants and are still given (their value is ignored) */
+  void warnRemovedParameters();
+
+  /** @brief Declares a parameter with the current `value` as default and reads it back into `value` */
+  template <typename T>
+  void declareAndGet(const std::string& name, T& value)
+  {
+    this->declare_parameter(name, value);
+    this->get_parameter(name, value);
+  }
+
+  /** @brief Declares a parameter with `default_value` and reads it into `value` */
+  template <typename T, typename D>
+  void declareAndGet(const std::string& name, T& value, const D& default_value)
+  {
+    this->declare_parameter(name, default_value);
+    this->get_parameter(name, value);
+  }
 
   /**
    * @brief Initialize TF2 infrastructure
@@ -336,11 +630,6 @@ private:
   void createTopologicalMap();
 
   /**
-   * @brief Initialize LiDAR measurement model
-   */
-  void initializeLiDARModel();
-
-  /**
    * @brief Initialize feature mapper for online mapping
    */
   void initializeFeatureMapper();
@@ -365,6 +654,28 @@ private:
    * @param msg IMU message containing orientation, angular velocity, and linear acceleration
    */
   void imuCallback(const sensor_msgs::msg::Imu::SharedPtr msg);
+
+  /**
+   * @brief Rotate an IMU sample to the base frame (via TF) and update the attitude estimator
+   * @param msg IMU message
+   */
+  void updateAttitude(const sensor_msgs::msg::Imu& msg);
+
+  /**
+   * @brief Detach far-away topological nodes and write/free them on a background task
+   *
+   * Detaching happens on the calling thread, so the background task only touches memory the
+   * map no longer references (no data race with localization/mapping). Also collects
+   * finished tasks and logs write failures.
+   *
+   * @param nodes_to_delete Nodes returned by TopologicalMap::deactivateNodes()
+   */
+  void releaseNodesInBackground(const std::vector<vineslam_core::vertex_t>& nodes_to_delete);
+
+  /**
+   * @brief Block until all background node writes have finished
+   */
+  void waitForNodeWrites();
 
   /**
    * @brief GNSS position callback
@@ -413,16 +724,6 @@ private:
   void cornersCallback(const sensor_msgs::msg::PointCloud2::SharedPtr msg);
 
   /**
-   * @brief Planar features callback
-   *
-   * Receives planar (flat surface) features from LiDAR.
-   * Currently stores for future use; geometric matching not yet implemented.
-   *
-   * @param msg PointCloud2 message containing planar feature points
-   */
-  void planarsCallback(const sensor_msgs::msg::PointCloud2::SharedPtr msg);
-
-  /**
    * @brief Less-flat planar features callback
    *
    * Receives additional planar features with relaxed flatness criteria.
@@ -431,6 +732,9 @@ private:
    * @param msg PointCloud2 message containing less-flat planar feature points
    */
   void planarsLessFlatCallback(const sensor_msgs::msg::PointCloud2::SharedPtr msg);
+  void lessSharpCallback(const sensor_msgs::msg::PointCloud2::SharedPtr msg);
+  void outliersCallback(const sensor_msgs::msg::PointCloud2::SharedPtr msg);
+  void lessFlatGroundCallback(const sensor_msgs::msg::PointCloud2::SharedPtr msg);
 
   /**
    * @brief Ground plane callback
@@ -463,12 +767,20 @@ private:
   void initializeParticleFilterUsingGNSS();
 
   /**
-   * @brief Initialize particle filter from a pose stored in a file
+   * @brief Initialize particle filter from a pose stored in a file (x,y,z,roll,pitch,yaw,)
    *
-   * Used in localization-only mode if the user saves the last robot pose
-   * of a fixed pose in a file
+   * Used in localization-only mode with the last pose of the previous run or a fixed pose.
+   * @return false (with an ERROR log) when the file is missing or has fewer than 6 values
    */
-  void initializeParticleFilterFromFile(const std::string& path);
+  bool initializeParticleFilterFromFile(const std::string& path);
+
+  /**
+   * @brief Save the current pose to <map folder>/vineslam_last_pose.txt (localization only)
+   *
+   * Called every localization.last_pose_period and on shutdown; only while the status is OK,
+   * so the file keeps the last trusted pose. Written to a temporary file and renamed.
+   */
+  void saveLastPose();
 
   /**
    * @brief Initialize the localization system in localization-only mode
@@ -478,22 +790,14 @@ private:
    * selection, automatic initialization from last saved pose, or fixed pose initialization.
    *
    * The initialization type is determined by core_params_.initialization_type_:
-   * - Type 0: Interactive marker - Creates a 6-DOF marker in RViz for manual pose selection
-   *           (requires user interaction, initialized_ = false until pose is set)
-   * - Type 1: Last pose - Automatically loads pose from "vineslam_last_pose.txt"
-   *           (requires user interaction via menu, initialized_ = false until confirmed)
-   * - Type 2: Fixed pose - Automatically loads and initializes from "vineslam_fixed_pose.txt"
-   *           (fully automatic, initialized_ = true immediately)
+   * - Type 0: Interactive marker - 6-DOF marker in RViz, 'Set pose' initializes the filter
+   * - Type 1: Last pose - "vineslam_last_pose.txt" in the map folder (saved periodically)
+   * - Type 2: Fixed pose - "vineslam_fixed_pose.txt" in the map folder
    *
-   * @note Type 0 and 1 require subsequent user action to complete initialization
-   * @note Type 2 provides immediate autonomous initialization
-   * @note Invalid initialization types (not 0, 1, or 2) will log a warning and not initialize
-   *
-   * @see setupInitializationMarker() for interactive marker creation
-   * @see initializeParticleFilterFromFile() for file-based initialization
+   * Types 1 and 2 fall back to the interactive marker (with an ERROR log) when the file is
+   * missing or invalid, and so does an invalid type.
    */
   void initializeLocalizationOnlyMode();
-  vineslam_core::Pose initial_imarker_pose_;
 
   // ============================================================================
   // LOCALIZATION UPDATE
@@ -513,15 +817,6 @@ private:
    * @param timestamp ROS timestamp for output messages
    */
   void performLocalizationUpdate(vineslam_core::Pose current_odom_transformed, const rclcpp::Time& timestamp);
-
-  /**
-   * @brief Check if pose should be published based on rate limiting
-   *
-   * Prevents excessive publishing by enforcing maximum publish rate.
-   *
-   * @return true if sufficient time has elapsed since last publication
-   */
-  bool shouldPublishUpdate() const;
 
   // ========================================================================
   // Feature Mapping
@@ -553,16 +848,6 @@ private:
   void publishPose(const rclcpp::Time& timestamp);
 
   /**
-   * @brief Publish accumulated trajectory path
-   *
-   * Publishes the full history of estimated poses as a Path message for
-   * visualization in RViz. Useful for trajectory analysis.
-   *
-   * @param timestamp ROS timestamp for the path message
-   */
-  void publishPath(const rclcpp::Time& timestamp);
-
-  /**
    * @brief Publish particle cloud for visualization
    *
    * Publishes all particle poses as a PoseArray for visualization in RViz.
@@ -591,6 +876,13 @@ private:
    */
   void publishTransform(const vineslam_core::Pose& pose, const rclcpp::Time& timestamp);
 
+  /** @brief Visualisation / debugging outputs are built only when somebody listens (CPU on the robots) */
+  template <typename PublisherT>
+  static bool hasSubscribers(const PublisherT& publisher)
+  {
+    return publisher && publisher->get_subscription_count() > 0;
+  }
+
   /**
    * @brief Publish 3D and topological maps
    *
@@ -599,16 +891,11 @@ private:
   void publishMaps(const rclcpp::Time& timestamp);
 
   /**
-   * @brief Evaluates and publishes the current localization state based on particle uncertainty
+   * @brief Publishes vineslam/localization/current_state (read by the navigation stack)
    *
-   * This method assesses the quality of localization by examining the pose uncertainty
-   * from the particle filter statistics. The state is determined by comparing XYZ position
-   * and yaw uncertainties against configured thresholds.
-   *
-   * Published states:
-   * - "VINESLAM_INITIALIZING": System not yet initialized
-   * - "VINESLAM_OK": Localization operating within acceptable uncertainty bounds
-   * - "VINESLAM_ERROR": Uncertainty exceeds configured thresholds, localization may be lost
+   * - "VINESLAM_INITIALIZING": not yet initialized
+   * - "VINESLAM_ERROR": localization status ERROR (see LocalizationHealth), or no odometry
+   * - "VINESLAM_OK": status OK or WARN
    */
   void publishLocalizationState() const;
 
@@ -732,30 +1019,18 @@ private:
   nav_msgs::msg::Odometry poseToOdometryMsg(const vineslam_core::Pose& pose);
 
   /**
-   * @brief Convert internal Pose uncertainty to ROS covariance matrix
+   * @brief Pose covariance (x, y, z, roll, pitch, yaw; row-major) for the navigation
    *
-   * Creates a 6x6 covariance matrix (as 36-element array) with diagonal
-   * elements set from pose uncertainty. Off-diagonal elements are zero.
-   *
-   * @param uncertainty Internal Pose representing standard deviations
-   * @return 36-element array representing 6x6 covariance matrix (row-major)
+   * The covariance of the last applied scan-to-map registration (residual variance x (J^T J)^-1),
+   * each variance at least status.min_sigma_*^2, plus the odometry drift since that correction
+   * (status.drift_* per metre travelled), at least status.error_sigma_*^2 while the status is ERROR.
+   * The particle spread is not used: the corrections move the particles rigidly.
    */
-  std::array<double, 36> covarianceFromPose(const vineslam_core::Pose& uncertainty);
+  std::array<double, 36> poseCovariance() const;
 
   // ============================================================================
   // COORDINATE TRANSFORMATIONS
   // ============================================================================
-
-  /**
-   * @brief Look up coordinate transform using TF2
-   *
-   * @param source_frame Source coordinate frame ID
-   * @param target_frame Target coordinate frame ID
-   * @param timestamp Time at which to get the transform
-   * @param transform Output transform (if successful)
-   * @return true if transform found, false if lookup failed
-   */
-  bool getTransform(const std::string& source_frame, const std::string& target_frame, const rclcpp::Time& timestamp, geometry_msgs::msg::TransformStamped& transform);
 
   /**
    * @brief Transform odometry pose from odometry frame to map frame
@@ -779,13 +1054,6 @@ private:
   // ============================================================================
   // STATISTICS & MONITORING
   // ============================================================================
-
-  /**
-   * @brief Update processing time statistics with exponential moving average
-   *
-   * @param processing_time Latest processing time in milliseconds
-   */
-  void updateProcessingStats(double processing_time);
 
   /**
    * @brief Generate comprehensive statistics as JSON string
