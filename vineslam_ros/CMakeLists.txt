@@ -128,6 +128,7 @@ install(TARGETS vineslam_localization_node
 add_library(vineslam_monitor_lib STATIC
   src/monitor/system_probe.cpp
   src/monitor/window_writer.cpp
+  src/monitor/tilt_bias.cpp
 )
 target_include_directories(vineslam_monitor_lib PUBLIC include)
 target_link_libraries(vineslam_monitor_lib ZLIB::ZLIB stdc++fs)

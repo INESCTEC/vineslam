@@ -1,6 +1,7 @@
 #pragma once
 
 #include <vineslam_ros/monitor/system_probe.h>
+#include <vineslam_ros/monitor/tilt_bias.h>
 #include <vineslam_ros/monitor/window_writer.h>
 
 #include <diagnostic_msgs/msg/diagnostic_status.hpp>
@@ -47,6 +48,7 @@ private:
     std::vector<std::string> process_names_;
     std::vector<std::string> rate_topics_;
     std::string log_name_filter_;
+    monitor::TiltBiasDetector::Config tilt_;
   };
 
   /// Messages counted on one sensor topic (resolved, type found when a publisher appears)
@@ -88,6 +90,7 @@ private:
   Config config_;
   std::unique_ptr<monitor::SystemProbe> probe_;
   std::unique_ptr<monitor::WindowWriter> writer_;
+  std::unique_ptr<monitor::TiltBiasDetector> tilt_;
 
   rclcpp::Subscription<std_msgs::msg::String>::SharedPtr loc_stats_sub_, feat_stats_sub_, state_sub_;
   rclcpp::Subscription<diagnostic_msgs::msg::DiagnosticStatus>::SharedPtr status_sub_;
@@ -99,6 +102,8 @@ private:
   // Per sample (cleared every sample)
   size_t loc_updates_ = 0, feat_scans_ = 0;
   monitor::Samples proc_ms_, s2m_ms_, pose_age_ms_, corners_, planars_;
+  monitor::Samples droll_deg_, dpitch_deg_;  ///< scan-to-map corrections of the sample (one per optimisation)
+  double last_s2m_count_ = -1.0;
   int worst_level_ = -1;
   Json last_loc_stats_, last_feat_stats_;
   Json counters_prev_ = Json::object();
@@ -120,6 +125,7 @@ private:
   std::map<std::string, monitor::Samples> window_cpu_, window_rss_;
   monitor::Samples window_sys_cpu_, window_mem_, window_temp_, window_load_;
   monitor::Samples window_proc_ms_, window_s2m_ms_, window_pose_age_ms_;
+  monitor::Samples window_droll_deg_, window_dpitch_deg_;
   long window_throttled_ = 0;
   size_t window_loc_updates_ = 0;
   std::map<std::string, Json> window_logs_;  // key: logger name + message

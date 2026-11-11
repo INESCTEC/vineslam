@@ -6,7 +6,7 @@
 #             pose age, localization health (level, residual, overlap, sigmas, time since a correction),
 #             pose and travelled distance
 #   raw     : every raw_stats_period_s — the whole localization and feature stats JSON
-#   event   : status / state changes, WARN and ERROR logs of the VineSLAM nodes (each distinct message
+#   event   : status / state changes, IMU tilt bias detected / cleared, WARN and ERROR logs of the VineSLAM nodes (each distinct message
 #             once per window), processes started / stopped / restarted, sensors stopped / resumed
 #   summary : at the end of every window
 # Sensor topics are only counted (serialized messages, never deserialized); the LiDAR rate comes from the
@@ -29,3 +29,12 @@ vineslam_monitor:
     rate_topics: ["imu/data", "odom"]
     log_name_filter: "vineslam"             # /rosout WARN/ERROR of loggers whose name contains this
                                             # (messages differing only in numbers: first one kept, repetitions counted)
+
+    # IMU tilt bias (localization): in a map, a wrong IMU mounting makes the scan-to-map correct roll / pitch by
+    # about the same amount at every scan. Event imu_tilt_bias (and a WARN) when the median correction over the
+    # window exceeds warn_deg, imu_tilt_bias_cleared when both fall below clear_deg. the test robot on 2026-11-06
+    # (UM7 rotated ~10 deg): 6-8 deg on every scan; 0.2-0.5 deg with the right mounting.
+    tilt_bias.window_s: 60.0                # corrections taken into account [s]
+    tilt_bias.min_corrections: 100          # fewer in the window: no decision
+    tilt_bias.warn_deg: 2.0                 # |median roll| or |median pitch| correction above: biased [deg]
+    tilt_bias.clear_deg: 1.0                # both below: cleared [deg]

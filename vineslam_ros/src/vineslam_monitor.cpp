@@ -89,6 +89,7 @@ VineSLAMMonitor::VineSLAMMonitor(const rclcpp::NodeOptions& options) : rclcpp::N
   loadParameters();
   probe_ = std::make_unique<monitor::SystemProbe>(config_.process_names_, config_.output_dir_);
   writer_ = std::make_unique<monitor::WindowWriter>(config_.output_dir_, config_.window_s_, config_.max_disk_mb_);
+  tilt_ = std::make_unique<monitor::TiltBiasDetector>(config_.tilt_);
   subscribe();
 
   // First reading (CPU usage needs two)
@@ -133,6 +134,10 @@ void VineSLAMMonitor::loadParameters()
   config_.process_names_ = this->declare_parameter<std::vector<std::string>>("process_names", { "vineslam_feature_extractor_node", "vineslam_localization_node", "vineslam_lidar_odometry_node", "vineslam_monitor_node" });
   config_.rate_topics_ = this->declare_parameter<std::vector<std::string>>("rate_topics", { "imu/data", "odom" });
   config_.log_name_filter_ = this->declare_parameter<std::string>("log_name_filter", "vineslam");
+  config_.tilt_.window_s_ = this->declare_parameter<double>("tilt_bias.window_s", 60.0);
+  config_.tilt_.min_corrections_ = static_cast<size_t>(std::max<int64_t>(1, this->declare_parameter<int64_t>("tilt_bias.min_corrections", 100)));
+  config_.tilt_.warn_deg_ = this->declare_parameter<double>("tilt_bias.warn_deg", 2.0);
+  config_.tilt_.clear_deg_ = this->declare_parameter<double>("tilt_bias.clear_deg", 1.0);
 
   if (config_.sample_period_s_ <= 0.0 || config_.window_s_ < config_.sample_period_s_)
   {
@@ -212,6 +217,18 @@ void VineSLAMMonitor::onLocalizationStats(const std_msgs::msg::String::SharedPtr
     ++loc_updates_;
     proc_ms_.add(number(j, "/last_processing_time_ms"));
     s2m_ms_.add(number(j, "/scan_to_map/time_ms"));
+    // Each scan-to-map optimisation once (the stats are published at every odometry update)
+    const double count = number(j, "/scan_to_map/count");
+    const Json::json_pointer optimised("/scan_to_map/optimised");
+    if (std::isfinite(count) && count != last_s2m_count_ && j.contains(optimised) && j.at(optimised).is_boolean() && j.at(optimised).get<bool>())
+    {
+      const double droll = number(j, "/scan_to_map/droll") * 180.0 / M_PI;
+      const double dpitch = number(j, "/scan_to_map/dpitch") * 180.0 / M_PI;
+      droll_deg_.add(droll);
+      dpitch_deg_.add(dpitch);
+      tilt_->add(wallSeconds(), droll, dpitch);
+    }
+    last_s2m_count_ = count;
     const Json deltas = counterDeltas(j);
     for (const auto& [key, v] : deltas.items())
     {
@@ -475,6 +492,31 @@ void VineSLAMMonitor::writeSample(double dt)
     loc["pose"] = { value(pose_x_), value(pose_y_), value(pose_z_), value(pose_yaw_, 180.0 / M_PI) };
   }
   loc["distance_m"] = value(distance_);
+
+  // IMU tilt bias (M2a): median scan-to-map roll / pitch correction of the sample and over tilt_bias.window_s
+  const auto change = tilt_->update(wallSeconds());
+  loc["tilt"] = { { "droll_deg", value(droll_deg_.quantile(0.5)) },
+                  { "dpitch_deg", value(dpitch_deg_.quantile(0.5)) },
+                  { "median_roll_deg", value(tilt_->medianRoll()) },
+                  { "median_pitch_deg", value(tilt_->medianPitch()) },
+                  { "corrections", tilt_->size() },
+                  { "biased", tilt_->biased() } };
+  if (change != monitor::TiltBiasDetector::Change::NONE)
+  {
+    const bool detected = change == monitor::TiltBiasDetector::Change::DETECTED;
+    writeEvent({ { "kind", detected ? "imu_tilt_bias" : "imu_tilt_bias_cleared" }, { "median_roll_deg", value(tilt_->medianRoll()) }, { "median_pitch_deg", value(tilt_->medianPitch()) }, { "corrections", tilt_->size() } });
+    if (detected)
+    {
+      RCLCPP_WARN(this->get_logger(),
+                  "IMU tilt bias: the scan-to-map corrects roll %.1f deg / pitch %.1f deg (median of %zu corrections over %.0f s): the IMU disagrees with the map, check the IMU "
+                  "mounting (base_link -> IMU transform)",
+                  tilt_->medianRoll(), tilt_->medianPitch(), tilt_->size(), config_.tilt_.window_s_);
+    }
+    else
+    {
+      RCLCPP_INFO(this->get_logger(), "IMU tilt bias cleared: median corrections roll %.1f deg / pitch %.1f deg", tilt_->medianRoll(), tilt_->medianPitch());
+    }
+  }
   line["loc"] = loc;
   line["feat"] = { { "scans", feat_scans_ }, { "corners", value(corners_.quantile(0.5)) }, { "planars", value(planars_.quantile(0.5)) } };
 
@@ -494,6 +536,8 @@ void VineSLAMMonitor::writeSample(double dt)
   window_level_s_[worst_level_ >= 0 ? worst_level_ : status_level_] += dt;
   window_loc_updates_ += loc_updates_;
   // Worst case of every sample (NaN when no update in the sample: ignored)
+  window_droll_deg_.add(droll_deg_.quantile(0.5));
+  window_dpitch_deg_.add(dpitch_deg_.quantile(0.5));
   window_proc_ms_.add(proc_ms_.max());
   window_s2m_ms_.add(s2m_ms_.max());
   window_pose_age_ms_.add(pose_age_ms_.max());
@@ -504,6 +548,8 @@ void VineSLAMMonitor::writeSample(double dt)
   pose_age_ms_.clear();
   corners_.clear();
   planars_.clear();
+  droll_deg_.clear();
+  dpitch_deg_.clear();
   worst_level_ = -1;
   counters_sum_ = Json::object();
 }
@@ -578,7 +624,13 @@ void VineSLAMMonitor::writeSummary()
                     { "throttled", window_throttled_ } } },
                 { "proc", procs },
                 { "rates", rates },
-                { "loc", { { "updates", window_loc_updates_ }, { "proc_ms", summary(window_proc_ms_) }, { "scan_to_map_ms", summary(window_s2m_ms_) }, { "pose_age_ms", summary(window_pose_age_ms_) }, { "distance_m", value(window_distance_) } } },
+                { "loc",
+                  { { "updates", window_loc_updates_ },
+                    { "proc_ms", summary(window_proc_ms_) },
+                    { "scan_to_map_ms", summary(window_s2m_ms_) },
+                    { "pose_age_ms", summary(window_pose_age_ms_) },
+                    { "distance_m", value(window_distance_) },
+                    { "tilt", { { "droll_deg_median", value(window_droll_deg_.quantile(0.5)) }, { "dpitch_deg_median", value(window_dpitch_deg_.quantile(0.5)) }, { "biased", tilt_->biased() } } } } },
                 { "events", window_events_ },
                 { "events_dropped", window_events_dropped_ },
                 { "logs", logs } };
@@ -599,6 +651,8 @@ void VineSLAMMonitor::clearWindow()
   window_proc_ms_.clear();
   window_s2m_ms_.clear();
   window_pose_age_ms_.clear();
+  window_droll_deg_.clear();
+  window_dpitch_deg_.clear();
   window_throttled_ = 0;
   window_loc_updates_ = 0;
   window_distance_ = 0.0;

@@ -2,6 +2,7 @@
 #include <zlib.h>
 
 #include <vineslam_ros/monitor/system_probe.h>
+#include <vineslam_ros/monitor/tilt_bias.h>
 #include <vineslam_ros/monitor/window_writer.h>
 
 #include <chrono>
@@ -161,4 +162,57 @@ TEST(MonitorWriter, OldestFilesDeletedAboveTheLimit)
   EXPECT_TRUE(fs::exists(dir / "2026-11-11/000000Z.jsonl.gz"));
   EXPECT_TRUE(fs::exists(dir / "notes.txt"));
   fs::remove_all(dir);
+}
+
+TEST(MonitorTiltBias, PersistentCorrectionsAreABiasNoiseIsNot)
+{
+  TiltBiasDetector::Config c;
+  c.window_s_ = 60.0;
+  c.min_corrections_ = 100;
+  c.warn_deg_ = 2.0;
+  c.clear_deg_ = 1.0;
+  TiltBiasDetector d(c);
+
+  // Right mounting: corrections of +-0.5 deg around zero, 10 per second
+  double t = 0.0;
+  for (int i = 0; i < 600; ++i, t += 0.1)
+  {
+    d.add(t, (i % 2 ? 0.5 : -0.4), (i % 3 ? 0.3 : -0.5));
+    EXPECT_EQ(d.update(t), TiltBiasDetector::Change::NONE);
+  }
+  EXPECT_FALSE(d.biased());
+  EXPECT_LE(d.size(), 601u);  // older than the window dropped
+
+  // The IMU moves ~8 deg in roll: every scan corrected by about -7 deg (with outliers)
+  bool detected = false;
+  for (int i = 0; i < 600; ++i, t += 0.1)
+  {
+    d.add(t, (i % 10 == 0 ? 3.0 : -7.0), 0.2);
+    detected = detected || d.update(t) == TiltBiasDetector::Change::DETECTED;
+  }
+  EXPECT_TRUE(detected);
+  EXPECT_TRUE(d.biased());
+  EXPECT_NEAR(d.medianRoll(), -7.0, 1e-9);
+
+  // Robot parked (no corrections): no decision, the state is kept
+  t += 120.0;
+  EXPECT_EQ(d.update(t), TiltBiasDetector::Change::NONE);
+  EXPECT_EQ(d.size(), 0u);
+  EXPECT_TRUE(d.biased());
+
+  // Fixed: cleared only once below clear_deg
+  bool cleared = false;
+  for (int i = 0; i < 600; ++i, t += 0.1)
+  {
+    d.add(t, 1.5, 0.0);  // between clear and warn: still biased
+    cleared = cleared || d.update(t) == TiltBiasDetector::Change::CLEARED;
+  }
+  EXPECT_FALSE(cleared);
+  for (int i = 0; i < 600; ++i, t += 0.1)
+  {
+    d.add(t, 0.3, -0.2);
+    cleared = cleared || d.update(t) == TiltBiasDetector::Change::CLEARED;
+  }
+  EXPECT_TRUE(cleared);
+  EXPECT_FALSE(d.biased());
 }
