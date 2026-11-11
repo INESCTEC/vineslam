@@ -128,6 +128,9 @@ private:
   monitor::Samples window_droll_deg_, window_dpitch_deg_;
   long window_throttled_ = 0;
   size_t window_loc_updates_ = 0;
+  size_t window_feat_scans_ = 0;
+  monitor::Samples window_lidar_hz_;         ///< scans processed by the feature extractor per second
+  Json window_counts_ = Json::object();      ///< localization counter increments over the window
   std::map<std::string, Json> window_logs_;  // key: logger name + message
 };
 

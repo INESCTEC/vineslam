@@ -114,10 +114,17 @@ def report(path, args):
                 print(f"  {name:<34} CPU {fmt(p.get('cpu_mean'), ' %')} mean / {fmt(p.get('cpu_max'), ' %')} max, RSS {fmt(p.get('rss_max_mb'), ' MB')} max")
             for topic, r in summary['rates'].items():
                 print(f"  {topic:<34} {fmt(r.get('hz_mean'), ' Hz')} mean, {fmt(r.get('hz_min'), ' Hz')} min, {r.get('messages')} messages")
+            li = summary.get('lidar')
+            if li:
+                lost = f", {li['skipped']:.0f} skipped / {li['incomplete']:.0f} incomplete (not processed)" if li.get('skipped') or li.get('incomplete') else ''
+                print(f"  {'LiDAR (scans processed)':<34} {fmt(li.get('hz_mean'), ' Hz')} mean, {fmt(li.get('hz_min'), ' Hz')} min, {li.get('scans')} scans{lost}")
             loc = summary['loc']
             pm, sm, pa = loc.get('proc_ms') or {}, loc.get('scan_to_map_ms') or {}, loc.get('pose_age_ms') or {}
             print(f"  localization {loc.get('updates')} updates, {fmt(loc.get('distance_m'), ' m')}; processing p50 {fmt(pm.get('p50'), ' ms')} p95 {fmt(pm.get('p95'), ' ms')} max {fmt(pm.get('max'), ' ms')}; "
                   f"scan-to-map p95 {fmt(sm.get('p95'), ' ms')}; pose age p95 {fmt(pa.get('p95'), ' ms', 0)}")
+            counts = {k.split('/')[-1]: v for k, v in (loc.get('counts') or {}).items() if k.startswith('scan_to_map/') and v}
+            if counts:
+                print('  scan-to-map ' + ', '.join(f'{v:.0f} {k}' for k, v in counts.items()))
             tilt = loc.get('tilt') or {}
             if tilt:
                 print(f"  IMU tilt    median correction roll {fmt(tilt.get('droll_deg_median'), ' deg', 2)} pitch {fmt(tilt.get('dpitch_deg_median'), ' deg', 2)}" + ('  BIASED' if tilt.get('biased') else ''))

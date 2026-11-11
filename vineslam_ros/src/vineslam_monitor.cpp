@@ -518,7 +518,9 @@ void VineSLAMMonitor::writeSample(double dt)
     }
   }
   line["loc"] = loc;
-  line["feat"] = { { "scans", feat_scans_ }, { "corners", value(corners_.quantile(0.5)) }, { "planars", value(planars_.quantile(0.5)) } };
+  // LiDAR rate: one vineslam/features/stats per scan processed (the clouds themselves are not subscribed)
+  const double lidar_hz = dt > 0.0 ? static_cast<double>(feat_scans_) / dt : kNaN;
+  line["feat"] = { { "scans", feat_scans_ }, { "hz", value(lidar_hz) }, { "corners", value(corners_.quantile(0.5)) }, { "planars", value(planars_.quantile(0.5)) } };
 
   writer_->writeLine(line.dump(-1, ' ', false, Json::error_handler_t::replace));
 
@@ -535,6 +537,15 @@ void VineSLAMMonitor::writeSample(double dt)
   ++window_samples_;
   window_level_s_[worst_level_ >= 0 ? worst_level_ : status_level_] += dt;
   window_loc_updates_ += loc_updates_;
+  window_feat_scans_ += feat_scans_;
+  if (last_feat_stats_.is_object())  // once the extractor has published (not before it starts)
+  {
+    window_lidar_hz_.add(lidar_hz);
+  }
+  for (const auto& [key, v] : counters_sum_.items())
+  {
+    window_counts_[key] = window_counts_.value(key, 0.0) + v.get<double>();
+  }
   // Worst case of every sample (NaN when no update in the sample: ignored)
   window_droll_deg_.add(droll_deg_.quantile(0.5));
   window_dpitch_deg_.add(dpitch_deg_.quantile(0.5));
@@ -624,12 +635,19 @@ void VineSLAMMonitor::writeSummary()
                     { "throttled", window_throttled_ } } },
                 { "proc", procs },
                 { "rates", rates },
+                { "lidar",
+                  { { "scans", window_feat_scans_ },
+                    { "hz_mean", value(window_lidar_hz_.mean()) },
+                    { "hz_min", value(window_lidar_hz_.min()) },
+                    { "skipped", window_counts_.value("lidar_sync/skipped", 0.0) },
+                    { "incomplete", window_counts_.value("lidar_sync/incomplete", 0.0) } } },
                 { "loc",
                   { { "updates", window_loc_updates_ },
                     { "proc_ms", summary(window_proc_ms_) },
                     { "scan_to_map_ms", summary(window_s2m_ms_) },
                     { "pose_age_ms", summary(window_pose_age_ms_) },
                     { "distance_m", value(window_distance_) },
+                    { "counts", window_counts_ },
                     { "tilt", { { "droll_deg_median", value(window_droll_deg_.quantile(0.5)) }, { "dpitch_deg_median", value(window_dpitch_deg_.quantile(0.5)) }, { "biased", tilt_->biased() } } } } },
                 { "events", window_events_ },
                 { "events_dropped", window_events_dropped_ },
@@ -655,6 +673,9 @@ void VineSLAMMonitor::clearWindow()
   window_dpitch_deg_.clear();
   window_throttled_ = 0;
   window_loc_updates_ = 0;
+  window_feat_scans_ = 0;
+  window_lidar_hz_.clear();
+  window_counts_ = Json::object();
   window_distance_ = 0.0;
   window_logs_.clear();
   for (auto& t : rate_topics_)
