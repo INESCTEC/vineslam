@@ -29,6 +29,7 @@
   <depend>geometry_msgs</depend>
   <depend>nav_msgs</depend>
   <depend>diagnostic_msgs</depend>
+  <depend>rcl_interfaces</depend>
   <depend>std_msgs</depend>
   <depend>visualization_msgs</depend>
   <depend>interactive_markers</depend>
@@ -43,6 +44,9 @@
 
   <!-- Point cloud processing (required by CMakeLists.txt: find_package(PCL REQUIRED)) -->
   <depend>libpcl-dev</depend>
+  <!-- vineslam_monitor_node: JSON stats and gzip files -->
+  <depend>nlohmann-json-dev</depend>
+  <depend>zlib</depend>
 
   <!-- Test dependencies -->
   <test_depend>ament_lint_auto</test_depend>

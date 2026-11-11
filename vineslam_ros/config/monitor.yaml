@@ -1,0 +1,40 @@
+# VineSLAM monitor (vineslam_monitor_node): light on-robot recording for diagnosing problems afterwards.
+# One gzip JSON-lines file per window in <output_dir>/<YYYY-MM-DD>/<HHMMSS>Z.jsonl.gz (UTC), with:
+#   header  : once per file (host, settings, status at the start)
+#   sample  : every sample_period_s — machine CPU / load / memory / temperature / throttling / free disk,
+#             CPU and RSS of each VineSLAM process, sensor rates, processing and scan-to-map times,
+#             pose age, localization health (level, residual, overlap, sigmas, time since a correction),
+#             pose and travelled distance
+#   raw     : every raw_stats_period_s — the whole localization and feature stats JSON
+#   event   : status / state changes, IMU tilt bias detected / cleared, WARN and ERROR logs of the VineSLAM nodes (each distinct message
+#             once per window), processes started / stopped / restarted, sensors stopped / resumed
+#   summary : at the end of every window
+# Sensor topics are only counted (serialized messages, never deserialized); the LiDAR rate comes from the
+# feature extractor (feat.scans), so no point cloud reaches the monitor.
+vineslam_monitor:
+  ros__parameters:
+    output_dir: "~/.ros/vineslam_monitor"   # must be on a persistent volume inside a container
+    window_s: 300.0                         # one file per window [s]
+    sample_period_s: 1.0                    # one sample line per period [s]
+    flush_period_s: 10.0                    # data readable from the file (also after a crash) at most this late [s]
+    raw_stats_period_s: 10.0                # whole stats JSON every [s]
+    process_refresh_s: 5.0                  # process look-up period (restart detection) [s]
+    max_disk_mb: 500.0                      # oldest files deleted above this size of output_dir [MB]
+    sensor_timeout_s: 2.0                   # a sensor without messages for this long is reported stopped [s]
+    max_events_per_window: 500              # further events in the window only counted
+    process_names: ["vineslam_feature_extractor_node", "vineslam_localization_node", "vineslam_lidar_odometry_node", "vineslam_monitor_node"]
+    # Topics only counted (rate, kB/s), remapped to the robot's topics in the launch. The LiDAR is not here:
+    # a subscription makes DDS deliver every cloud to one more process; its rate is feat.scans
+    # (one vineslam/features/stats per scan). Add "lidar_points" only to diagnose the driver itself.
+    rate_topics: ["imu/data", "odom"]
+    log_name_filter: "vineslam"             # /rosout WARN/ERROR of loggers whose name contains this
+                                            # (messages differing only in numbers: first one kept, repetitions counted)
+
+    # IMU tilt bias (localization): in a map, a wrong IMU mounting makes the scan-to-map correct roll / pitch by
+    # about the same amount at every scan. Event imu_tilt_bias (and a WARN) when the median correction over the
+    # window exceeds warn_deg, imu_tilt_bias_cleared when both fall below clear_deg. the test robot on 2026-11-06
+    # (UM7 rotated ~10 deg): 6-8 deg on every scan; 0.2-0.5 deg with the right mounting.
+    tilt_bias.window_s: 60.0                # corrections taken into account [s]
+    tilt_bias.min_corrections: 100          # fewer in the window: no decision
+    tilt_bias.warn_deg: 2.0                 # |median roll| or |median pitch| correction above: biased [deg]
+    tilt_bias.clear_deg: 1.0                # both below: cleared [deg]
