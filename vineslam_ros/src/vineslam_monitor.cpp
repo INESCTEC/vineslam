@@ -2,6 +2,7 @@
 
 #include <unistd.h>
 
+#include <algorithm>
 #include <chrono>
 #include <cmath>
 #include <cstdlib>
@@ -278,6 +279,26 @@ void VineSLAMMonitor::onStatus(const diagnostic_msgs::msg::DiagnosticStatus::Sha
 {
   const int level = static_cast<int>(msg->level);
   worst_level_ = std::max(worst_level_, level);
+  const double now = wallSeconds();
+
+  // Time of the previous message goes to its reason (messages differing only in their numbers are one reason;
+  // the reason can change, or alternate quickly, while the level stays the same)
+  if (status_level_ >= 0)
+  {
+    const double dt = now - last_status_wall_;
+    const std::string reason = maskNumbers(status_message_);
+    for (auto* reasons : { &episode_reasons_, &window_reasons_ })
+    {
+      ReasonTime& r = (*reasons)[levelName(status_level_) + ": " + reason];
+      if (r.example_.empty())
+      {
+        r.example_ = status_message_;
+      }
+      r.seconds_ += dt;
+    }
+  }
+  last_status_wall_ = now;
+
   if (level != status_level_)
   {
     Json values = Json::object();
@@ -292,10 +313,36 @@ void VineSLAMMonitor::onStatus(const diagnostic_msgs::msg::DiagnosticStatus::Sha
         values[kv.key] = kv.value;
       }
     }
-    writeEvent({ { "kind", "status" }, { "from", levelName(status_level_) }, { "to", levelName(level) }, { "message", msg->message }, { "values", values } });
-    status_level_ = level;
+    Json event = { { "kind", "status" }, { "from", levelName(status_level_) }, { "to", levelName(level) }, { "message", msg->message }, { "values", values } };
+    if (status_level_ >= 0)
+    {
+      // How long the previous level lasted and why (time per reason, longest first)
+      event["previous_s"] = value(now - status_since_);
+      event["previous_reasons"] = reasonList(episode_reasons_);
+    }
+    writeEvent(event);
+    episode_reasons_.clear();
+    status_since_ = now;
   }
+  status_level_ = level;
   status_message_ = msg->message;
+}
+
+VineSLAMMonitor::Json VineSLAMMonitor::reasonList(const std::map<std::string, ReasonTime>& reasons)
+{
+  // Keys are "<LEVEL>: <reason with numbers masked>"
+  std::vector<std::pair<double, Json>> sorted;
+  for (const auto& [key, r] : reasons)
+  {
+    sorted.emplace_back(r.seconds_, Json{ { "level", key.substr(0, key.find(':')) }, { "reason", r.example_ }, { "s", value(r.seconds_) } });
+  }
+  std::sort(sorted.begin(), sorted.end(), [](const auto& a, const auto& b) { return a.first > b.first; });
+  Json list = Json::array();
+  for (auto& item : sorted)
+  {
+    list.push_back(std::move(item.second));
+  }
+  return list;
 }
 
 void VineSLAMMonitor::onState(const std_msgs::msg::String::SharedPtr msg)
@@ -626,6 +673,7 @@ void VineSLAMMonitor::writeSummary()
                 { "t", value(wallSeconds()) },
                 { "samples", window_samples_ },
                 { "status_s", levels },
+                { "status_reasons", reasonList(window_reasons_) },
                 { "sys",
                   { { "cpu_mean", value(window_sys_cpu_.mean()) },
                     { "cpu_max", value(window_sys_cpu_.max()) },
@@ -660,6 +708,7 @@ void VineSLAMMonitor::clearWindow()
   window_samples_ = 0;
   window_events_ = window_events_dropped_ = 0;
   window_level_s_.clear();
+  window_reasons_.clear();
   window_cpu_.clear();
   window_rss_.clear();
   window_sys_cpu_.clear();

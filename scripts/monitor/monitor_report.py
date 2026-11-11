@@ -60,7 +60,11 @@ def fmt(v, unit='', digits=1):
 def describe_event(e):
     k = e.get('kind')
     if k == 'status':
-        return f"status {e['from']} -> {e['to']}: {e.get('message', '')}"
+        before = ''
+        if e.get('previous_s') is not None:
+            reasons = ', '.join(f"{r['reason']} {fmt(r['s'], ' s', 0)}" for r in (e.get('previous_reasons') or [])[:3] if r['reason'] != 'OK')
+            before = f"  [after {fmt(e['previous_s'], ' s', 0)} of {e['from']}" + (f": {reasons}" if reasons else '') + ']'
+        return f"status {e['from']} -> {e['to']}: {e.get('message', '')}{before}"
     if k == 'state':
         return f"state {e['from'] or '-'} -> {e['to']}"
     if k == 'log':
@@ -106,6 +110,9 @@ def report(path, args):
         total = sum(v for v in s.get('status_s', {}).values() if v) or 1.0
         status = '  '.join(f"{k} {v:.0f} s ({100 * v / total:.0f} %)" for k, v in sorted(s.get('status_s', {}).items()) if v)
         print(f"  status      {status or '-'}")
+        for r in (summary or {}).get('status_reasons', [])[:5]:
+            if r['reason'] != 'OK' and r['s'] and r['s'] >= 1:
+                print(f"    {r['s']:>5.0f} s  {r.get('level', ''):<5} {r['reason']}")
         if summary:
             sy = summary['sys']
             print(f"  machine     CPU {fmt(sy.get('cpu_mean'), ' %')} mean / {fmt(sy.get('cpu_max'), ' %')} max, load {fmt(sy.get('load1_max'))} max, "

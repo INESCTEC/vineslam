@@ -34,6 +34,8 @@ public:
 private:
   using Json = nlohmann::json;
 
+  struct ReasonTime;
+
   struct Config
   {
     std::string output_dir_;
@@ -85,6 +87,7 @@ private:
   void clearWindow();
 
   Json counterDeltas(const Json& stats);
+  Json reasonList(const std::map<std::string, ReasonTime>& reasons);
   double wallSeconds() const;
 
   Config config_;
@@ -112,6 +115,15 @@ private:
   // State kept across samples
   int status_level_ = -1;
   std::string status_message_;
+  double status_since_ = 0.0;      ///< wall time of the last level change
+  double last_status_wall_ = 0.0;  ///< wall time of the last status message
+  struct ReasonTime
+  {
+    std::string example_;  ///< first message seen (with its numbers)
+    double seconds_ = 0.0;
+  };
+  /// Time per "<LEVEL>: <reason with numbers masked>": of the current level episode / of the window
+  std::map<std::string, ReasonTime> episode_reasons_, window_reasons_;
   std::string state_;
   bool have_pose_ = false;
   double pose_x_ = 0.0, pose_y_ = 0.0, pose_z_ = 0.0, pose_yaw_ = 0.0;
