@@ -7,6 +7,7 @@ VineSLAM v2.0.0 features a modular architecture with three main nodes:
 - **`vineslam_feature_extractor_node`**: Processes raw LiDAR data and extracts features
 - **`vineslam_lidar_odometry_node`**: ICP-based scan-to-scan LiDAR odometry, providing frame-to-frame motion estimates from extracted features (standalone, does not require the localization node)
 - **`vineslam_localization_node`**: Performs particle filter localization using multi-sensor fusion
+- **`vineslam_monitor_node`** (optional): light on-robot recording of CPU / RAM, sensor rates, processing times and localization health in rotated files, for diagnosing problems afterwards
 
 ---
 
@@ -106,6 +107,39 @@ ICP-based scan-to-scan LiDAR odometry (node name: `vineslam_lidar_odometry_icp`)
 | `imu_timeout` | double | `0.1` | Timeout for IMU data (seconds) |
 | `enable_2d_mode` | bool | `false` | Constrain odometry estimation to 2D (x, y, yaw only) |
 | `enable_differential_drive` | bool | `false` | Constrain odometry to differential-drive kinematics (no lateral motion) |
+
+---
+
+### `vineslam_monitor_node`
+
+Optional (`localization.launch.py monitor:=true`, bag launches `monitor:=true [monitor_dir:=<folder>]`; parameters in `config/monitor.yaml`). Writes one gzip JSON-lines file per window in `<output_dir>/<YYYY-MM-DD>/<HHMMSS>Z.jsonl.gz` (UTC; a restart in the same window adds `.1`, `.2`, ...), the oldest deleted above `max_disk_mb`. Lines (`type`): `header` once per file; `sample` every `sample_period_s` (machine CPU / load / memory / temperature / Raspberry Pi throttling flags / free disk, CPU / RSS / threads of each process in `process_names`, rates of `rate_topics`, localization processing and scan-to-map times, pose age, status level and values, cumulative counters as increments, pose and travelled distance, feature counts); `raw` every `raw_stats_period_s` (the whole localization and feature stats JSON); `event` (status and `current_state` changes, WARN / ERROR logs of the VineSLAM loggers — messages differing only in their numbers once per window, then counted — processes started / stopped / restarted, sensors stopped / resumed, pose jumps > 5 m, monitor stopped); `summary` at the end of every window. Data readable from the file at most `flush_period_s` late, also after a crash. Publishes nothing. On the test robot replay of 2026-11-06 (laptop, LiDAR still counted then): 2.5 % of one core, 19 MB RSS, ~60 kB per 5 min window.
+
+#### Subscribed Topics
+| Topic | Message Type | Description |
+|-------|-------------|-------------|
+| `vineslam/localization/stats` | [std_msgs/String](https://docs.ros2.org/humble/api/std_msgs/msg/String.html) | Processing and scan-to-map times, health values, counters; whole JSON in the `raw` lines |
+| `vineslam/features/stats` | [std_msgs/String](https://docs.ros2.org/humble/api/std_msgs/msg/String.html) | Scans processed (the LiDAR rate) and feature counts |
+| `vineslam/localization/status` | [diagnostic_msgs/DiagnosticStatus](https://docs.ros2.org/humble/api/diagnostic_msgs/msg/DiagnosticStatus.html) | Status level per sample and per window; level changes as events with the message and values |
+| `vineslam/localization/current_state` | [std_msgs/String](https://docs.ros2.org/humble/api/std_msgs/msg/String.html) | State changes as events |
+| `vineslam/localization/pose` | [geometry_msgs/PoseWithCovarianceStamped](https://docs.ros2.org/humble/api/geometry_msgs/msg/PoseWithCovarianceStamped.html) | Pose, travelled distance, pose age (receipt time − stamp) |
+| `/rosout` | [rcl_interfaces/Log](https://docs.ros2.org/humble/api/rcl_interfaces/msg/Log.html) | WARN / ERROR of the loggers whose name contains `log_name_filter` |
+| each of `rate_topics` (default `imu/data`, `odom`) | any (generic subscription, type taken from the graph) | Only counted (rate, kB/s), never deserialized. The LiDAR is not counted by default: the subscription would make DDS deliver every cloud to one more process |
+
+#### Parameters
+| Parameter | Type | Default | Description |
+|-----------|------|---------|-------------|
+| `output_dir` | string | `~/.ros/vineslam_monitor` | Output folder (`~` expanded); inside a container it must be on a persistent volume |
+| `window_s` | double | `300.0` | One file per window [s], aligned to multiples of it (UTC) |
+| `sample_period_s` | double | `1.0` | One `sample` line per period [s] |
+| `flush_period_s` | double | `10.0` | Data readable from the file at most this late [s] |
+| `raw_stats_period_s` | double | `10.0` | Whole stats JSON every [s] |
+| `process_refresh_s` | double | `5.0` | Process look-up period (start / stop / restart detection) [s] |
+| `max_disk_mb` | double | `500.0` | Oldest files deleted above this size of `output_dir` [MB] |
+| `sensor_timeout_s` | double | `2.0` | A counted topic without messages for this long (wall time) is reported stopped [s] |
+| `max_events_per_window` | int | `500` | Further events in the window only counted (`events_dropped`) |
+| `process_names` | string[] | `["vineslam_feature_extractor_node", "vineslam_localization_node", "vineslam_lidar_odometry_node", "vineslam_monitor_node"]` | Executables whose CPU / RSS / threads are recorded (by the basename of the first command-line argument) |
+| `rate_topics` | string[] | `["imu/data", "odom"]` | Topics only counted; remapped to the robot's topics in the launch |
+| `log_name_filter` | string | `vineslam` | `/rosout` WARN / ERROR recorded for logger names containing it (empty: all) |
 
 ---
 

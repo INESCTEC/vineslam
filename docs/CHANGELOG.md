@@ -9,6 +9,9 @@ omitted.
 
 ## [Unreleased]
 
+### Added
+- On-robot monitor `vineslam_monitor_node` (optional, `monitor:=true` in `localization.launch.py` and the bag launches, `config/monitor.yaml`): records every second, in gzip JSON-lines files of 5 min kept up to 500 MB, the CPU / RAM / temperature / throttling of the machine, CPU and RSS of each VineSLAM process, IMU / odometry rates and the LiDAR rate (scans processed), processing and scan-to-map times, pose age and the localization health (status, residual, overlap, sigmas, time since a correction), plus events (status and state changes, WARN / ERROR logs deduplicated per window, processes restarted, sensors stopped) and a summary per window. Reads no point cloud. Unit tests for the `/proc` parsing, quantiles, file windows and the size limit. Test robot replay of 2026-11-06 (September UM7 mounting): the ERROR episodes and capped corrections are all in the files; 2.5 % of one laptop core (with the LiDAR still counted), ~60 kB per window.
+
 ### Fixed
 - `keyframes.txt` (map export) wrote the keyframe stamps with 10 significant digits, i.e. whole seconds only; now with their nanoseconds. Nothing reads it at run time (offline analysis only). Golden replay: same poses, only `keyframes.txt` differs (same ids, poses and nodes); reference renewed.
 

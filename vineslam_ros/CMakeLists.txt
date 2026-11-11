@@ -30,6 +30,9 @@ find_package(OpenCV REQUIRED)
 find_package(Eigen3 REQUIRED)
 find_package(vineslam_core REQUIRED)
 find_package(PCL REQUIRED)
+find_package(rcl_interfaces REQUIRED)
+find_package(nlohmann_json 3 REQUIRED)
+find_package(ZLIB REQUIRED)
 
 # Include directories
 include_directories(include)
@@ -119,6 +122,23 @@ install(TARGETS vineslam_localization_node
   DESTINATION lib/${PROJECT_NAME}
 )
 
+# ------------ vineslam_monitor ------------  #
+
+# On-robot monitor: CPU / RAM, sensor rates, processing times and localization health in rotated files
+add_library(vineslam_monitor_lib STATIC
+  src/monitor/system_probe.cpp
+  src/monitor/window_writer.cpp
+)
+target_include_directories(vineslam_monitor_lib PUBLIC include)
+target_link_libraries(vineslam_monitor_lib ZLIB::ZLIB stdc++fs)
+
+add_executable(vineslam_monitor_node src/vineslam_monitor.cpp)
+target_link_libraries(vineslam_monitor_node vineslam_monitor_lib nlohmann_json::nlohmann_json)
+ament_target_dependencies(vineslam_monitor_node rclcpp std_msgs geometry_msgs diagnostic_msgs rcl_interfaces)
+install(TARGETS vineslam_monitor_node
+  DESTINATION lib/${PROJECT_NAME}
+)
+
 # ------------ export_map_2d (tool) ------------  #
 
 # 2D map (map_2d/: map.yaml + map.pgm) of a saved map, as the SLAM writes it when it saves the map
@@ -176,6 +196,10 @@ install(DIRECTORY
 if(BUILD_TESTING)
   find_package(ament_lint_auto REQUIRED)
   ament_lint_auto_find_test_dependencies()
+
+  find_package(ament_cmake_gtest REQUIRED)
+  ament_add_gtest(test_monitor test/test_monitor.cpp)
+  target_link_libraries(test_monitor vineslam_monitor_lib)
 endif()
 
 # Generate package
