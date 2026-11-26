@@ -26,15 +26,25 @@ struct DeskewerConfig
 
   /** @brief Velocity samples older than this w.r.t. the newest one are dropped [s] */
   double max_history_ = 2.0;
+
+  /**
+   * @brief Largest plausible span of the per-point times of a scan [s]
+   *
+   * Above it the times are corrupted (e.g. a system clock jump in the middle of a scan gives a
+   * span of hours) and the scan is not deskewed: the pose table would need span / lut_resolution
+   * entries (a 15 h span is ~14 GB)
+   */
+  double max_scan_span_ = 1.0;
 };
 
 /** @brief Which motion was compensated for a scan */
 enum class DeskewSource
 {
-  NONE,                     ///< no recent velocity samples: points unchanged
-  ROTATION,                 ///< angular velocity only (e.g. no odometry)
-  TRANSLATION,              ///< linear velocity only (e.g. no IMU and no odometry yaw rate)
-  ROTATION_AND_TRANSLATION  ///< both
+  NONE,                      ///< no recent velocity samples: points unchanged
+  ROTATION,                  ///< angular velocity only (e.g. no odometry)
+  TRANSLATION,               ///< linear velocity only (e.g. no IMU and no odometry yaw rate)
+  ROTATION_AND_TRANSLATION,  ///< both
+  INVALID_TIMES              ///< per-point times span more than max_scan_span_: points unchanged
 };
 
 std::string toString(DeskewSource source);
@@ -74,6 +84,12 @@ public:
    * @return Motion actually compensated
    */
   DeskewSource deskew(std::vector<Point>& points, const std::vector<double>& relative_times, double stamp) const;
+
+  /** @brief Configuration in use */
+  const DeskewerConfig& config() const
+  {
+    return config_;
+  }
 
 private:
   struct Sample

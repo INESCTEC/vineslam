@@ -275,6 +275,7 @@ private:
   double error_sigma_xy_ = 1.0, error_sigma_yaw_ = 0.0873;                                     ///< At least these while ERROR
   double last_pose_period_ = 5.0;                                                              ///< Save the last pose every period [s] (0: only on shutdown)
   double last_pose_saved_stamp_ = -1.0;
+  bool last_pose_only_ok_ = true;                                                          ///< Save the last pose only while the status is OK (false: in any status)
   double stale_timeout_ = 1.0;                                                             ///< No odometry for longer: ERROR [s]
   rclcpp::Time last_odom_receipt_;                                                         ///< ROS time of the last odometry message
   bool stale_ = false;                                                                     ///< No odometry for stale_timeout_
@@ -777,8 +778,8 @@ private:
   /**
    * @brief Save the current pose to <map folder>/vineslam_last_pose.txt (localization only)
    *
-   * Called every localization.last_pose_period and on shutdown; only while the status is OK,
-   * so the file keeps the last trusted pose. Written to a temporary file and renamed.
+   * Called every localization.last_pose_period and on shutdown; with localization.last_pose_only_ok,
+   * only while the status is OK, so the file keeps the last trusted pose. Written to a temporary file and renamed.
    */
   void saveLastPose();
 

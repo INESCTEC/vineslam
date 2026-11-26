@@ -16,6 +16,8 @@ std::string toString(DeskewSource source)
       return "translation";
     case DeskewSource::ROTATION_AND_TRANSLATION:
       return "rotation+translation";
+    case DeskewSource::INVALID_TIMES:
+      return "invalid times";
     case DeskewSource::NONE:
     default:
       return "none";
@@ -96,6 +98,12 @@ DeskewSource Deskewer::deskew(std::vector<Point>& points, const std::vector<doub
       t_min = std::min(t_min, relative_times[i]);
       t_max = std::max(t_max, relative_times[i]);
     }
+  }
+
+  // Corrupted times (e.g. a clock jump during the scan): the pose table would not fit in memory
+  if (!(t_max - t_min <= config_.max_scan_span_))
+  {
+    return DeskewSource::INVALID_TIMES;
   }
 
   const bool use_rotation = covers(angular_, stamp + t_min, stamp + t_max, config_.max_sample_gap_);

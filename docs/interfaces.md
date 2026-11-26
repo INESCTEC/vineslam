@@ -277,7 +277,8 @@ Algorithm constants that were parameters before the v3 cleanup (correspondence f
 | Parameter | Type | Default | Description |
 |-----------|------|---------|-------------|
 | `localization.initialization_type` | int | `0` | Initialization: `0` → interactive marker initialization, `1` → initialization with last pose estimated during last execution (`vineslam_last_pose.txt` in the map folder), `2` → initialization with fixed pose stored in a file (`vineslam_fixed_pose.txt`). Types `1` and `2` fall back to the interactive marker, with an ERROR log, when the file is missing or invalid; with `gnss.use_gnss` the marker moves to the first GNSS pose |
-| `localization.last_pose_period` | double | `5.0` | Saves the pose to `vineslam_last_pose.txt` every period [s] and at shutdown, only while the status is OK (the file keeps the last trusted pose); written to a temporary file and renamed. `0`: only at shutdown |
+| `localization.last_pose_period` | double | `5.0` | Saves the pose to `vineslam_last_pose.txt` every period [s] and at shutdown (see `localization.last_pose_only_ok`); written to a temporary file and renamed. `0`: only at shutdown |
+| `localization.last_pose_only_ok` | bool | `true` | `true`: the last pose is saved only while the status is OK (the file keeps the last trusted pose); `false`: saved in any status, so a move while the status is not OK is never lost |
 
 ### Mapping
 | Parameter | Type | Default | Description |

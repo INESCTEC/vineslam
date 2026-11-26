@@ -1,5 +1,6 @@
 #include <vineslam_ros/vineslam_feature_extractor.h>
 
+#include <algorithm>
 #include <iomanip>
 #include <sstream>
 
@@ -516,6 +517,9 @@ bool VineSLAMFeatureExtractor::convertAndDeskewPointCloud(const sensor_msgs::msg
     case vineslam_core::DeskewSource::NONE:
       motion = "none";
       break;
+    case vineslam_core::DeskewSource::INVALID_TIMES:
+      motion = "none (invalid point times)";
+      break;
   }
   deskew_status_ = motion + ", times from " + time_source;
   if (deskew_status_ != last_deskew_report_)
@@ -526,6 +530,11 @@ bool VineSLAMFeatureExtractor::convertAndDeskewPointCloud(const sensor_msgs::msg
   if (source == vineslam_core::DeskewSource::NONE)
   {
     RCLCPP_WARN_THROTTLE(this->get_logger(), *this->get_clock(), 10000, "Deskew enabled but no recent IMU/odometry: scans are not motion-compensated");
+  }
+  else if (source == vineslam_core::DeskewSource::INVALID_TIMES)
+  {
+    const auto span = std::minmax_element(times.begin(), times.end());
+    RCLCPP_WARN(this->get_logger(), "Deskew: scan at %.3f s with point times spanning %.3f s (> %.1f s; clock jump?): scan not motion-compensated", stamp, *span.second - *span.first, deskewer_.config().max_scan_span_);
   }
 
   points.clear();

@@ -38,7 +38,8 @@ vineslam_localization:
     # (<folder>/vineslam_last_pose.txt), 2 = fixed pose
     # (<folder>/vineslam_fixed_pose.txt). Types 1 and 2 fall back to the marker if the file is missing
     localization.initialization_type: 2
-    localization.last_pose_period: 5.0  # save the last pose (type 1) every period, only while the status is OK [s]
+    localization.last_pose_period: 5.0  # save the last pose (type 1) every period [s]
+    localization.last_pose_only_ok: True  # save it only while the status is OK (False: in any status)
     # Optimiser maps on /vineslam/scan_to_map/* for RViz (the map around the robot, and the whole
     # map once at start-up): off on the robot, on in the bag launches (localize_in:=)
     scan_to_map.publish_map: false

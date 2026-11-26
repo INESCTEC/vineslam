@@ -169,6 +169,34 @@ TEST(Deskewer, StaleSamplesAreNotUsed)
   EXPECT_EQ(deskewer.deskew(scan.measured, scan.times, kStamp), DeskewSource::TRANSLATION);
 }
 
+TEST(Deskewer, ClockJumpInsideScanIsNotDeskewed)
+{
+  // A system clock jump of 15.5 h in the middle of a scan: the points after it carry +55688 s.
+  // Deskewing would build a 55.7 M-entry pose table (~14 GB): the scan is left untouched instead
+  Deskewer deskewer;
+  addConstant(deskewer, Eigen::Vector3d(0, 0, 0.5), Eigen::Vector3d(1, 0, 0));
+  Scan scan = simulate([](double t) { return Eigen::Isometry3d(Eigen::AngleAxisd(0.5 * t, Eigen::Vector3d::UnitZ())); }, Eigen::Isometry3d::Identity());
+  for (size_t i = scan.times.size() / 2; i < scan.times.size(); ++i)
+  {
+    scan.times[i] += 55688.0;
+  }
+  const auto original = scan.measured;
+  EXPECT_EQ(deskewer.deskew(scan.measured, scan.times, kStamp), DeskewSource::INVALID_TIMES);
+  for (size_t i = 0; i < original.size(); ++i)
+  {
+    EXPECT_EQ(scan.measured[i], original[i]);
+  }
+}
+
+TEST(Deskewer, NonFiniteSpanIsNotDeskewed)
+{
+  Deskewer deskewer;
+  addConstant(deskewer, Eigen::Vector3d(0, 0, 0.5), Eigen::Vector3d::Zero(), true, false);
+  std::vector<Point> points = { Point(10, 0, 0), Point(10, 1, 0) };
+  std::vector<double> times = { -0.1, 1e300 };
+  EXPECT_EQ(deskewer.deskew(points, times, kStamp), DeskewSource::INVALID_TIMES);
+}
+
 TEST(Deskewer, InvalidPointsAreSkipped)
 {
   Deskewer deskewer;

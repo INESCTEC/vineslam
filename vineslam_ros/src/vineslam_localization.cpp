@@ -350,6 +350,7 @@ void VineSLAMLocalization::loadStatusParameters()
   declareAndGet("status.error_sigma_yaw", error_sigma_yaw_);
   declareAndGet("status.stale_timeout", stale_timeout_);
   declareAndGet("localization.last_pose_period", last_pose_period_);
+  declareAndGet("localization.last_pose_only_ok", last_pose_only_ok_);
   health_ = std::make_unique<vineslam_core::LocalizationHealth>(h);
   RCLCPP_INFO(this->get_logger(), "status: ERROR above %.3f m registration residual or %.1f s without a map correction; WARN above %.3f m, overlap below %.2f or %.1f s without a correction; held %.1f s", h.error_residual_, h.error_since_correction_,
               h.warn_residual_, h.warn_overlap_, h.warn_since_correction_, h.hold_);
@@ -605,8 +606,9 @@ void VineSLAMLocalization::saveLastPose()
   {
     return;
   }
-  // Only a pose the status trusts: an unverified or wrong one would start the next run in the wrong place
-  if (!health_ || health_->level() != vineslam_core::HealthLevel::OK)
+  // Only a pose the status trusts (last_pose_only_ok): an unverified or wrong one would start the next run in the wrong place.
+  // Without it the pose is saved in any status, so a move while not OK is never lost
+  if (last_pose_only_ok_ && (!health_ || health_->level() != vineslam_core::HealthLevel::OK))
   {
     return;
   }
