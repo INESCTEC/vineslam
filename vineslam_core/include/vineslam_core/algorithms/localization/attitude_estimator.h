@@ -50,6 +50,9 @@ struct AttitudeEstimatorConfig
  *   acceleration). The reference norm is learned online while the robot is not rotating,
  *   so accelerometer scale errors do not disable the correction.
  *
+ * A sample whose timestamp is not after the previous one (repeated or out of order, as some IMU
+ * drivers produce) is ignored; a gap longer than max_dt_ re-initialises from the accelerometer.
+ *
  * Inputs must already be expressed in the body (base_link) frame. Known kinematic
  * accelerations (e.g. centripetal v*w from odometry) can be passed to be removed from the
  * specific force before the correction. Yaw is not observable and is not estimated.
