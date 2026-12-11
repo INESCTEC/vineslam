@@ -9,6 +9,10 @@ omitted.
 
 ## [Unreleased]
 
+## [3.0.0] - 2026-12-11
+
+First open-source release of VineSLAM v3, tested on a robot in permanent localization.
+
 ### Added
 - On-robot monitor `vineslam_monitor_node` (optional, `monitor:=true` in `localization.launch.py` and the bag launches, `config/monitor.yaml`): records every second, in gzip JSON-lines files of 5 min kept up to 500 MB, the CPU / RAM / temperature / throttling of the machine, CPU and RSS of each VineSLAM process, IMU / odometry rates and the LiDAR rate (scans processed; per window also the scans skipped or incomplete), processing and scan-to-map times, pose age and the localization health (status, residual, overlap, sigmas, time since a correction), plus events (status and state changes, WARN / ERROR logs deduplicated per window, processes restarted, sensors stopped) and a summary per window. Reads no point cloud. Unit tests for the `/proc` parsing, quantiles, file windows and the size limit. Test robot replay of 2026-11-06 (September UM7 mounting): the ERROR episodes and capped corrections are all in the files; 2.5 % of one laptop core (with the LiDAR still counted), ~60 kB per window.
 - IMU tilt bias detection in the monitor (`tilt_bias.*`): in localization a wrong IMU mounting makes the scan-to-map correct roll / pitch by about the same amount at every scan; the median correction over 60 s above 2 deg gives an `imu_tilt_bias` event and a WARN (cleared below 1 deg). Test robot replay of 2026-11-06: September mounting (the robot's problem that day) -7.9 / -6.4 deg, detected after ~15 s of motion; mounting measured on the robot -0.2 / -0.4 deg at most, no detection. No change in the localization.
