@@ -90,9 +90,9 @@ Below is a list of versions released for this project. Each version has a link t
 
 | Version                        | Release Date | Description                                                                                                                                                                                                                     |
 |--------------------------------|--------------|-------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------|
-| [v1.0.0](https://gitlab.inesctec.pt/agrob/prototypes/vineslam/-/tags) | 2024-11-11   | &bull; Fully compatible with ROS2 foxy <br> &bull; Sensors supported: IMU, GNSS, 3D LiDAR, 2D Odometry <br> &bull; Validation in ROSBAG2 datasets: fully tested and validated in indoor/outdoor environments <br> &bull; Deployment on robots in real time: fully tested and validated in indoor environments |
-| [v2.0.0](https://gitlab.inesctec.pt/agrob/prototypes/vineslam/-/tags) | 2025-11-11   | &bull; Compatible with ROS2 Humble <br> &bull; Modular Architecture: separated ROS2 nodes for feature extractor and SLAM; <br> &bull; Enhanced Particle Filter: less features, same performance - faster PF <br> &bull; LiDAR-only estimation of Roll, Pitch, and Z with ground plane |
-| [v3.0.0-rc.1](https://gitlab.inesctec.pt/agrob/prototypes/vineslam/-/tags) | 2026-11-03   | &bull; Release candidate: validated on recorded datasets, not yet on a robot (`v3.0.0` after the robot integration) <br> &bull; Scan-to-map optimisation in SLAM and localization <br> &bull; Keyframes per topological node with constant memory; pose graph with loop closures (GTSAM) <br> &bull; GNSS: map → ENU alignment in the pose graph, maps exported in ENU <br> &bull; Localization status for the navigation (OK / WARN / ERROR, pose covariance) <br> &bull; Closed parameter set: `slam.yaml` / `localization.yaml`; deterministic golden replay and benchmark scripts |
+| [v1.0.0](https://github.com/INESCTEC/vineslam/tags) | 2024-11-11   | &bull; Fully compatible with ROS2 foxy <br> &bull; Sensors supported: IMU, GNSS, 3D LiDAR, 2D Odometry <br> &bull; Validation in ROSBAG2 datasets: fully tested and validated in indoor/outdoor environments <br> &bull; Deployment on robots in real time: fully tested and validated in indoor environments |
+| [v2.0.0](https://github.com/INESCTEC/vineslam/tags) | 2025-11-11   | &bull; Compatible with ROS2 Humble <br> &bull; Modular Architecture: separated ROS2 nodes for feature extractor and SLAM; <br> &bull; Enhanced Particle Filter: less features, same performance - faster PF <br> &bull; LiDAR-only estimation of Roll, Pitch, and Z with ground plane |
+| [v3.0.0-rc.1](https://github.com/INESCTEC/vineslam/tags) | 2026-11-03   | &bull; Release candidate: validated on recorded datasets, not yet on a robot (`v3.0.0` after the robot integration) <br> &bull; Scan-to-map optimisation in SLAM and localization <br> &bull; Keyframes per topological node with constant memory; pose graph with loop closures (GTSAM) <br> &bull; GNSS: map → ENU alignment in the pose graph, maps exported in ENU <br> &bull; Localization status for the navigation (OK / WARN / ERROR, pose covariance) <br> &bull; Closed parameter set: `slam.yaml` / `localization.yaml`; deterministic golden replay and benchmark scripts |
 
 
 ---
@@ -174,7 +174,7 @@ Follow these steps to set up the project in your local environment.
 1. **Clone the repository**:
     ```bash
     cd <path_to_ros2_ws>/src
-    git clone https://gitlab.inesctec.pt/agrob/prototypes/vineslam -b master
+    git clone https://github.com/INESCTEC/vineslam -b master
     ```
 2. **Install the dependencies** (see [Dependencies](#dependencies); GTSAM only for the SLAM pose graph and loop closures).
 3. **Compile VineSLAM**:
@@ -231,31 +231,13 @@ sensors and LiDAR settings as the map was built with, plus the initial pose,
 map folder; 1 and 2 fall back to the marker if the file is missing); remappings and map folder in
 [`vineslam_ros/launch/localization.launch.py`](./vineslam_ros/launch/localization.launch.py).
 
-### Running on recorded bags
-`vineslam_ros/launch/rosbags/` has one launch file per dataset used to develop and validate VineSLAM.
-Each one layers its own parameters (`vineslam_ros/config/rosbags/<bag>.yaml`) on top of `slam.yaml`,
-remaps the bag's topics, publishes the static transforms the bag lacks, plays the bag with `--clock`
-and opens RViz:
-```bash
-ros2 launch vineslam_ros the dataset set-up        # greenhouse, VLP-16 + IMU, no GNSS
-ros2 launch vineslam_ros the vineyard dataset A set-up   # vineyard, VLP-16 + IMU + GNSS
-ros2 launch vineslam_ros the vineyard dataset B set-up         # vineyard, Robosense 32, no IMU, RTK GNSS
-ros2 launch vineslam_ros the dataset set-up          # indoor/outdoor, Robosense 32, no IMU, no GNSS
-```
-Common arguments: `bag:=<path>`, `rate:=2.0`, `map_folder:=<folder>`, `rviz:=false`,
-`play:=false` (play the bag yourself), `experiment:=<a.yaml>,...` (overrides from
-[`config/rosbags/experiments/`](./vineslam_ros/config/rosbags/experiments/README.md)) and
-`localize_in:=<map folder>` (localization only in a map built before, from the pose in its
-`vineslam_fixed_pose.txt`, instead of SLAM). They are also good
-examples of the parameters, topics and transforms a new robot needs.
-
 ### Standalone nodes
 ```bash
 ros2 run vineslam_ros vineslam_feature_extractor_node
 ros2 run vineslam_ros vineslam_localization_node
 
 # Standalone LiDAR (ICP) odometry - independent of the localization node
-ros2 launch vineslam_ros run_lidar_odometry.launch.py
+ros2 run vineslam_ros vineslam_lidar_odometry_node
 ```
 
 VineSLAM provides three nodes total — see [`docs/interfaces.md`](./docs/interfaces.md) for the full topic/parameter reference of each:
@@ -329,13 +311,12 @@ See the displays listed under [Usage](#usage) — a spread-out or bimodal `/vine
 ## Project Structure
 | Folder/File       | Description                                                                                                                           |
 |-------------------|---------------------------------------------------------------------------------------------------------------------------------------|
-| `/docs`           | ROS2 interfaces (`interfaces.md`), `CHANGELOG.md`, the v3 architecture proposal (`architecture/`), the dataset benchmarks (`benchmark/`) and the images of this README |
-| `/public`         | Contains the auto-generated Doxygen documentation (published to GitLab Pages)                                                         |
+| `/docs`           | ROS2 interfaces (`interfaces.md`), `CHANGELOG.md` and the images of this README |
 | `/vineslam`       | Implements a ROS2 metapackage for vineslam                                                                                          |
 | `/vineslam_core`  | Core VineSLAM algorithms and mathematical implementations (pure C++, no ROS dependencies)                                             |
 | `/vineslam_ros`   | Implements all the VineSLAM ROS2 interfaces (publishers, subscribers, services)                                                       |
-| `/vineslam_ros/launch`, `/vineslam_ros/config` | `slam` and `localization` launch files and parameter files for your robot; `rosbags/` holds the set-ups of the validation datasets |
-| `/scripts`        | Documentation extraction and benchmark scripts (`scripts/benchmark/`: runs on the datasets, evaluation, deterministic golden replay) |
+| `/vineslam_ros/launch`, `/vineslam_ros/config` | `slam` and `localization` launch files and parameter files for your robot |
+| `/scripts`        | `monitor/monitor_report.py`: summary of the files written by the on-robot monitor |
 | `Doxyfile`        | Configuration file for generating code documentation with Doxygen                                                                     |
 
 ---

@@ -43,7 +43,7 @@ Processes raw LiDAR point clouds and extracts geometric features.
 | Parameter | Type | Default | Description |
 |-----------|------|---------|-------------|
 | `lidar_type` | string | `"Velodyne"` | LiDAR sensor type. Supported (`"Velodyne`, `"Robosense"`, `"Ouster"`) |
-| `random_seed` | int | `0` | Seed of the RANSAC plane fits (`std::srand`); `0` leaves the generator unseeded, as before. Set it (with the localization's) for reproducible replays (`scripts/benchmark/golden_replay.sh`) |
+| `random_seed` | int | `0` | Seed of the RANSAC plane fits (`std::srand`); `0` leaves the generator unseeded, as before. Set it (with the localization's) for reproducible replays |
 | `world_frame_id` | string | `"map"` | World/map frame ID |
 | `base_frame_id` | string | `"base_link"` | Robot base frame ID |
 | `lidar_frame_id` | string | `"lidar"` | LiDAR sensor frame ID |
@@ -309,7 +309,6 @@ Algorithm constants that were parameters before the v3 cleanup (correspondence f
 |---|---|---|
 | SLAM (build a map) | `vineslam_ros/launch/slam.launch.py` | `vineslam_ros/config/slam.yaml` |
 | Localization only (in a map built before) | `vineslam_ros/launch/localization.launch.py` | `vineslam_ros/config/localization.yaml` |
-| Validation datasets | `vineslam_ros/launch/rosbags/<bag>.launch.py` | `config/slam.yaml` + `vineslam_ros/config/rosbags/<bag>.yaml` (+ `config/rosbags/experiments/`) |
 
 The parameter files list the parameters normally adjusted for a robot, with comments; the tables
 above describe them all. The sensor topic remappings and the map folder (written by SLAM, loaded
@@ -323,11 +322,8 @@ ros2 launch vineslam_ros slam.launch.py
 # Localization only, in that map
 ros2 launch vineslam_ros localization.launch.py
 
-# A validation dataset (plays the bag, opens RViz)
-ros2 launch vineslam_ros the dataset set-up
-
 # Standalone LiDAR odometry (ICP-based, independent of localization)
-ros2 launch vineslam_ros run_lidar_odometry.launch.py
+ros2 run vineslam_ros vineslam_lidar_odometry_node
 ```
 
 ### Visualizing in RViz2
