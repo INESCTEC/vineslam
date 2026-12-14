@@ -15,6 +15,14 @@ void AttitudeEstimator::update(double timestamp, const Eigen::Vector3d& raw_gyro
   const Eigen::Vector3d gravity = accel - kinematic_accel;
   const double dt = timestamp - last_timestamp_;
 
+  // A sample not after the previous one (repeated or out-of-order stamp) is ignored: the next
+  // sample spans the whole interval, so no rotation is lost. Re-initialising from its
+  // accelerometer instead would set the attitude to one raw, vibrating sample.
+  if (initialized_ && dt <= 0.0)
+  {
+    return;
+  }
+
   // Gyro bias: a stationary robot must read zero rate. Running mean over the first samples,
   // then exponential forgetting to follow slow (thermal) bias changes
   if (config_.estimate_gyro_bias_ && stationary && raw_gyro.norm() < config_.max_rate_for_gyro_bias_)
@@ -29,7 +37,7 @@ void AttitudeEstimator::update(double timestamp, const Eigen::Vector3d& raw_gyro
   }
   const Eigen::Vector3d gyro = config_.estimate_gyro_bias_ ? Eigen::Vector3d(raw_gyro - gyro_bias_) : raw_gyro;
 
-  if (!initialized_ || dt <= 0.0 || dt > config_.max_dt_)
+  if (!initialized_ || dt > config_.max_dt_)
   {
     initialize(timestamp, gravity);
     return;

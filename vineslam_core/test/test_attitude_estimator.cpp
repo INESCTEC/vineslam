@@ -136,6 +136,46 @@ double steadyStatePitchError(bool estimate_bias)
   return est.pitch();
 }
 
+TEST(AttitudeEstimator, IgnoresRepeatedTimestamps)
+{
+  // Some IMU drivers repeat the stamp of a sample (CitrusFarm MicroStrain: 17 % of the samples). A
+  // repeated-stamp sample carrying a vibration peak of the accelerometer must not reset the attitude
+  AttitudeEstimator est;
+  double t = 0.0;
+  est.update(t, Eigen::Vector3d::Zero(), staticAccel(0.0, 0.0));
+  for (int i = 1; i <= 600; ++i)
+  {
+    if (i % 6 == 0)
+    {
+      // same stamp as the previous sample, accelerometer tilted ~20 deg by the vibration
+      est.update(t, Eigen::Vector3d::Zero(), Eigen::Vector3d(-3.7, 3.7, 9.0));
+    }
+    else
+    {
+      t += 0.005;
+      est.update(t, Eigen::Vector3d::Zero(), staticAccel(0.0, 0.0));
+    }
+    ASSERT_NEAR(est.roll(), 0.0, 1.0 * M_PI / 180.0) << "sample " << i;
+    ASSERT_NEAR(est.pitch(), 0.0, 1.0 * M_PI / 180.0) << "sample " << i;
+  }
+}
+
+TEST(AttitudeEstimator, RepeatedTimestampsLoseNoRotation)
+{
+  // The sample after a repeated stamp spans the whole interval: no rotation is lost
+  AttitudeEstimator est;
+  est.update(0.0, Eigen::Vector3d::Zero(), staticAccel(0.0, 0.0));
+  const double rate = 0.2;  // rad/s about x, accelerometer blocked (gyro only)
+  double t = 0.0;
+  for (int i = 0; i < 20; ++i)
+  {
+    t += kDt;
+    est.update(t, Eigen::Vector3d(rate, 0.0, 0.0), Eigen::Vector3d(0.0, 0.0, 2.0 * kG));
+    est.update(t, Eigen::Vector3d(rate, 0.0, 0.0), Eigen::Vector3d(0.0, 0.0, 2.0 * kG));  // repeated stamp
+  }
+  EXPECT_NEAR(est.roll(), rate * 20 * kDt, kTolRad);
+}
+
 TEST(AttitudeEstimator, GyroBiasCausesSteadyStateTiltError)
 {
   // Documents the v3 step 3c issue: bias * time_constant = 0.0056 * 1.5 s = 0.48 deg
