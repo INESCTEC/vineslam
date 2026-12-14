@@ -9,6 +9,8 @@ omitted.
 
 ## [Unreleased]
 
+## [3.0.1] - 2026-12-14
+
 ### Added
 - `benchmarks/`: download, conversion to ROS 2, run and evaluation of VineSLAM on public datasets (ATE after a yaw + translation alignment, drift over 10 / 50 m, time per scan), one folder per run with its parameters, git commit, logs, map and evaluation; `figures.py` draws the map of a run. First dataset: CitrusFarm (sequence 06: ATE 0.40 m over 357 m, GNSS not used).
 
