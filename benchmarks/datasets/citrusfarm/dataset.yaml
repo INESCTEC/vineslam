@@ -1,0 +1,56 @@
+# CitrusFarm (UC Riverside, 2023): citrus tree farms, Clearpath Jackal.
+#   https://ucr-robotics.github.io/Citrus-Farm-Dataset/
+#   H. Teng, Y. Wang, X. Song, K. Karydis, "Multimodal Dataset for Localization, Mapping and Crop
+#   Monitoring in Citrus Tree Farms", ISVC 2023. License CC BY-SA 4.0.
+#
+# Only the bags VineSLAM uses are downloaded: base_* (LiDAR, IMU, RTK) and odom_* (wheels), plus
+# the ground truth (post-processed RTK positions, gt.csv). The camera bags (~95 % of the 1.3 TB)
+# are skipped.
+
+name: citrusfarm
+
+download:
+  base_url: https://ucr-robotics.s3.us-west-2.amazonaws.com/citrus-farm-dataset
+  # file names and md5 of every bag, published by the dataset authors
+  file_list: https://raw.githubusercontent.com/UCR-Robotics/Citrus-Farm-Dataset/main/dataset_file_list.yaml
+  bag_prefixes: [base_, odom_]
+  ground_truth: ground_truth/{sequence}/gt.csv
+
+sequences:
+  - 01_13B_Jackal
+  - 02_13B_Jackal
+  - 03_13B_Jackal
+  - 04_13D_Jackal
+  - 05_13D_Jackal
+  - 06_14B_Jackal
+  - 07_14B_Jackal
+
+# Topics kept in the converted ROS 2 bag (everything else is dropped), as VineSLAM input -> bag topic
+# (the launch file remaps them; gps/fix is kept in the bag but VineSLAM does not use it, see vineslam.yaml)
+topics:
+  lidar_points: /velodyne_points
+  imu/data: /microstrain/imu/data
+  odom: /jackal_velocity_controller/odom
+  gps/fix: /piksi/navsatfix_best_fix
+
+# Extrinsics published with the dataset (Calibration/results/, measured from CAD models)
+extrinsics:
+  # 05-baselink-lidar-result.txt: x y z qx qy qz qw
+  base_link_to_lidar: [0.0400, 0.0000, 0.3787, 0.0, 0.0, 0.0, 1.0]
+  # 04-lidar-gps-result.txt: position only (single receiver)
+  lidar_to_gps: [-0.220, 0.000, 0.153]
+
+# Static transforms published by the launch file (the bags have no /tf): static_transform_publisher arguments
+static_tfs:
+  # base_link_to_lidar above
+  - [--x, 0.0400, --y, 0.0, --z, 0.3787, --frame-id, base_link, --child-frame-id, velodyne]
+  # base_link -> IMU: base_link_to_lidar * lidar->camera (03-lidar-cam-result.txt) * camera->IMU
+  # (02-imu-cam-result.yaml, T_cam_imu): t (0.068, 0.009, 0.301), rpy (0.11, -0.33, -179.84) deg
+  - [--x, 0.068, --y, 0.009, --z, 0.301, --qx, 0.0029, --qy, 0.0010, --qz, 1.0, --qw, -0.0014, --frame-id, base_link, --child-frame-id, microstrain_link]
+
+ground_truth:
+  # gt.csv: timestamp,tx,ty,tz,qx,qy,qz,qw; local frame with origin at the first fix;
+  # orientation is not given (all zeros): position-only evaluation
+  format: csv_position
+  # point of the robot the ground truth refers to, in base_link (base_link_to_lidar + lidar_to_gps)
+  antenna_in_base_link: [-0.180, 0.000, 0.5317]

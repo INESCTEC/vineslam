@@ -1,0 +1,27 @@
+# VineSLAM parameters for CitrusFarm (Clearpath Jackal, VLP-16, MicroStrain IMU), layered on top of
+# vineslam_ros/config/slam.yaml by benchmarks/vineslam_bench.launch.py. Only what differs from it.
+#
+# What the converted bags have (checked on 06_14B_Jackal):
+#   /velodyne_points  frame velodyne, VLP-16 (16 rings, +-15 deg), 10 Hz, fields x y z intensity ring:
+#                     no per-point time -> deskew with times estimated from the azimuth
+#   /microstrain/imu/data  frame microstrain_link, 200 Hz; z up, x/y opposite to base_link (the
+#                     extrinsic of dataset.yaml: yaw ~180 deg), confirmed from the data
+#   /jackal_velocity_controller/odom  odom -> base_link, 50 Hz (skid steer: yaw rate ~5 % above the gyro)
+#   no /tf, /tf_static: the extrinsics are published by the launch file (dataset.yaml, static_tfs)
+#
+# The GNSS is NOT used: the ground truth is the post-processed RTK of the same receiver, so using it
+# would evaluate VineSLAM against its own input.
+
+vineslam_feature_extractor:
+  ros__parameters:
+    lidar_frame_id: "velodyne"
+    lidar_type: "Velodyne"
+    lidar.point_time_field: "azimuth"
+    lidar.rotation_direction: "cw"
+    lidar.scan_period: 0.1
+
+vineslam_localization:
+  ros__parameters:
+    imu_frame_id: "microstrain_link"
+    gps_frame_id: "base_link"      # unused (gnss.use_gnss: false)
+    gnss.use_gnss: false
