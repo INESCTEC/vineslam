@@ -1,255 +1,176 @@
 <div align="center">
   <p align="center">
-    <img src="./docs/INESCTEC_MAIN.png" alt="Logotipo Instituição A" width="200"/>
-    &nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp; <!-- Espaço entre as imagens -->
-    <img src="./docs/TRIBE_MAIN.png" alt="Logotipo Instituição B" width="200"/>
+    <img src="./docs/INESCTEC_MAIN.png" alt="INESC TEC" width="200"/>
+    &nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;
+    <img src="./docs/TRIBE_MAIN.png" alt="TRIBE" width="200"/>
   </p>
-</div>
 
 # VineSLAM
 
-**A modular multi-sensor SLAM system for robust localization and mapping in agricultural environments.**
+**LiDAR localization and mapping for agricultural robots: vineyards, orchards and other row crops.**
 
-## Overview
+[![ROS 2 Humble](https://img.shields.io/badge/ROS%202-Humble-22314E?logo=ros)](https://docs.ros.org/en/humble/)
+[![C++17](https://img.shields.io/badge/C%2B%2B-17-00599C?logo=cplusplus)](#installation)
+[![License: GPL v3](https://img.shields.io/badge/License-GPLv3-blue.svg)](LICENSE)
+[![Version](https://img.shields.io/github/v/tag/INESCTEC/vineslam?label=version)](https://github.com/INESCTEC/vineslam/tags)
 
-**VineSLAM** is a LiDAR-based localization and mapping system (particle filter plus scan-to-map optimisation) specifically designed for challenging outdoor agricultural environments such as vineyard corridors, orchards, and field robotics applications. Built on ROS2 Humble, VineSLAM combines advanced LiDAR feature extraction with multi-sensor fusion to deliver robust 6-DOF pose estimation in perceptually challenging scenarios.
+<img src="./docs/images/citrusfarm_06_map.png" width="720" alt="VineSLAM map of a citrus orchard (CitrusFarm dataset, sequence 06), coloured by height, with the robot trajectory in red"/>
 
-#### Key Features
-
-##### Modular Architecture
-- **Sensor-agnostic core** (`vineslam_core`): Pure C++ mathematical algorithms independent of ROS2
-- **ROS2 interface layer** (`vineslam_ros`): Clean separation between algorithms and middleware
-- **Plug-and-play components**: Feature extraction, and localization as independent nodes
-
-##### Multi-Sensor Fusion
-- **LiDAR**: 3D point cloud processing with corner and planar feature extraction
-- **IMU**: Gyroscope integration for improved motion modeling
-- **GPS/GNSS**: Global positioning with ENU coordinate conversion
-- **Wheel Odometry**: Continuous dead-reckoning integration
-
-##### Advanced Localization
-- **Particle Filter**: Robust Monte Carlo localization with configurable resampling strategies
-- **Scan-to-Map Optimisation** (v3): every LiDAR scan is registered (6-DoF Gauss-Newton) against the map around the robot and corrects the particles, in SLAM and in localization; holds the heading along rows (vineyard dataset A: −28° → 0° at 250 m)
-- **Keyframes, Pose Graph and Loop Closures** (v3, GTSAM optional): keyframe scans kept per topological node, loops closed by ICP with a plausibility check against neighbouring rows, and the map rebuilt at the final poses on export
-- **GNSS Alignment** (v3): the pose graph estimates the map → ENU transform from the fixes (and the dual-antenna heading, if any); maps are exported in ENU
-- **Localization Status** (v3): OK / WARN / ERROR for the navigation (`/vineslam/localization/status`, `current_state`) from the fit of the scan to the map, with a pose covariance from the registration
-- **Topological Mapping**: Memory-efficient large-scale mapping for long-term operation
-- **Feature-based Matching**: Efficient topological map queries for robust likelihood computation
-- **Adaptive Updates**: Motion-triggered filter updates with configurable thresholds
-
-##### Agricultural Environment Optimization
-- **Perceptual Aliasing Handling**: Robust to repetitive vineyard corridor structures
-- **Sparse Feature Management**: Efficient operation in feature-poor environments
-- **Ground Plane Detection**: Specialized terrain-aware processing
-
-#### Operation Modes
-
-VineSLAM supports two primary modes:
-
-1. **SLAM Mode**: Simultaneous localization and multi-layer map building for exploration and mapping tasks
-2. **Localization Mode**: Real-time localization using pre-built maps for production deployment
-
-#### Technical Highlights
-
-- **REP-103 Compliant**: Standard ROS2 coordinate frame conventions
-- **Real-time Performance**: Optimized C++17 implementation with efficient data structures
-- **Comprehensive Diagnostics**: Built-in health monitoring, statistics publishing, and visualization tools
-
-### Platform Support
-
-- **ROS2 Humble** (primary support)
-- Linux-based robotic platforms
-- Compatible with standard agricultural robot hardware
-
----
-
-VineSLAM v3 adds scan-to-map optimisation, keyframes, a pose graph with loop closures and GNSS alignment, and a localization mode that reports how much the navigation can trust it, on top of the modular v2.0.0 architecture. Upgrading from v2: see [Migrating from v2](#migrating-from-v2).
-
-<div align="center">
-<img align="center" width="600" height="400" src="./docs/vineslam_aosta_seq_robosense_speed.gif" alt=""> 
+<sub>Map built by VineSLAM on the public <a href="https://ucr-robotics.github.io/Citrus-Farm-Dataset/">CitrusFarm</a> dataset (sequence 06), coloured by height, with the robot's trajectory in red.</sub>
 </div>
 
 ---
 
-## Table of Contents
-- [Version History](#version-history)
+## Why VineSLAM
+
+Agricultural fields are hard for SLAM: long rows that look the same, canopy that moves with the wind
+and changes with the season, uneven terrain, and no buildings or walls to lock onto. VineSLAM is built
+for them:
+
+- **Built for rows.** Feature extraction and maps tuned to row crops, where trunks, posts and canopy are
+  the main structure, and scan-to-map registration that holds the heading along long, repetitive rows.
+- **Two modes.** *SLAM* builds a map (keyframes, pose graph, loop closures); *localization* runs the
+  robot in that map for daily operation, with a constant memory footprint.
+- **Multi-sensor.** 3D LiDAR (Velodyne, Robosense, Ouster), wheel odometry, IMU and GNSS (optional:
+  map aligned to ENU coordinates).
+- **Tells the navigation when to trust it.** A localization status (OK / WARN / ERROR) and a pose
+  covariance from how well the scan fits the map.
+- **Runs on robot computers.** A few milliseconds per scan on average on a laptop CPU
+  ([benchmarks](#benchmarks)); no GPU needed.
+- **ROS 2 native, with a ROS-free core.** The algorithms (`vineslam_core`) are plain C++ and unit
+  tested; `vineslam_ros` wraps them in ROS 2 nodes.
+
+## Benchmarks
+
+VineSLAM is evaluated on public datasets with the scripts in [`benchmarks/`](./benchmarks/README.md):
+anyone can download the data, run the same configuration and get the same numbers. GNSS is not given
+to VineSLAM in these runs (LiDAR, IMU and wheel odometry only), so the RTK ground truth is an
+independent reference.
+
+**CitrusFarm** ([Teng et al., 2023](https://arxiv.org/abs/2309.15332)): citrus orchard in California,
+Clearpath Jackal with a Velodyne VLP-16, MicroStrain IMU and wheel odometry; RTK ground truth.
+
+| Sequence | Length | ATE RMSE (3D) | ATE RMSE (horizontal) | Drift over 10 m | Drift over 50 m | Time per scan (mean) |
+|---|---|---|---|---|---|---|
+| 06 | 357 m | 0.40 m | 0.31 m | 1.2 % | 0.8 % | 3.5 ms |
+
+<sub>SLAM mode with default parameters (`slam.yaml`) plus the robot's frames and LiDAR settings
+([`benchmarks/datasets/citrusfarm/`](./benchmarks/datasets/citrusfarm)). ATE: position error at the
+GNSS antenna after a yaw + translation alignment, without scale. Drift: error of the displacement over
+every 10 m and 50 m of path. Time: laptop CPU (Intel Core i5-11300H). The ground truth has no
+orientation, so only positions are compared.</sub>
+
+<p align="center">
+  <img src="./docs/images/citrusfarm_06_trajectory.png" width="820" alt="CitrusFarm 06: VineSLAM trajectory against the RTK ground truth, and the position error over time"/>
+</p>
+
+More CitrusFarm sequences and other agricultural datasets will be added. To reproduce a result or
+evaluate a change:
+
+```bash
+benchmarks/download.py citrusfarm 06_14B_Jackal
+benchmarks/convert.py citrusfarm 06_14B_Jackal --delete-raw
+benchmarks/run.py citrusfarm 06_14B_Jackal
+```
+
+## Contents
+
+- [Installation](#installation)
+- [Quick start](#quick-start)
+- [Setting it up for your robot](#setting-it-up-for-your-robot)
+- [Interpreting the output](#interpreting-the-output)
 - [Migrating from v2](#migrating-from-v2)
-- [Dependencies](#dependencies)
-- [Installation Instructions](#installation-instructions)
-- [Usage](#usage)
-- [Interpreting Results](#interpreting-results)
-- [Project Structure](#project-structure)
-- [Contributors](#contributors)
-- [Acknowledgments](#acknowledgments)
-- [License](#license)
+- [Project structure](#project-structure)
+- [Version history](#version-history)
+- [Contributing](#contributing)
+- [Contributors](#contributors) · [Acknowledgments](#acknowledgments) · [License](#license)
 
 ---
 
-## Version History
-Below is a list of versions released for this project. Each version has a link to its release notes or relevant documentation.
+## Installation
 
-| Version                        | Release Date | Description                                                                                                                                                                                                                     |
-|--------------------------------|--------------|-------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------|
-| [v1.0.0](https://github.com/INESCTEC/vineslam/tags) | 2024-11-11   | &bull; Fully compatible with ROS2 foxy <br> &bull; Sensors supported: IMU, GNSS, 3D LiDAR, 2D Odometry <br> &bull; Validation in ROSBAG2 datasets: fully tested and validated in indoor/outdoor environments <br> &bull; Deployment on robots in real time: fully tested and validated in indoor environments |
-| [v2.0.0](https://github.com/INESCTEC/vineslam/tags) | 2025-11-11   | &bull; Compatible with ROS2 Humble <br> &bull; Modular Architecture: separated ROS2 nodes for feature extractor and SLAM; <br> &bull; Enhanced Particle Filter: less features, same performance - faster PF <br> &bull; LiDAR-only estimation of Roll, Pitch, and Z with ground plane |
-| [v3.0.0-rc.1](https://github.com/INESCTEC/vineslam/tags) | 2026-11-03   | &bull; Release candidate: validated on recorded datasets, not yet on a robot (`v3.0.0` after the robot integration) <br> &bull; Scan-to-map optimisation in SLAM and localization <br> &bull; Keyframes per topological node with constant memory; pose graph with loop closures (GTSAM) <br> &bull; GNSS: map → ENU alignment in the pose graph, maps exported in ENU <br> &bull; Localization status for the navigation (OK / WARN / ERROR, pose covariance) <br> &bull; Closed parameter set: `slam.yaml` / `localization.yaml`; deterministic golden replay and benchmark scripts |
-| [v3.0.0](https://github.com/INESCTEC/vineslam/releases/tag/v3.0.0) | 2026-12-11   | &bull; First open-source release of v3; validated on a robot in permanent localization <br> &bull; On-robot monitor (CPU / RAM, sensor rates, localization health, IMU tilt bias) <br> &bull; Everything in v3.0.0-rc.1 below |
+VineSLAM targets **ROS 2 Humble** on Ubuntu 22.04.
 
-
----
-
-## Migrating from v2
-Full detail in [`docs/CHANGELOG.md`](./docs/CHANGELOG.md) (3.0.0); interfaces in [`docs/interfaces.md`](./docs/interfaces.md).
-
-- **Maps must be rebuilt with v3 SLAM.** The localization optimises against the keyframe maps the v3 SLAM exports (`nodes/keyframe_map_<n>.bin`, `keyframes.txt`); a v2 map still loads, but with a warning and without the scan-to-map optimisation.
-- **Launch and parameter files**: `launch/slam.launch.py` + `config/slam.yaml` (build a map) and `launch/localization.launch.py` + `config/localization.yaml` (localize in it). Many v2 parameters are gone or are now constants: the node logs a warning for each one still given, and ignores it.
-- **`current_state`** keeps its values, but `VINESLAM_ERROR` now follows the localization status (the scan no longer fits the map, no map correction while moving, no LiDAR or odometry) instead of the particle spread, which stayed at millimetres even when lost. Details in [`/vineslam/localization/status`](#is-localization-healthy).
-- **Topics**: new `/vineslam/localization/status` (`diagnostic_msgs/DiagnosticStatus`); `/vineslam/localization/pose` now carries a covariance from the registration; `/vineslam/path` and `/vineslam/scan_to_map/map_released` removed; `/vineslam/features/less_flat_lego` renamed `/vineslam/features/less_flat_ground`. The RViz and debugging outputs are only built when subscribed.
-- **Map folder in localization** is only read, except `vineslam_last_pose.txt` (saved every `localization.last_pose_period` while the status is OK).
-
----
-
-## Dependencies
-
-### System Libraries
-- **Eigen3**: Linear algebra operations
-- **Boost**: System utilities and filesystem operations
-- **OpenCV**: Computer vision algorithms
-- **PCL**: Point cloud processing and spatial queries
-
-### ROS2 Packages
-- **ROS2 Humble**: Base distribution with `rclcpp`, `sensor_msgs`, `geometry_msgs`, `nav_msgs`, `visualization_msgs`, `tf2`, `tf2_ros`, `tf2_geometry_msgs`, `rosbag2_cpp`
-
-### Optional: GTSAM (SLAM pose graph and loop closures)
-- **GTSAM** (iSAM2) builds the keyframe pose graph and the loop closures of the SLAM mode
-  (`mapping.pose_graph.enabled`, `loop.enabled`). Tested with GTSAM 4.3.0 built from source
-  (installed in `/usr/local`, with TBB).
-- Without GTSAM VineSLAM still builds (CMake prints `vineslam_backend: GTSAM not found`): the
-  localization-only mode is unaffected, and SLAM runs without pose graph or loop closures (set
-  `mapping.pose_graph.enabled: false`). Robots that only localize can build without it
-  (`-DVINESLAM_WITH_GTSAM=OFF`).
-
-### Installation
-```bash
-# System dependencies
-sudo apt-get update && sudo apt-get install -y \
-  libopencv-dev \
-  libboost-dev \
-  libeigen3-dev \
-  libpcl-dev \
-  ros-humble-desktop
-
-# Additional ROS2 packages
-sudo apt-get install -y \
-  ros-humble-tf2-ros \
-  ros-humble-tf2-geometry-msgs \
-  ros-humble-rosbag2-cpp
-
-# Or, from the workspace root, let rosdep install what the package.xml files declare
-rosdep install --from-paths src --ignore-src -r -y
-```
-
-GTSAM (optional, for SLAM; see above), built from source:
-```bash
-sudo apt-get install -y libtbb-dev cmake build-essential
-git clone https://github.com/borglab/gtsam.git && cd gtsam
-mkdir build && cd build
-cmake .. -DCMAKE_BUILD_TYPE=Release \
-  -DGTSAM_BUILD_TESTS=OFF -DGTSAM_BUILD_EXAMPLES_ALWAYS=OFF \
-  -DGTSAM_BUILD_WITH_MARCH_NATIVE=OFF
-make -j$(nproc) && sudo make install && sudo ldconfig
-```
-
-### Supported Sensors
-- **LiDAR**: 3D point cloud sensors (e.g., RSLidar)
-- **IMU**: UM7 or compatible units
-- **GPS/GNSS**: Standard NavSatFix receivers
-- **Wheel Encoders**: Standard odometry messages
-
----
-
-## Installation Instructions
-
-Follow these steps to set up the project in your local environment.
-
-1. **Clone the repository**:
+1. **Dependencies** (Eigen, Boost, OpenCV, PCL and the ROS 2 packages in the `package.xml` files):
     ```bash
-    cd <path_to_ros2_ws>/src
-    git clone https://github.com/INESCTEC/vineslam -b master
+    sudo apt-get update && sudo apt-get install -y \
+      ros-humble-desktop libopencv-dev libboost-dev libeigen3-dev libpcl-dev \
+      ros-humble-tf2-ros ros-humble-tf2-geometry-msgs ros-humble-rosbag2-cpp
+    # or, from the workspace root: rosdep install --from-paths src --ignore-src -r -y
     ```
-2. **Install the dependencies** (see [Dependencies](#dependencies); GTSAM only for the SLAM pose graph and loop closures).
-3. **Compile VineSLAM**:
+2. **GTSAM** (optional, for the SLAM pose graph and loop closures; tested with GTSAM 4.3.0):
     ```bash
-    cd <path_to_ros2_ws>
+    sudo apt-get install -y libtbb-dev cmake build-essential
+    git clone https://github.com/borglab/gtsam.git && cd gtsam && mkdir build && cd build
+    cmake .. -DCMAKE_BUILD_TYPE=Release \
+      -DGTSAM_BUILD_TESTS=OFF -DGTSAM_BUILD_EXAMPLES_ALWAYS=OFF -DGTSAM_BUILD_WITH_MARCH_NATIVE=OFF
+    make -j$(nproc) && sudo make install && sudo ldconfig
+    ```
+   Without GTSAM VineSLAM still builds (CMake prints `vineslam_backend: GTSAM not found`): localization
+   is unaffected, and SLAM runs without pose graph or loop closures (set
+   `mapping.pose_graph.enabled: false`). Robots that only localize can build with
+   `-DVINESLAM_WITH_GTSAM=OFF`.
+3. **Clone and build**:
+    ```bash
+    cd <ros2_ws>/src
+    git clone https://github.com/INESCTEC/vineslam -b master
+    cd <ros2_ws>
     colcon build --cmake-args -DCMAKE_BUILD_TYPE=Release
     source install/setup.bash
     ```
-   The `vineslam_core` build output says whether GTSAM was found (`vineslam_backend: GTSAM <version> found`).
-   Optionally run the unit tests: `colcon test --packages-select vineslam_core && colcon test-result --verbose`.
-   
+   Unit tests: `colcon test --packages-select vineslam_core && colcon test-result --verbose`.
 
----
+## Quick start
 
-## Usage
-
-Before running VineSLAM, review the [Interfaces](./docs/interfaces.md) documentation for:
-- Published/subscribed topics
-- Transform frames (tf)
-- Available parameters and their meanings
-
-Configure your setup by:
-1. **Remapping topics** to match your sensor topics
-2. **Tuning parameters** for your robot and environment
-3. **Setting map datum** for GPS integration (if used)
-
-### SLAM: build a map
 ```bash
+# Build a map (written to the map folder when you stop the launch with Ctrl-C)
 ros2 launch vineslam_ros slam.launch.py
-```
-Before the first run, adapt to your robot:
-- **Parameters**: [`vineslam_ros/config/slam.yaml`](./vineslam_ros/config/slam.yaml) holds every parameter
-  you normally adjust (frames, LiDAR type, robot box, motion model, IMU, GNSS datum, map size,
-  keyframes, scan-to-map, pose graph, loop closures), with comments.
-- **Topics and map folder**: the remappings (your LiDAR, IMU, odometry and GNSS topics) and the output
-  map folder (default `~/vineslam_maps/map/`) are at the top of
-  [`vineslam_ros/launch/slam.launch.py`](./vineslam_ros/launch/slam.launch.py).
-- **TF**: the LiDAR and IMU mounting are read from TF (`base_frame_id` -> `lidar_frame_id` / `imu_frame_id`).
 
-The map is written to the map folder when the launch is stopped (Ctrl-C; writing it can take up to a
-couple of minutes on large maps). `output_map/map_keyframes.ply` is the keyframe point cloud map (for
-viewing); `nodes/keyframe_map_<n>.bin` hold the same clouds per topological node, for the scan-to-map
-optimisation in localization, and `keyframes.txt` the final keyframe poses.
-RViz: `rviz2 -d $(ros2 pkg prefix vineslam_ros)/share/vineslam_ros/config/vineslam.rviz`.
-
-### Localization only: localize in a map built before
-```bash
+# Localize in that map
 ros2 launch vineslam_ros localization.launch.py
-```
-Parameters in [`vineslam_ros/config/localization.yaml`](./vineslam_ros/config/localization.yaml) (same frames,
-sensors and LiDAR settings as the map was built with, plus the initial pose,
-`localization.initialization_type`: 0 interactive marker in RViz, 1 last pose of the previous run
-(saved every `localization.last_pose_period` while the status is OK), 2 fixed pose from a file in the
-map folder; 1 and 2 fall back to the marker if the file is missing); remappings and map folder in
-[`vineslam_ros/launch/localization.launch.py`](./vineslam_ros/launch/localization.launch.py).
 
-### Standalone nodes
-```bash
-ros2 run vineslam_ros vineslam_feature_extractor_node
-ros2 run vineslam_ros vineslam_localization_node
-
-# Standalone LiDAR (ICP) odometry - independent of the localization node
-ros2 run vineslam_ros vineslam_lidar_odometry_node
+# RViz
+rviz2 -d $(ros2 pkg prefix vineslam_ros)/share/vineslam_ros/config/vineslam.rviz
 ```
 
-VineSLAM provides three nodes total — see [`docs/interfaces.md`](./docs/interfaces.md) for the full topic/parameter reference of each:
-- `vineslam_feature_extractor_node` — extracts corner/planar/ground features from raw LiDAR
-- `vineslam_localization_node` — particle filter localization + topological mapping
-- `vineslam_lidar_odometry_node` — ICP-based scan-to-scan LiDAR odometry (standalone)
+The fastest way to see VineSLAM run on real data is the [benchmark](#benchmarks) above: it downloads
+a public sequence and runs it with `--rviz`. Its
+[dataset folder](./benchmarks/datasets/citrusfarm) is also a complete example of what a new robot
+needs (topics, transforms, parameters).
 
+## Setting it up for your robot
+
+| What | Where |
+|---|---|
+| Parameters you normally adjust (frames, LiDAR type, robot box, motion model, IMU, GNSS datum, map size, keyframes, scan-to-map, pose graph, loop closures), with comments | [`vineslam_ros/config/slam.yaml`](./vineslam_ros/config/slam.yaml), [`localization.yaml`](./vineslam_ros/config/localization.yaml) |
+| Sensor topic remappings and the map folder (default `~/vineslam_maps/map/`) | top of [`slam.launch.py`](./vineslam_ros/launch/slam.launch.py), [`localization.launch.py`](./vineslam_ros/launch/localization.launch.py) |
+| LiDAR and IMU mounting | TF: `base_frame_id` → `lidar_frame_id` / `imu_frame_id` |
+| Every topic, frame and parameter | [`docs/interfaces.md`](./docs/interfaces.md) |
+
+Supported sensors:
+- **3D LiDAR**: Velodyne, Robosense, Ouster (`lidar_type`), `sensor_msgs/PointCloud2`.
+- **Wheel odometry**: `nav_msgs/Odometry`.
+- **IMU** (optional): `sensor_msgs/Imu`, for roll and pitch.
+- **GNSS** (optional): `sensor_msgs/NavSatFix`; aligns the map to ENU.
+
+**SLAM.** When the launch is stopped the map is written to the map folder (up to a couple of minutes on
+large maps): `output_map/map_keyframes.ply` is the point cloud map for viewing;
+`nodes/keyframe_map_<n>.bin` hold the same clouds per topological node, for the localization; and
+`keyframes.txt` has the final keyframe poses.
+
+**Localization.** Use the same frames, sensors and LiDAR settings the map was built with. The initial
+pose comes from `localization.initialization_type`: `0` an interactive marker in RViz, `1` the last pose
+of the previous run (saved every `localization.last_pose_period` while the status is OK), `2` a fixed
+pose from a file in the map folder; `1` and `2` fall back to the marker if the file is missing.
+
+**Nodes.** The launch files start two nodes; a third one is standalone:
+- `vineslam_feature_extractor_node`: corner, planar and ground features from the raw point cloud.
+- `vineslam_localization_node`: particle filter, scan-to-map optimisation, mapping and pose graph.
+- `vineslam_lidar_odometry_node`: scan-to-scan LiDAR odometry (ICP), independent of the others.
 
 ---
 
-## Interpreting Results
+## Interpreting the output
 
 ### Is localization healthy?
 `vineslam_localization_node` publishes `/vineslam/localization/current_state` (`std_msgs/String`) on every update, one of:
@@ -258,7 +179,7 @@ VineSLAM provides three nodes total — see [`docs/interfaces.md`](./docs/interf
 |-------|---------|
 | `VINESLAM_INITIALIZING` | Particle filter not yet initialized (waiting for the configured `localization.initialization_type`) |
 | `VINESLAM_OK` | Status OK or WARN (see below) |
-| `VINESLAM_ERROR` | Status ERROR, or no odometry for `status.stale_timeout` — treat the current pose estimate as unreliable |
+| `VINESLAM_ERROR` | Status ERROR, or no odometry for `status.stale_timeout`: treat the current pose estimate as unreliable |
 
 The level comes from `/vineslam/localization/status` (`diagnostic_msgs/DiagnosticStatus`, published at every update, with the reason in `message` and the values behind it in `values`):
 
@@ -268,7 +189,12 @@ The level comes from `/vineslam/localization/status` (`diagnostic_msgs/Diagnosti
 | WARN | residual above 0.12 m, little map around the robot (less than 20 % of the scan's surfaces matched, median over 5 s), no correction during 2 s of motion, not yet registered against the map |
 | OK | none of these |
 
-A level stays until its conditions have been clear for 5 s. The particle spread is not used: the scan-to-map corrections move the particles rigidly, so it stays at millimetres even when the robot is lost. On vineyard dataset A (afternoon run localized in the morning map, lost from 633 s in rows the map barely covers) ERROR from 632 s, WARN from 577 s as the map thinned out, no ERROR while the localization was good. The thresholds come from same-day data: revalidate them on other sites and seasons. The pose covariance (`/vineslam/localization/pose`) follows the same logic: the covariance of the last applied registration with floors (`status.min_sigma_*`), growing with the distance since that correction (`status.drift_*`), at least `status.error_sigma_*` while ERROR.
+A level stays until its conditions have been clear for 5 s. The particle spread is not used: the
+scan-to-map corrections move the particles rigidly, so it stays at millimetres even when the robot is
+lost. The thresholds were set on vineyard data: check them on your site and season. The pose covariance
+(`/vineslam/localization/pose`) follows the same logic: the covariance of the last applied registration
+with floors (`status.min_sigma_*`), growing with the distance since that correction (`status.drift_*`),
+at least `status.error_sigma_*` while ERROR.
 
 ### Statistics topics (JSON)
 All `*/stats` topics are `std_msgs/String` carrying a flat JSON object, published on every processing cycle unless noted:
@@ -288,7 +214,7 @@ Counts of features extracted from the current LiDAR scan. A sustained drop towar
 ```
 `status` is what drives `current_state` above; the full field list is in [`docs/interfaces.md`](./docs/interfaces.md).
 
-**`/vineslam/mapping/stats`** (localization node, only when `mapping.enable_mapping: true`, published every 5s):
+**`/vineslam/mapping/stats`** (localization node, only when `mapping.enable_mapping: true`, published every 5 s):
 ```json
 {"corners": {"processed": 500, "inserted": 80, "updated": 400, "rejected": 20},
  "planars": {"processed": 1200, "inserted": 150, "updated": 1040, "rejected": 10},
@@ -302,68 +228,96 @@ A high `rejected` or `failed` ratio suggests the topological/grid map parameters
  "success_rate": 0.987, "avg_rms_error": 0.021, "avg_processing_time_ms": 12.4,
  "current_corners": 118, "current_planars": 305}
 ```
-`avg_rms_error` is the ICP registration residual — a sudden jump usually means a bad frame-to-frame match (fast motion, feature-poor scan, or a wrong initial guess).
+`avg_rms_error` is the ICP registration residual: a sudden jump usually means a bad frame-to-frame match (fast motion, feature-poor scan, or a wrong initial guess).
 
 ### RViz2
-See the displays listed under [Usage](#usage) — a spread-out or bimodal `/vineslam/localization/particles` cloud is an unresolved initialization ambiguity (the optimiser then waits for a unimodal filter: no corrections, WARN then ERROR).
+A spread-out or bimodal `/vineslam/localization/particles` cloud is an unresolved initialization ambiguity (the optimiser then waits for a unimodal filter: no corrections, WARN then ERROR).
 
 ---
 
-## Project Structure
-| Folder/File       | Description                                                                                                                           |
-|-------------------|---------------------------------------------------------------------------------------------------------------------------------------|
-| `/docs`           | ROS2 interfaces (`interfaces.md`), `CHANGELOG.md` and the images of this README |
-| `/vineslam`       | Implements a ROS2 metapackage for vineslam                                                                                          |
-| `/vineslam_core`  | Core VineSLAM algorithms and mathematical implementations (pure C++, no ROS dependencies)                                             |
-| `/vineslam_ros`   | Implements all the VineSLAM ROS2 interfaces (publishers, subscribers, services)                                                       |
-| `/vineslam_ros/launch`, `/vineslam_ros/config` | `slam` and `localization` launch files and parameter files for your robot |
-| `/scripts`        | `monitor/monitor_report.py`: summary of the files written by the on-robot monitor |
-| `Doxyfile`        | Configuration file for generating code documentation with Doxygen                                                                     |
+## Migrating from v2
+Full detail in [`docs/CHANGELOG.md`](./docs/CHANGELOG.md) (3.0.0); interfaces in [`docs/interfaces.md`](./docs/interfaces.md).
+
+- **Maps must be rebuilt with v3 SLAM.** The localization optimises against the keyframe maps the v3 SLAM exports (`nodes/keyframe_map_<n>.bin`, `keyframes.txt`); a v2 map still loads, but with a warning and without the scan-to-map optimisation.
+- **Launch and parameter files**: `launch/slam.launch.py` + `config/slam.yaml` (build a map) and `launch/localization.launch.py` + `config/localization.yaml` (localize in it). Many v2 parameters are gone or are now constants: the node logs a warning for each one still given, and ignores it.
+- **`current_state`** keeps its values, but `VINESLAM_ERROR` now follows the localization status (the scan no longer fits the map, no map correction while moving, no LiDAR or odometry) instead of the particle spread, which stayed at millimetres even when lost. Details in [Is localization healthy?](#is-localization-healthy).
+- **Topics**: new `/vineslam/localization/status` (`diagnostic_msgs/DiagnosticStatus`); `/vineslam/localization/pose` now carries a covariance from the registration; `/vineslam/path` and `/vineslam/scan_to_map/map_released` removed; `/vineslam/features/less_flat_lego` renamed `/vineslam/features/less_flat_ground`. The RViz and debugging outputs are only built when subscribed.
+- **Map folder in localization** is only read, except `vineslam_last_pose.txt` (saved every `localization.last_pose_period` while the status is OK).
 
 ---
+
+## Project structure
+
+| Folder/File | Description |
+|---|---|
+| `vineslam_core/` | The algorithms: feature extraction, particle filter, scan-to-map optimisation, maps, pose graph (plain C++, no ROS), with unit tests |
+| `vineslam_ros/` | ROS 2 nodes, launch files (`launch/`) and parameter files (`config/`) |
+| `vineslam/` | ROS 2 metapackage |
+| `benchmarks/` | Download, run and evaluation of VineSLAM on public datasets ([README](./benchmarks/README.md)) |
+| `scripts/` | `monitor/monitor_report.py`: summary of the files written by the on-robot monitor |
+| `docs/` | ROS 2 interfaces (`interfaces.md`), `CHANGELOG.md` and the images of this README |
+| `Doxyfile` | Doxygen configuration for the code documentation |
+
+## Version history
+
+Full list of changes in [`docs/CHANGELOG.md`](./docs/CHANGELOG.md).
+
+| Version | Release date | Highlights |
+|---|---|---|
+| [v3.0.0](https://github.com/INESCTEC/vineslam/releases/tag/v3.0.0) | 2026-12-11 | &bull; First open-source release of v3; validated on a robot in permanent localization <br> &bull; Scan-to-map optimisation in SLAM and localization <br> &bull; Keyframes per topological node with constant memory; pose graph with loop closures (GTSAM) <br> &bull; GNSS: map → ENU alignment in the pose graph, maps exported in ENU <br> &bull; Localization status for the navigation (OK / WARN / ERROR, pose covariance) <br> &bull; On-robot monitor (CPU / RAM, sensor rates, localization health, IMU tilt bias) |
+| v2.0.0 | 2025-11-11 | &bull; ROS 2 Humble <br> &bull; Modular architecture: separate ROS 2 nodes for feature extraction and SLAM <br> &bull; Faster particle filter with fewer features <br> &bull; LiDAR-only estimation of roll, pitch and z from the ground plane |
+| v1.0.0 | 2024-11-11 | &bull; ROS 2 Foxy <br> &bull; IMU, GNSS, 3D LiDAR and 2D odometry |
+
+## Contributing
+
+Issues and pull requests are welcome.
+
+- **Bugs**: open an issue with the VineSLAM version, your sensors and, if you can, a short bag or the
+  output of `/vineslam/localization/stats` and `/vineslam/localization/status`.
+- **Code**: follow [`.clang-format`](./.clang-format), add unit tests in `vineslam_core/test/` for
+  algorithm changes, and check that `colcon test` passes. Commit messages follow
+  [Conventional Commits](https://www.conventionalcommits.org/) (`fix(localization): ...`).
+- **Changes to localization or mapping**: run a [benchmark](#benchmarks) before and after, and include
+  both results in the pull request.
 
 ## Contributors
-We thank the following team members for their contributions to this project:
 
-| Name                    | Email                                                           |
-|-------------------------|-----------------------------------------------------------------|
-| **André Silva Aguiar**  | [andre.s.aguiar@inesctec.pt](mailto:andre.s.aguiar@inesctec.pt) |
-| Filipe Neves dos Santos | [fbsantos@inesctec.pt](mailto:fbsantos@inesctec.pt)             |
-
----
+| Name | Email |
+|---|---|
+| **André Silva Aguiar** | [andre.s.aguiar@inesctec.pt](mailto:andre.s.aguiar@inesctec.pt) |
+| Filipe Neves dos Santos | [fbsantos@inesctec.pt](mailto:fbsantos@inesctec.pt) |
 
 ## Acknowledgments
-This prototype was funded and developed under the following projects:
+This software was funded and developed under the following projects:
 
-- [SCORPION](https://scorpion-h2020.eu/) - SCORPION’s objective is to develop a safe and autonomous precision spraying tool integrated into a modular unmanned tractor (robotics platform) to increase spraying efficiency, while reducing human and animal exposure to pesticides, water usage and labour costs.
-- [ROMOVI](https://www.inesctec.pt/en/projects/romovi#about) - The RoMoVi project main objective is the development of robotic components and a modular and extensible mobile platform, which will allow in the future to provide commercial solutions for hillside vineyards capable of autonomously executing operations of monitoring and logistics.
-- [ROSIN](https://www.rosin-project.eu/) - ROS-Industrial aims to transfer value and the ease of application to industrial hardware, by developing new components, improving existing ones, but also by performing non-development work such as compiling usage and development guidelines or performing license audits.
+- [SCORPION](https://scorpion-h2020.eu/): a safe and autonomous precision spraying tool integrated into a modular unmanned tractor, to increase spraying efficiency while reducing human and animal exposure to pesticides, water usage and labour costs.
+- [ROMOVI](https://www.inesctec.pt/en/projects/romovi#about): robotic components and a modular mobile platform for hillside vineyards, able to autonomously execute monitoring and logistics operations.
+- [ROSIN](https://www.rosin-project.eu/): ROS-Industrial quality-assured robot software components.
 
 <div align="center">
     <p align="center">
-      <img src="https://scorpion-h2020.eu/wp-content/uploads/2023/03/logo-scorpion-simple.png" width="150" style="margin-right: 50px;"/>
-    &nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp; <!-- Espaço entre as imagens -->
-      <img src="http://rosin-project.eu/wp-content/uploads/rosin_ack_logo_wide.png" width="150" style="margin-right: 50px;"/>
-    &nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp; <!-- Espaço entre as imagens -->
-      <img src="https://www.advid.pt/uploads/PROJETOS/projetos-logos/L7-P1-ROMOVI-Logo_01.png" width="150" style="margin-right: 50px;"/>
+      <img src="https://scorpion-h2020.eu/wp-content/uploads/2023/03/logo-scorpion-simple.png" width="150"/>
+    &nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;
+      <img src="http://rosin-project.eu/wp-content/uploads/rosin_ack_logo_wide.png" width="150"/>
+    &nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;
+      <img src="https://www.advid.pt/uploads/PROJETOS/projetos-logos/L7-P1-ROMOVI-Logo_01.png" width="150"/>
     </p>
 </div>
 
 <div align="center">
     <p align="center">
-      <img src="https://repositorio.inesctec.pt/logos/compete.png" width="150" style="margin-right: 50px;"/>
-    &nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp; <!-- Espaço entre as imagens -->
-      <img src="https://repositorio.inesctec.pt/logos/norte2020/portugal2020.svg" width="150" style="margin-right: 50px;"/>
-    &nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp; <!-- Espaço entre as imagens -->
-      <img src="https://repositorio.inesctec.pt/logos/ue-feder_cor.jpg" width="150" style="margin-right: 50px;"/>
-    &nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp; <!-- Espaço entre as imagens -->
-      <img src="https://repositorio.inesctec.pt/logos/logo_cores.jpg" width="150" style="margin-right: 50px;"/>
+      <img src="https://repositorio.inesctec.pt/logos/compete.png" width="150"/>
+    &nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;
+      <img src="https://repositorio.inesctec.pt/logos/norte2020/portugal2020.svg" width="150"/>
+    &nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;
+      <img src="https://repositorio.inesctec.pt/logos/ue-feder_cor.jpg" width="150"/>
+    &nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;
+      <img src="https://repositorio.inesctec.pt/logos/logo_cores.jpg" width="150"/>
     </p>
 </div>
-
----
 
 ## License
-This project is licensed under the **GNU General Public License v3.0** - see the [LICENSE](LICENSE) file for details.
 
----
+VineSLAM is licensed under the **GNU General Public License v3.0** (or any later version); see
+[LICENSE](LICENSE). A commercial license is also available from INESC TEC for industrial projects that
+do not wish to use the GPL.

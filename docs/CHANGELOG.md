@@ -9,6 +9,15 @@ omitted.
 
 ## [Unreleased]
 
+### Added
+- `benchmarks/`: download, conversion to ROS 2, run and evaluation of VineSLAM on public datasets (ATE after a yaw + translation alignment, drift over 10 / 50 m, time per scan), one folder per run with its parameters, git commit, logs, map and evaluation; `figures.py` draws the map of a run. First dataset: CitrusFarm (sequence 06: ATE 0.40 m over 357 m, GNSS not used).
+
+### Fixed
+- Attitude estimator: an IMU sample with the same stamp as the previous one (or older) re-initialised roll and pitch from that single accelerometer sample, so on IMUs that repeat stamps the pose vibrated with the robot's vibrations (CitrusFarm, 17 % repeated stamps: roll / pitch up to ±35°; ATE 0.98 m → 0.40 m with the fix). Such samples are now ignored; the next sample covers the whole interval, so no rotation is lost. No change on IMUs with increasing stamps (golden replay identical).
+
+### Changed
+- README rewritten for the open-source release: benchmark results, quick start, set-up for a new robot, contributing.
+
 ## [3.0.0] - 2026-12-11
 
 First open-source release of VineSLAM v3, tested on a robot in permanent localization.
