@@ -9,6 +9,9 @@ omitted.
 
 ## [Unreleased]
 
+### Changed
+- Shorter README (overview, benchmarks, install, run); the status and statistics topics move to `docs/monitoring.md` and the v2 migration notes to `docs/migrating_from_v2.md`.
+
 ## [3.0.1] - 2026-12-14
 
 ### Added
@@ -39,8 +42,8 @@ VineSLAM v3 release candidate: validated on recorded datasets (vineyard dataset 
 greenhouse dataset; golden replay), not yet tested on a robot; `v3.0.0` will be tagged
 after the robot integration. Scan-to-map optimisation, keyframes, pose graph with
 loop closures and GNSS alignment, and a localization mode for the robots that
-reports its confidence to the navigation. Upgrading from v2: see "Migrating from
-v2" in the README.
+reports its confidence to the navigation. Upgrading from v2: see
+[`migrating_from_v2.md`](./migrating_from_v2.md).
 
 ### Added
 - Localization status for the navigation (v3 localization, L6): `/vineslam/localization/status` (`diagnostic_msgs/DiagnosticStatus`: OK / WARN / ERROR, the reason and the values behind it), `LocalizationHealth` in the core (unit tests). ERROR when the scan no longer fits the map (registration residual > 0.15 m, median over 2 s), after 5 s of motion without an applied map correction, 1 s without LiDAR or odometry; WARN above 0.12 m, below 20 % of the scan's surfaces matched in the map (median over 5 s), after 2 s of motion without a correction; a level is held 5 s (`status.*` in `config/localization.yaml`). `current_state` now follows it (`VINESLAM_ERROR` on ERROR; it followed the particle spread, which stays at millimetres once the optimiser moves the particles rigidly: 100 % `VINESLAM_OK` while lost). The pose covariance comes from the last applied registration (residual variance x (J^T J)^-1, `ScanToMapResult::information_`), with floors, growing with the distance since that correction and inflated while ERROR. vineyard dataset A, afternoon run localized in the morning map (lost from ~635 s in rows the map barely covers, error against the GNSS): ERROR 100 % of the time lost, from 631.6 s; 1.5 % ERROR and 9.7 % WARN while within 1.2 m (one 6 s ERROR at ~580 s as the map thinned out, error ~1 m); the morning run in its own map (3.8 cm median error): 0 % ERROR, 0.9 % WARN (start-up). Thresholds from same-day data: to revalidate on other sites and seasons; covariance values conservative, to calibrate with RTK.
