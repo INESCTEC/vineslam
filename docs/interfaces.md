@@ -65,7 +65,7 @@ Processes raw LiDAR point clouds and extracts geometric features.
 
 ### `vineslam_lidar_odometry_node`
 
-ICP-based scan-to-scan LiDAR odometry (node name: `vineslam_lidar_odometry_icp`). Estimates frame-to-frame motion from corner/planar features, with optional external odometry and IMU gyroscope integration as an initial guess for ICP, and an optional 2D-constrained mode. Runs independently of `vineslam_localization_node` — see `launch/run_lidar_odometry.launch.py`.
+ICP-based scan-to-scan LiDAR odometry (node name: `vineslam_lidar_odometry_icp`). Estimates frame-to-frame motion from corner/planar features, with optional external odometry and IMU gyroscope integration as an initial guess for ICP, and an optional 2D-constrained mode. Runs independently of `vineslam_localization_node`: `ros2 run vineslam_ros vineslam_lidar_odometry_node`.
 
 #### Subscribed Topics
 | Topic | Message Type | Description |
@@ -221,7 +221,7 @@ Algorithm constants that were parameters before the v3 cleanup (correspondence f
 | Parameter | Type | Default | Description |
 |-----------|------|---------|-------------|
 | `num_particles` | int | `100` | Number of particles |
-| `random_seed` | int | `0` | Seed of every random generator of the particle filter (initialisation, motion models, resampling; each gets `random_seed + k`); `0` = a random seed per run (non-deterministic, as before). With a fixed seed a replay of the same input gives the same output (`scripts/benchmark/golden_replay.sh`) |
+| `random_seed` | int | `0` | Seed of every random generator of the particle filter (initialisation, motion models, resampling; each gets `random_seed + k`); `0` = a random seed per run (non-deterministic, as before). With a fixed seed a replay of the same input gives the same output |
 | `min_translation_update` | double | `0.1` | Minimum translation to trigger a filter update (m) |
 | `min_rotation_update` | double | `0.05` | Minimum rotation to trigger a filter update (rad) |
 | `scan_to_map.publish_map` | bool | `false` | Publish the optimiser's local map on `/vineslam/scan_to_map/map` (at most every 2 s, when rebuilt) and the whole keyframe map at the current poses on `/vineslam/scan_to_map/map_global` (after loop closures and every 30 keyframes; `global_map_ms` in the stats). `true` in `config/slam.yaml`; `false` in `config/localization.yaml` (robots), forced `true` by the bag launches with `localize_in:=` |
