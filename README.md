@@ -264,6 +264,7 @@ Full list of changes in [`docs/CHANGELOG.md`](./docs/CHANGELOG.md).
 
 | Version | Release date | Highlights |
 |---|---|---|
+| [v3.0.1](https://github.com/INESCTEC/vineslam/releases/tag/v3.0.1) | 2026-12-14 | &bull; Fix: roll and pitch vibrated with IMUs that repeat timestamps (ATE on CitrusFarm 06: 0.98 m → 0.40 m) <br> &bull; Benchmarks on public datasets (`benchmarks/`), first results on CitrusFarm |
 | [v3.0.0](https://github.com/INESCTEC/vineslam/releases/tag/v3.0.0) | 2026-12-11 | &bull; First open-source release of v3; validated on a robot in permanent localization <br> &bull; Scan-to-map optimisation in SLAM and localization <br> &bull; Keyframes per topological node with constant memory; pose graph with loop closures (GTSAM) <br> &bull; GNSS: map → ENU alignment in the pose graph, maps exported in ENU <br> &bull; Localization status for the navigation (OK / WARN / ERROR, pose covariance) <br> &bull; On-robot monitor (CPU / RAM, sensor rates, localization health, IMU tilt bias) |
 | v2.0.0 | 2025-11-11 | &bull; ROS 2 Humble <br> &bull; Modular architecture: separate ROS 2 nodes for feature extraction and SLAM <br> &bull; Faster particle filter with fewer features <br> &bull; LiDAR-only estimation of roll, pitch and z from the ground plane |
 | v1.0.0 | 2024-11-11 | &bull; ROS 2 Foxy <br> &bull; IMU, GNSS, 3D LiDAR and 2D odometry |
